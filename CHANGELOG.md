@@ -3,6 +3,36 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.29.0 — 2026-11-30
+
+### 共享文件并发写与 git 写操作协作：文件级唯一写者 + git 写操作唯一窗口 + 外部并发写者（协议 / 纪律 / 确定性预警三层）
+
+多个小组长 / 子智能体共享同一工作目录与同一个 `.git` 时，只按目录划分写作用域、只规定「提交串行」
+都不够：同一文件会被并发写；`git add` 也会并发写 `.git/index`（`index.lock` 冲突 + 暂存区互相污染）；
+仓库里还可能有本 agent 树之外的写者（其他会话 / 进程 / 用户手动改动）。本版把处置固化成三层：
+
+- `lib/protocol.js`：新增 `SHARED_WRITE_GIT_RULES`（文件级唯一写者 / 共享文件三级处置 / 切不开就真串行 /
+  git 写操作唯一窗口 / 提交边界自检 / 锁冲突与失败阶梯 / 外部并发写者）；`renderCommanderSection()`
+  新增「共享文件与 git 协作（多小组长 / 多子智能体）」一节（规则 + 派单五步 + 两条自检）；
+  `COMMANDER_PROTOCOL` 长文同步补规则、流程与事故证据（含 `index.lock` 原文与 seq）；
+- `lib/discipline.js`：第 4 节「工作区带 git」扩写（git 写操作唯一窗口与提交窗口、逐路径 add、
+  提交前核对暂存集、混入只 `git restore --staged` 自己的路径、不 reset/checkout 别人文件、不删锁、
+  连续两次提交失败改派只做提交的专员、共享文件唯一 owner、外部并发写者），`WORK_DISCIPLINE_BRIEF`
+  增补一条动作级 bullet；
+- `lib/ticket-tools.js`：`commander_ticket_create` / `commander_ticket_update` 返回追加**同文件冲突预警**
+  （`scope_conflicts: [{ ticket, paths, in_flight }]` + `scope_conflict_warning`）；无重叠或冲突对象
+  已结束时不输出；读账本失败静默降级，不影响建单 / 更新；
+- `lib/sync.js`：看板 `scope-conflict` 告警文案改为可执行处置（唯一 owner / 文件名前缀切分 / 真串行 +
+  git 提交窗口），并去重——同一冲突对只报一次（首次），冲突对消失后重置；`renderSyncBoard` 与
+  `buildSyncNudge` 两处一致；`lib/sync-store.js` 持久化去重状态（重启后不重复轰炸）。
+
+**验证**：`node --test "test/**/*.test.mjs"` **866/866** 全绿（本单新增 19 例：规则形状与位置、
+section / 长文关键短语与事故证据、外部并发写者断言、纪律第 4 节与紧凑版、create/update 同文件预警
+与静默降级、看板去重与重置、快照往返）；`devkit_sandbox_create`（web）→ `install` → `compose`
+确认真实 Loader 合成出 `commander-mode` / `preset-commander` / `preset-commander-cc` 三行；
+本机 desktop profile 的 `dependencies` 为 `link:E:/dsh-plugins/dsh-commander-mode`、
+`dsh.profile.bundles` 含本包。
+
 ## 1.28.0 — 2026-11-30
 
 ### 停滞看门狗在「谷峰高峰暂停」期间不再触发

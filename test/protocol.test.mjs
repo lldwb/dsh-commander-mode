@@ -22,6 +22,7 @@ import {
   DISPATCH_CHANNEL_RULES,
   ESCALATION_TRIGGERS,
   FLOW_STEPS,
+  SHARED_WRITE_GIT_RULES,
   SKILL_NAME,
   TASK_SHAPE_RULES,
   TICKET_RULES,
@@ -493,7 +494,126 @@ test('标准流程的派发/监控/收尾步与新语义一致', () => {
   assert.ok(FLOW_STEPS[5].detail.includes('必需 child 未结算'));
 });
 
-// ---------------------------------------------------------------- 结算同步 ---
+// ------------------------------------------- 共享文件与 git 协作（8.4.0） ---
+
+test('8.4.0：SHARED_WRITE_GIT_RULES 形状与六组规则覆盖', () => {
+  // 用户复盘 session-8ec2b056（多小组长 / 多子智能体共享工作区 + git）后新增：
+  // 文件级唯一写者、共享文件三级处置、git 写操作唯一窗口、提交边界自检、
+  // 冲突与失败阶梯、每单完成即提交——六组都要在，且形状与 RELIABILITY_RULES 一致。
+  assert.ok(Array.isArray(SHARED_WRITE_GIT_RULES));
+  assert.ok(SHARED_WRITE_GIT_RULES.length >= 6, '至少覆盖六组规则');
+  const ids = SHARED_WRITE_GIT_RULES.map((rule) => rule.id);
+  assert.equal(new Set(ids).size, ids.length, 'id 必须唯一');
+  for (const rule of SHARED_WRITE_GIT_RULES) {
+    for (const field of ['id', 'title', 'detail', 'why']) {
+      assert.equal(typeof rule[field], 'string', `${rule.id} 的 ${field} 必须是字符串`);
+      assert.ok(rule[field].trim().length > 0, `${rule.id} 的 ${field} 不能为空`);
+    }
+    assert.match(rule.id, /^[a-z][a-z0-9-]*$/u, `id 应为 kebab-case：${rule.id}`);
+  }
+  // 六组规则的可判定措辞（section 只渲染 title + detail，所以这里查这两项）。
+  const rendered = SHARED_WRITE_GIT_RULES.map((rule) => `${rule.title}${rule.detail}`).join('\n');
+  for (const phrase of [
+    '文件级唯一写者',            // 组 a
+    '唯一 owner', '文件名前缀认领', '不可写清单', '真串行', // 组 b（三级处置）
+    'git 写操作唯一窗口', 'GIT_INDEX_FILE', '提交窗口',     // 组 c
+    '逐路径', 'git add -A', 'git diff --cached --name-status', 'git restore --staged', // 组 d
+    '连续两次提交失败', '只做提交的专员', 'index.lock',      // 组 e
+    '每单完成即提交',            // 组 f
+  ]) {
+    assert.ok(rendered.includes(phrase), `SHARED_WRITE_GIT_RULES 缺少：${phrase}`);
+  }
+});
+
+test('8.4.0：section 新增「共享文件与 git 协作」节，位置在角色分工之后、标准流程之前', () => {
+  const roleAt = SECTION.indexOf('### 角色分工与拆分纪律');
+  const sharedAt = SECTION.indexOf('### 共享文件与 git 协作（多小组长 / 多子智能体）');
+  const flowAt = SECTION.indexOf('### 标准流程');
+  assert.ok(roleAt >= 0, 'section 必须仍有角色分工');
+  assert.ok(sharedAt > roleAt, '新节必须紧接角色分工之后');
+  assert.ok(flowAt > sharedAt, '新节必须在标准流程之前');
+  // 每一条规则都真的渲染进 section（漏一条就等于规则没生效）。
+  for (const rule of SHARED_WRITE_GIT_RULES) {
+    assert.ok(SECTION.includes(rule.title), `section 缺少规则标题：${rule.title}`);
+  }
+  // 关键短语（判据级，不能只写在长文里）。
+  for (const phrase of [
+    '文件级唯一写者', '唯一 owner', '文件名前缀认领', '不可写清单', '真串行',
+    'git 写操作唯一窗口', 'GIT_INDEX_FILE', '逐路径', 'git add -A',
+    'git diff --cached --name-status', 'git restore --staged', '提交窗口',
+    '连续两次提交失败', '只做提交的专员', 'index.lock',
+  ]) {
+    assert.ok(SECTION.includes(phrase), `section 缺少：${phrase}`);
+  }
+  // 五步派单流程与两条自检：section 每轮注入，必须是可照做的动作。
+  assert.ok(SECTION.includes('**派单五步**'), 'section 缺「派单五步」');
+  for (const step of ['列共享文件清单', '唯一 owner', '不可写清单', 'git 提交窗口', '验收核对']) {
+    assert.ok(SECTION.includes(step), `派单五步缺少：${step}`);
+  }
+  assert.ok(SECTION.includes('**两条自检**'), 'section 缺「两条自检」');
+  assert.ok(SECTION.includes('此刻这个文件有几个写者'), '缺文件写者自检');
+  assert.ok(SECTION.includes('此刻有几个 agent 能执行 git add/commit'), '缺 git 写者自检');
+});
+
+test('8.4.0：长文同名节含规则 + 五步 + 两条自检 + 事故证据（含 seq）', () => {
+  const start = COMMANDER_PROTOCOL.indexOf('## 共享文件与 git 协作（多小组长 / 多子智能体）');
+  const end = COMMANDER_PROTOCOL.indexOf('\n## 标准流程');
+  assert.ok(start > COMMANDER_PROTOCOL.indexOf('## 角色分工：你拥有结果，小组长拥有实现'), '长文新节在角色分工之后');
+  assert.ok(end > start, '长文新节必须在标准流程之前');
+  const block = COMMANDER_PROTOCOL.slice(start, end);
+  // 规则逐条渲染 + 每条都带「为什么」。
+  for (const rule of SHARED_WRITE_GIT_RULES) {
+    assert.ok(block.includes(`### ${rule.title}`), `长文缺少规则：${rule.title}`);
+    assert.ok(block.includes(rule.detail), `长文缺少规则细节：${rule.title}`);
+  }
+  assert.ok(block.includes('> 为什么：'), '锁规则条目必须带「为什么」');
+  // 五步 + 两条自检（长文里写得比 section 更细）。
+  assert.ok(block.includes('### 派单五步'));
+  assert.ok(block.includes('### 两条自检'));
+  assert.ok(block.includes('此刻这个文件有几个写者'));
+  assert.ok(block.includes('此刻有几个 agent 能执行 git add/commit'));
+  // 事故证据：只有长文承载"为什么这么定"，必须带原文与 seq。
+  for (const phrase of [
+    'index.lock',
+    'Permission denied',
+    'fatal: Unable to create',
+    'GIT_INDEX_FILE',
+    '只做提交的专员',
+    '暂存区',
+    't-888', 't-889', 't-892', 't-900', 't-683', 't-684',
+    'seq 33673', 'seq 34269', 'seq 35207', 'seq 35416', 'seq 12269',
+    '合并成一笔提交', '暂停',
+  ]) {
+    assert.ok(block.includes(phrase), `长文事故证据缺少：${phrase}`);
+  }
+});
+
+test('8.5.0：外部并发写者——隔离索引 / 路径限定 / 不覆盖 / 不替别人补 tag', () => {
+  // 现场：同一仓库出现本 agent 树之外的写者，它改了其它文件并自行提交推送 8.4.1
+  // （含 package.json / CHANGELOG）。规则要把"不假设、重读、隔离索引、路径限定、
+  // 不覆盖、不替别人补 tag"写死，否则整文件 add / checkout 会毁掉对方的活。
+  const rule = SHARED_WRITE_GIT_RULES.find((item) => item.id === 'external-concurrent-writer');
+  assert.ok(rule, '缺少 external-concurrent-writer 规则');
+  const rendered = `${rule.title}${rule.detail}${rule.why}`;
+  for (const phrase of ['外部并发写者', '隔离索引', '路径限定', '不覆盖', '不替别人补 tag', '提交窗口']) {
+    assert.ok(rendered.includes(phrase), `规则缺少：${phrase}`);
+  }
+  // section 每轮注入：关键短语必须在场。
+  for (const phrase of ['外部并发写者', '隔离索引', '路径限定', '不覆盖', '不替别人补 tag']) {
+    assert.ok(SECTION.includes(phrase), `section 缺少：${phrase}`);
+  }
+  // 长文：完整口径 + 现场素材（版本冲突处置、不降级、不补 tag、汇报剩余工作区）。
+  const start = COMMANDER_PROTOCOL.indexOf('## 共享文件与 git 协作（多小组长 / 多子智能体）');
+  const end = COMMANDER_PROTOCOL.indexOf('\n## 标准流程');
+  const block = COMMANDER_PROTOCOL.slice(start, end);
+  for (const phrase of [
+    '外部并发写者', '隔离索引', '路径限定', '不覆盖', '不替别人补 tag',
+    '8.4.1', '不降级', '工作区剩下的都是他人文件',
+  ]) {
+    assert.ok(block.includes(phrase), `长文缺少：${phrase}`);
+  }
+});
+
 
 test('紧凑版把「结算同步」写成每轮都在的硬要求', () => {
   // 2026-11-02 的事故：任务板一直在动，计划清单停在 +61 分钟，直到用户亲口问"同步更新任务"。
@@ -818,6 +938,8 @@ test('紧凑版长度受控：每轮注入，必须短于长文', () => {
   // 本轮先做了**三节「派发通道」去重**（名册版 11,933 → 11,110，省 823 字符），
   // 再按用户 2026-11-16 的决定把预算提到 14000 —— 目的是留出余量，而不是允许囤细节：
   // 去重后的真实占用仍远低于新上限，超了还是该搬长文。
+  // 8.4.0：新增「共享文件与 git 协作」节；8.5.0 又加入「外部并发写者」一条，新节共 1,462 字符。
+  // 最新实测：默认 13,516 / 名册 13,900 / 开场 13,767 字符（行数 172 / 177 / 179），长文 37,416。
   const CHAR_BUDGET = 14_000;
   for (const [label, text] of [
     ['默认 section', SECTION],

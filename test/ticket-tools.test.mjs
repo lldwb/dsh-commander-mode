@@ -244,3 +244,101 @@ test('没有投影器：行为与 1.1.x 一致（team_task_id 恒为 null）', a
   const created = await set.create.execute({ title: '实现' }, EXEC);
   assert.equal(created.ticket.team_task_id, null);
 });
+
+// ---------------------------------------------- 同文件冲突预警（8.4.0） ---
+
+/** 返回里是否带同文件冲突预警字段（"有才加"——不是 null/undefined 占位）。 */
+function hasConflictFields(result) {
+  return Object.hasOwn(result, 'scope_conflicts') || Object.hasOwn(result, 'scope_conflict_warning');
+}
+
+/**
+ * 账本替身：除 `listTickets` 外全部委托给真实账本，`listTickets` 直接抛错。
+ *
+ * 用来验证"读账本失败时预警静默降级"——注意 `attention()` 走的是真实账本自己的
+ * `listTickets`（它绑在 inner 上），所以这个替身只打断**预警**那条读取路径。
+ */
+function ledgerWithBrokenList(inner) {
+  return new Proxy(inner, {
+    get(target, prop) {
+      if (prop === 'listTickets') return () => { throw new Error('boom'); };
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+test('8.4.0：create 与同会话未结算工单同文件 → 返回 scope_conflicts 与可执行预警', async () => {
+  const ledger = memoryLedger();
+  const set = tools(() => ledger);
+  const first = await set.create.execute({ title: '改 x', scope: ['src/x.mjs'] }, EXEC);
+  assert.equal(hasConflictFields(first), false, '第一单没有冲突对象，不该输出预警');
+
+  const second = await set.create.execute({ title: '也改 x', scope: ['src/x.mjs'] }, EXEC);
+  assert.ok(Array.isArray(second.scope_conflicts), JSON.stringify(second));
+  assert.equal(second.scope_conflicts.length, 1);
+  const pair = second.scope_conflicts[0];
+  assert.equal(pair.ticket, first.ticket.id);
+  assert.deepEqual(pair.paths, ['src/x.mjs']);
+  assert.equal(typeof pair.in_flight, 'boolean', 'in_flight 必须是布尔（不是 undefined）');
+  assert.equal(pair.in_flight, false, '新建单还没派发，双方都不在飞');
+
+  const warning = second.scope_conflict_warning;
+  for (const phrase of ['唯一写者', '真串行', '暂停一方的写入步骤', first.ticket.id, 'src/x.mjs']) {
+    assert.ok(warning.includes(phrase), `预警缺「${phrase}」：${warning}`);
+  }
+  // 工具返回会过 dsh-tools 的 snapshotJsonValue：必须 JSON-lossless（不能有 undefined）。
+  assert.doesNotThrow(() => JSON.parse(JSON.stringify(second)));
+  const blocks = set.create.output.render({}, second);
+  assert.doesNotThrow(() => JSON.parse(blocks[0].text));
+});
+
+test('8.4.0：冲突对象已结束（done）→ 不输出预警', async () => {
+  const ledger = memoryLedger();
+  const set = tools(() => ledger);
+  const old = await set.create.execute({ title: '旧单', scope: ['docs/a.md'] }, EXEC);
+  await set.update.execute({ ticket: old.ticket.id, status: 'done', reason: '完成' }, EXEC);
+  const fresh = await set.create.execute({ title: '新单', scope: ['docs/a.md'] }, EXEC);
+  assert.equal(hasConflictFields(fresh), false, '已结束的工单不再写文件，不该预警');
+});
+
+test('8.4.0：update 把 scope 改成与未结算单重叠 → 预警；改回不重叠 → 字段消失', async () => {
+  const ledger = memoryLedger();
+  const set = tools(() => ledger);
+  const a = await set.create.execute({ title: 'A', scope: ['src/y.mjs'] }, EXEC);
+  const b = await set.create.execute({ title: 'B', scope: ['docs/'] }, EXEC);
+  // 两单都进入在飞（working）：b 在同一次 update 里改 scope + 报 progress。
+  await set.update.execute({ ticket: a.ticket.id, status: 'progress' }, EXEC);
+  const updated = await set.update.execute({ ticket: b.ticket.id, status: 'progress', scope: ['src/y.mjs'] }, EXEC);
+  assert.ok(Array.isArray(updated.scope_conflicts), JSON.stringify(updated));
+  assert.equal(updated.scope_conflicts.length, 1);
+  assert.equal(updated.scope_conflicts[0].ticket, a.ticket.id);
+  assert.deepEqual(updated.scope_conflicts[0].paths, ['src/y.mjs']);
+  assert.equal(updated.scope_conflicts[0].in_flight, true, '双方都在跑 → in_flight 为 true');
+
+  const cleared = await set.update.execute({ ticket: b.ticket.id, scope: ['docs/'] }, EXEC);
+  assert.equal(hasConflictFields(cleared), false, '改回不重叠后字段应消失（不是 null）');
+});
+
+test('8.4.0：update 结算 done 时不输出预警（已结束不再写文件）', async () => {
+  const ledger = memoryLedger();
+  const set = tools(() => ledger);
+  const a = await set.create.execute({ title: 'A', scope: ['src/z.mjs'] }, EXEC);
+  const b = await set.create.execute({ title: 'B', scope: ['src/z.mjs'] }, EXEC);
+  await set.update.execute({ ticket: a.ticket.id, status: 'progress' }, EXEC);
+  const done = await set.update.execute({ ticket: b.ticket.id, status: 'done', reason: '完成' }, EXEC);
+  assert.equal(done.ticket.status, 'done');
+  assert.equal(hasConflictFields(done), false);
+});
+
+test('8.4.0：账本读取异常时 create/update 仍成功，只是不输出预警（静默降级）', async () => {
+  const ledger = memoryLedger();
+  const set = tools(() => ledgerWithBrokenList(ledger));
+  const first = await set.create.execute({ title: 'A', scope: ['src/q.mjs'] }, EXEC);
+  assert.equal(first.ticket.id, 't-1', '读冲突失败不能影响建单');
+  assert.equal(hasConflictFields(first), false);
+
+  const updated = await set.update.execute({ ticket: 't-1', status: 'progress' }, EXEC);
+  assert.equal(updated.ticket.status, 'working', '读冲突失败不能影响更新');
+  assert.equal(hasConflictFields(updated), false);
+});

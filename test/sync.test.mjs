@@ -739,9 +739,138 @@ test('7.15.0：有 scope 冲突时，看板报 scope-conflict 且要求"排串�
   assert.ok(issue.detail.includes('确实重叠'), issue.detail);
   assert.ok(issue.detail.includes('src/x.mjs'), issue.detail);
 
+  // 8.4.0：detail 从"排串行"升级为**可执行处置**——共享文件三级处置 + git 写窗口。
+  // 这些短语缺一个都会让模型退回到"确认会撞就直接一个小组长顺序做"的粗口径。
+  for (const phrase of ['排串行', '不要问用户', '唯一 owner', '文件名前缀', '真串行', 'git 提交窗口']) {
+    assert.ok(issue.detail.includes(phrase), `detail 缺「${phrase}」：${issue.detail}`);
+  }
+
+  // 看板常驻告警同样给这套处置。
+  const board = renderSyncBoard(view);
+  for (const phrase of ['排串行', '不要问用户', '唯一 owner', '文件名前缀', '真串行', 'git 提交窗口']) {
+    assert.ok(board.includes(phrase), `看板缺「${phrase}」：${board}`);
+  }
+
   const nudge = buildSyncNudge(view);
   assert.ok(nudge.includes('排串行'), nudge);
   assert.ok(nudge.includes('不要问用户'), nudge);
+  // 8.4.0：兜底提醒与看板共用同一份口径（两处不能漂移）。
+  for (const phrase of ['唯一 owner', '文件名前缀', '真串行', 'git 提交窗口']) {
+    assert.ok(nudge.includes(phrase), `兜底提醒缺「${phrase}」：${nudge}`);
+  }
+});
+
+test('8.4.0：同一冲突对只报一次（首次），第二次 evaluateSync 不再注入', () => {
+  // 为什么必须去重：`evaluateSync` 每一步渲染上下文都会调用一次（agent.js 的 inspectSync），
+  // 回合收尾（turn-stopping）还会再调一次。不去重时同一对冲突会一路重复注入——实测这类
+  // 重复多轮后模型开始忽略**全部**看板告警（警告疲劳）。
+  const ledger = createSyncLedger();
+  recordBoard(ledger, [
+    task('task-1', 'in_progress', { ownerName: 'a' }),
+    task('task-2', 'in_progress', { ownerName: 'b' }),
+  ], 0);
+  const options = {
+    members: [
+      { name: 'a', status: 'running', role: 'member', depth: 1 },
+      { name: 'b', status: 'running', role: 'member', depth: 1 },
+    ],
+    tickets: [
+      { id: 't-1', status: 'working', scope: ['src/x.mjs'] },
+      { id: 't-2', status: 'working', scope: ['src/x.mjs'] },
+    ],
+    now: 60_000,
+  };
+
+  const first = evaluateSync(ledger, options);
+  assert.ok(first.issues.some((e) => e.code === 'scope-conflict'), JSON.stringify(first.issues));
+  assert.deepEqual(ledger.scopeConflictReported, ['t-1↔t-2'], '首次报过之后要记账（按 id 排序的稳定 key）');
+
+  const second = evaluateSync(ledger, options);
+  assert.ok(!second.issues.some((e) => e.code === 'scope-conflict'), `第二次不该重复报：${JSON.stringify(second.issues)}`);
+  // 已经报过的那对仍留在"当前在报"集合里（它还没消失）。
+  assert.deepEqual(ledger.scopeConflictReported, ['t-1↔t-2']);
+  // 看板与兜底提醒也不再出现这条。
+  assert.ok(!renderSyncBoard(second).includes('scope-conflict'), renderSyncBoard(second));
+  assert.ok(!buildSyncNudge(second).includes('排串行'), buildSyncNudge(second));
+});
+
+test('8.4.0：新出现的冲突对仍要报（去重只针对已报过的对）', () => {
+  const ledger = createSyncLedger();
+  recordBoard(ledger, [
+    task('task-1', 'in_progress', { ownerName: 'a' }),
+    task('task-2', 'in_progress', { ownerName: 'b' }),
+    task('task-3', 'in_progress', { ownerName: 'c' }),
+  ], 0);
+  const members = [
+    { name: 'a', status: 'running', role: 'member', depth: 1 },
+    { name: 'b', status: 'running', role: 'member', depth: 1 },
+    { name: 'c', status: 'running', role: 'member', depth: 1 },
+  ];
+  const base = [
+    { id: 't-1', status: 'working', scope: ['src/x.mjs'] },
+    { id: 't-2', status: 'working', scope: ['src/x.mjs'] },
+  ];
+  const first = evaluateSync(ledger, { members, tickets: base, now: 60_000 });
+  assert.ok(first.issues.some((e) => e.code === 'scope-conflict'));
+
+  // t-3 加入同一文件：t-1↔t-3、t-2↔t-3 是新对，必须报；t-1↔t-2 已报过，不该重复。
+  const withNew = [...base, { id: 't-3', status: 'working', scope: ['src/x.mjs'] }];
+  const second = evaluateSync(ledger, { members, tickets: withNew, now: 60_000 });
+  const issue = second.issues.find((e) => e.code === 'scope-conflict');
+  assert.ok(issue, JSON.stringify(second.issues));
+  assert.ok(issue.detail.includes('t-1↔t-3'), issue.detail);
+  assert.ok(issue.detail.includes('t-2↔t-3'), issue.detail);
+  assert.ok(!issue.detail.includes('t-1↔t-2'), `已报过的对不该重复：${issue.detail}`);
+  assert.deepEqual([...ledger.scopeConflictReported].sort(), ['t-1↔t-2', 't-1↔t-3', 't-2↔t-3']);
+});
+
+test('8.4.0：冲突对消失后重置，以后再出现可以再报', () => {
+  const ledger = createSyncLedger();
+  recordBoard(ledger, [
+    task('task-1', 'in_progress', { ownerName: 'a' }),
+    task('task-2', 'in_progress', { ownerName: 'b' }),
+  ], 0);
+  const members = [
+    { name: 'a', status: 'running', role: 'member', depth: 1 },
+    { name: 'b', status: 'running', role: 'member', depth: 1 },
+  ];
+  const bothFlying = [
+    { id: 't-1', status: 'working', scope: ['src/x.mjs'] },
+    { id: 't-2', status: 'working', scope: ['src/x.mjs'] },
+  ];
+  const first = evaluateSync(ledger, { members, tickets: bothFlying, now: 60_000 });
+  assert.ok(first.issues.some((e) => e.code === 'scope-conflict'));
+
+  // t-2 停手（不再在飞）→ 没有 live 冲突对 → 去重集合清空。
+  const parked = [
+    { id: 't-1', status: 'working', scope: ['src/x.mjs'] },
+    { id: 't-2', status: 'open', scope: ['src/x.mjs'] },
+  ];
+  const second = evaluateSync(ledger, { members, tickets: parked, now: 60_000 });
+  assert.ok(!second.issues.some((e) => e.code === 'scope-conflict'), JSON.stringify(second.issues));
+  assert.deepEqual(ledger.scopeConflictReported, [], '冲突对消失后要重置');
+
+  // 又都跑起来 → 同一对可以再报（不能因为"历史上报过"就永远沉默）。
+  const third = evaluateSync(ledger, { members, tickets: bothFlying, now: 60_000 });
+  assert.ok(third.issues.some((e) => e.code === 'scope-conflict'), JSON.stringify(third.issues));
+});
+
+test('8.4.0：旧账本缺 scopeConflictReported 字段时按空处理（手写夹具/恢复前的账本不能炸）', () => {
+  const ledger = createSyncLedger();
+  delete ledger.scopeConflictReported;
+  recordBoard(ledger, [
+    task('task-1', 'in_progress', { ownerName: 'a' }),
+    task('task-2', 'in_progress', { ownerName: 'b' }),
+  ], 0);
+  const view = evaluateSync(ledger, {
+    tickets: [
+      { id: 't-1', status: 'working', scope: ['src/x.mjs'] },
+      { id: 't-2', status: 'working', scope: ['src/x.mjs'] },
+    ],
+    now: 60_000,
+  });
+  assert.ok(view.issues.some((e) => e.code === 'scope-conflict'), JSON.stringify(view.issues));
+  assert.deepEqual(ledger.scopeConflictReported, ['t-1↔t-2']);
 });
 
 test('7.15.0：冲突的工单不进"可并行"清单（两个告警不能自相矛盾）', () => {
@@ -769,7 +898,13 @@ test('7.15.0：冲突的工单不进"可并行"清单（两个告警不能自相
   });
   // 3 项里只有 task-3 是"安全可并行"的 → 不足 2 项，所以不该报 parallel-underused
   assert.ok(!view.issues.some((e) => e.code === 'parallel-underused'), JSON.stringify(view.issues));
-  assert.ok(view.issues.some((e) => e.code === 'scope-conflict'));
+  const issue = view.issues.find((e) => e.code === 'scope-conflict');
+  assert.ok(issue, JSON.stringify(view.issues));
+  // 8.4.0：同一条告警的处置必须点名共享文件的三级处置与 git 写窗口。
+  for (const phrase of ['唯一 owner', '文件名前缀', '真串行', 'git 提交窗口']) {
+    assert.ok(issue.detail.includes(phrase), issue.detail);
+  }
+  assert.ok(renderSyncBoard(view).includes('唯一 owner'), renderSyncBoard(view));
 });
 
 // -------------------------------------- 执行者看板（7.14.1） ---

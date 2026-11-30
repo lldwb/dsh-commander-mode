@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  MAX_SNAPSHOT_SCOPE_CONFLICTS,
   MAX_SNAPSHOT_TARGETS,
   MAX_SNAPSHOT_TASKS,
   SNAPSHOT_SCHEMA,
@@ -161,4 +162,35 @@ test('7.12.0：账本服务能真正存取快照（模拟一次宿主重启）',
 
   // 会话隔离：别的会话读不到
   assert.equal(after.getSyncSnapshot('session-y'), undefined);
+});
+
+test('8.4.0：scope-conflict 去重状态进快照（往返一致 / 旧快照缺字段按空 / 有界）', () => {
+  const ledger = createSyncLedger();
+  ledger.scopeConflictReported = ['t-1↔t-2', 't-3↔t-4'];
+  const snapshot = toSnapshot(ledger);
+  assert.deepEqual(snapshot.scopeConflictReported, ['t-1↔t-2', 't-3↔t-4'], '去重状态必须进快照');
+
+  const restored = createRestoredLedger(snapshot);
+  assert.deepEqual(restored.scopeConflictReported, ['t-1↔t-2', 't-3↔t-4'], '重启后不能把已报过的冲突对又报一遍');
+
+  // 旧快照（没有这个字段）→ 覆盖为空数组，不报错。缺字段向后兼容，所以**不 bump** SNAPSHOT_SCHEMA。
+  const legacySnapshot = { ...snapshot };
+  delete legacySnapshot.scopeConflictReported;
+  assert.equal(legacySnapshot.schema, SNAPSHOT_SCHEMA);
+  const legacy = createSyncLedger();
+  legacy.scopeConflictReported = ['stale↔pair'];
+  assert.equal(applySnapshot(legacy, legacySnapshot), true);
+  assert.deepEqual(legacy.scopeConflictReported, [], '旧快照缺字段 → 空数组（覆盖而不是保留进程内旧值）');
+
+  // 非法项被过滤；超限被裁到上限（防异常输入把快照撑大）。
+  const junk = createSyncLedger();
+  assert.equal(applySnapshot(junk, { schema: SNAPSHOT_SCHEMA, scopeConflictReported: ['ok↔pair', 42, '', null] }), true);
+  assert.deepEqual(junk.scopeConflictReported, ['ok↔pair']);
+
+  const many = createSyncLedger();
+  many.scopeConflictReported = Array.from(
+    { length: MAX_SNAPSHOT_SCOPE_CONFLICTS + 10 },
+    (_, index) => `t-${index}↔t-${index + 1}`,
+  );
+  assert.equal(toSnapshot(many).scopeConflictReported.length, MAX_SNAPSHOT_SCOPE_CONFLICTS, '快照必须有界');
 });
