@@ -8,6 +8,7 @@ import test from 'node:test';
 import {
   OFFPEAK_PAUSED_TITLE,
   collectOffpeakPaused,
+  isOffpeakPausedSession,
   isOffpeakPause,
   lastTurnEndReason,
   renderOffpeakPausedNotice,
@@ -133,5 +134,56 @@ test('collectOffpeakPaused：缓存命中时不再读日志；过期后重读', 
   assert.equal(second.length, 1);
 
   await collectOffpeakPaused({ rows, readSession, cache, now: 1_600, ttlMs: 500 });
+  assert.equal(reads, 2, '过期后重读');
+});
+
+test('isOffpeakPausedSession：最后一个 turn/end 是 offpeak-pause → 视为被谷峰暂停', async () => {
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'offpeak-pause' } } } }
+  ];
+  const readSession = async () => ({ events });
+  assert.equal(await isOffpeakPausedSession({ sessionId: 's1', readSession }), true);
+
+  const resumed = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'offpeak-pause' } } } },
+    { type: 'turn/start', data: { turn: 2 } }
+  ];
+  assert.equal(
+    await isOffpeakPausedSession({ sessionId: 's1', readSession: async () => ({ events: resumed }) }),
+    false,
+    '已经开了新一轮就不算暂停中'
+  );
+});
+
+test('isOffpeakPausedSession：读失败按「不是暂停」处理，不误伤看门狗', async () => {
+  assert.equal(
+    await isOffpeakPausedSession({
+      sessionId: 's1',
+      readSession: async () => {
+        throw new Error('corrupt');
+      }
+    }),
+    false
+  );
+  assert.equal(await isOffpeakPausedSession({ sessionId: '', readSession: async () => ({ events: [] }) }), false);
+  assert.equal(await isOffpeakPausedSession({ sessionId: 's1' }), false);
+});
+
+test('isOffpeakPausedSession：缓存命中不重读；过期后重读', async () => {
+  let reads = 0;
+  const readSession = async () => {
+    reads += 1;
+    return {
+      events: [{ type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'offpeak-pause' } } } }]
+    };
+  };
+  const cache = new Map();
+  assert.equal(await isOffpeakPausedSession({ sessionId: 's1', readSession, cache, now: 1_000, ttlMs: 500 }), true);
+  assert.equal(reads, 1);
+  assert.equal(await isOffpeakPausedSession({ sessionId: 's1', readSession, cache, now: 1_200, ttlMs: 500 }), true);
+  assert.equal(reads, 1, '缓存命中不重读');
+  await isOffpeakPausedSession({ sessionId: 's1', readSession, cache, now: 1_600, ttlMs: 500 });
   assert.equal(reads, 2, '过期后重读');
 });

@@ -183,6 +183,7 @@ import {
 // 谷峰暂停后续做：识别「被高峰暂停打断」的下级，提示它们会自己恢复、别当失败重派。
 import {
   collectOffpeakPaused,
+  isOffpeakPausedSession,
   renderOffpeakPausedNotice,
 } from './lib/offpeak-paused.js';
 
@@ -480,6 +481,15 @@ export function apply(ctx) {
         }
 
         const runningChildren = await countRunningChildren(agent);
+        // 谷峰「高峰暂停」期间不要唤醒（用户 2026-11-30 要求）：这段空闲是**故意**的，
+        // 叫醒只会被谷峰的 hold/cancel 再挡回去，还会刷「停滞看门狗」消息
+        // （实测 session-3dd733a2 连续 8 次，间隔 20 分钟）。
+        if (await isSessionOffpeakPausedFor(sessionId)) {
+          // 把"最后活动"刷新到现在：谷峰恢复后再给完整宽限，避免一恢复就被判停滞。
+          entry.lastActiveAt = Date.now();
+          entry.afterTurnEnd = false;
+          continue;
+        }
         const decision = shouldWakeStall({
           now: Date.now(),
           lastActiveAt: entry.lastActiveAt,
@@ -649,6 +659,26 @@ export function apply(ctx) {
 
   /** 谷峰暂停判定的缓存有效期。 */
   const OFFPEAK_READ_TTL_MS = 60 * 1000;
+
+  /**
+   * 某个会话自己是否正被谷峰「高峰暂停」挡着（看门狗用）。
+   *
+   * 读不到 `sessionQuery` / 日志时按「不是暂停」处理：宁可让看门狗按原逻辑走，
+   * 也不要因为一次读失败就永远不唤醒指挥官。
+   *
+   * @param {string} sessionId - 会话 id。
+   * @returns {Promise<boolean>} 被谷峰暂停则 true。
+   */
+  const isSessionOffpeakPausedFor = async (sessionId) => {
+    const sessionQuery = getService('sessionQuery');
+    if (sessionQuery === undefined || typeof sessionQuery.readSession !== 'function') return false;
+    return isOffpeakPausedSession({
+      sessionId,
+      readSession: (id) => sessionQuery.readSession(id),
+      cache: offpeakPausedCache,
+      ttlMs: OFFPEAK_READ_TTL_MS,
+    });
+  };
 
   /** 触发一次后台刷新（同一 agent 不并发刷新）。 */
   const refreshingTeams = new WeakSet();
