@@ -173,9 +173,21 @@
         # 3.0.0 三层指挥链的确定性门禁（只有小组长能改进度/排期、指挥官不直调子智能体）。
         # 关掉退化为只靠协议约束（2.x 行为），文本仍在、但没有硬拦截。
         delegationHierarchy: true
-        # 结算同步看板（每轮运行时上下文）+ 回合结束前的同步兜底。
-        # 关掉只去掉这两样，协议里的结算同步要求仍在。
-        syncGuard: true
+        # 任务登记册 + 监督器（9.0.0）。登记册是跨回合/压缩/重启的任务状态事实源；
+        # 监督器按 12 条确定性规则催办、续跑、汇总等人项、做完成门禁。
+        # 子字段（加载期配置，改完需重载本行）：enabled / intervalMs / taskStaleMs /
+        # requireEvidence / resumeBrief / todoProjection / attentionDigestMs。
+        supervisor:
+          enabled: true
+          intervalMs: 30000
+          taskStaleMs: 720000
+          requireEvidence: true
+          resumeBrief: true
+          todoProjection: true
+          attentionDigestMs: 600000
+        # 启动时自动把 schemaVersion 1 的旧账本迁移到 v2（先备份 → 原子写 → 回读校验；
+        # 失败不碰原文件并进入「写保护」，本次运行不落盘）。关掉则等手动跑 commander-migrate。
+        autoMigrate: true
         # 指挥者不许自己调用的工具；传 [] 可以只留协议约束。
         #
         # 2.2.0 起不只本地六个：判据是「会不会改变工作区 / 宿主 / 外部系统的状态」。
@@ -274,10 +286,9 @@
         # 五个字段**仍保留在 `lib/config.js` 的 schema 里**（按 id 定向的 patch 会整块替换
         # config，删键会让已有 profile patch 报未知键），但 `resolveConfig()` 不再输出它们。
         # 新装用户不需要写这五个键；老用户 profile 里已有的值会被 schema 接受并忽略。
-        # 派发后多久没有新回报算"疑似停滞"（只进看板，不自动处理）。
-        ticketStallMs: 600000
-        # 账本最多保留多少张工单（超出后裁剪最老的已结束工单）。
-        maxTickets: 100
+        # 账本最多保留多少个任务（超出后裁剪最老的已结束任务；未结束任务永远保留）。
+        # 9.0.0 起取代旧的 `maxTickets`（旧键仍被 schema 接受并忽略，只 warning）。
+        maxTasks: 200
         # ---- 1.1.0 外部事件（轻量 Trigger）-----------------------------
         # 外部系统（CI / 告警 / 定时巡检）往 <账本目录>/events/inbox/ 写 JSON 事件，
         # 本行轮询取走并 steer 对应指挥者会话（空闲会被唤醒）。默认开启。

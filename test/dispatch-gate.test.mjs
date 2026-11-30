@@ -1,25 +1,19 @@
 /**
  * 派发门禁（`lib/dispatch-gate.js`）的测试。
  *
- * 这是 0.6.0 里"把提示词变成确定性规则"的关键一层：没有计划授权 / 没有工单的派发
+ * 这是"把提示词变成确定性规则"的关键一层：没有计划授权 / 没有任务 / 任务质量不达标
  * 必须被拒绝，且拒绝理由要能直接执行；同时**任何拿不准的情况都必须放行**（宁可漏拦，
  * 不可拦死 —— 与 `lib/guard.js` 同一原则）。
  *
- * ## 3.3.0：async + 自愈
- *
- * 会话 def6609d 的死锁：工单没有任务板投影 → 门禁拒绝 `subagent` 并让模型
- * "更新工单状态（例如 progress）触发投影"；而 3.0.0 起指挥官改工单推进状态被层级门禁
- * 拒绝 → **两条门禁互相矛盾，Team 通道永久不可用**。
- *
- * 现在门禁是 **async**：缺投影时先 `await ensureTeamTask(...)` 由插件自己补建，成功直接
- * 放行；失败才拒绝，且理由只给**当前实现允许**的动作（只改描述字段 / Worker Session），
- * 绝不再让模型去调被别的门禁禁止的东西。
+ * 9.0.0 的判定对象从"工单"换成"任务登记册 v2"（`task.state` / `task.acceptance` /
+ * `task.writeScopes` / `task.sources.boardTaskId`），并新增四条任务质量检查（契约 §9.3）。
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  duplicateObjectiveTask,
   evaluateDispatchGate,
   isNewWorkTool,
   sessionIdOf,
@@ -34,24 +28,43 @@ const LEAD = { session: { id: 's-1', header: {} } };
 /** 一个 teammate（子级）。 */
 const CHILD = { session: { id: 's-2', header: { parentSession: 's-1', origin: 'subagent' } } };
 
-/** 账本替身。 */
-function makeLedger({ mandate = null, tickets = [] } = {}) {
-  const list = [...tickets];
+const MANDATE = { id: 'm-1', sessionId: 's-1', status: 'active', planHash: 'h' };
+
+/** 一个任务替身（默认：合格、排队中、有验收判据与写作用域）。 */
+function task(overrides = {}) {
   return {
-    activeMandate: () => mandate,
-    listTickets: () => list,
-    getTicket: (id) => list.find((ticket) => ticket.id === id) ?? null,
+    id: 't-1',
+    sessionId: 's-1',
+    title: '实现 X',
+    objective: '把 X 实现出来',
+    state: 'queued',
+    legacy: false,
+    requires_human_confirm: false,
+    owner: { sessionId: null, name: null, alive: null },
+    assignment: { dispatchedAt: null, lastActivityAt: null, report: null, ref: null },
+    acceptance: [{ id: 'ac-1', text: 'X 能用', state: 'pending', evidenceRefs: [] }],
+    evidence: [],
+    deps: [],
+    writeScopes: ['src/'],
+    sources: { boardTaskId: null, boardRevision: 0 },
+    ...overrides,
   };
 }
 
-/** 一张有效工单（挂当前授权）。 */
-function ticket(overrides = {}) {
-  return { id: 't-1', sessionId: 's-1', status: 'open', mandateId: 'm-1', ...overrides };
+/** 账本替身（v2：activeMandate / listTasks / getTask）。 */
+function makeLedger({ mandate = null, tasks = [] } = {}) {
+  const rows = [...tasks];
+  return {
+    activeMandate: () => mandate,
+    listTasks: () => rows.map((row) => ({ ...row })),
+    getTask: (id) => {
+      const row = rows.find((entry) => entry.id === id);
+      return row === undefined ? null : { ...row };
+    },
+  };
 }
 
-const MANDATE = { id: 'm-1', sessionId: 's-1', status: 'active', planHash: 'h' };
-
-/** 一次默认的派发判定（3.3.0 起返回 Promise）。 */
+/** 一次默认的派发判定（返回 Promise）。 */
 function gate(overrides = {}) {
   return evaluateDispatchGate({
     agent: LEAD,
@@ -59,19 +72,26 @@ function gate(overrides = {}) {
     args: { task: '实现 X', ticket: 't-1' },
     requireMandate: true,
     requireTicket: true,
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket()] }),
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
     ...overrides,
   });
+}
+
+/** 断言拒绝并返回理由。 */
+function denyReason(decision) {
+  assert.ok(decision !== undefined, '应当被拒绝，实际放行了');
+  assert.equal(decision.kind, 'deny');
+  assert.ok(typeof decision.reason === 'string' && decision.reason.length > 0);
+  return decision.reason;
 }
 
 // ---------------------------------------------------------------- 识别 ---
 
 test('isNewWorkTool 只认开启新工作的工具', () => {
-  // 7.0.1：`commander_worker_spawn` 已从清单删除（Worker Session 实现已删除）。
   for (const name of ['subagent_implementer', 'subagent', 'subagent_fork', 'workflow']) {
     assert.equal(isNewWorkTool(name), true, name);
   }
-  for (const name of ['send_message', 'wait_agent', 'list_agents', 'team_task_create', 'commander_worker_spawn', 'commander_worker_send', 'read', '']) {
+  for (const name of ['send_message', 'wait_agent', 'list_agents', 'team_task_create', 'commander_worker_spawn', 'read', '']) {
     assert.equal(isNewWorkTool(name), false, name);
   }
   assert.equal(isNewWorkTool(null), false);
@@ -86,15 +106,37 @@ test('ticketFromDispatchArgs：ticket 参数优先，其次文本标记', () => 
   assert.equal(ticketFromDispatchArgs(null), undefined);
 });
 
+test('taskFromDispatchArgs：从 prompt/task/message 里找 [task:task-N]', () => {
+  assert.equal(taskFromDispatchArgs({ prompt: '[ticket:t-1] [task:task-9] 实现' }), 'task-9');
+  assert.equal(taskFromDispatchArgs({ task: '做点事 [task:task-3]' }), 'task-3');
+  assert.equal(taskFromDispatchArgs({ message: '续做 [task:task-4]' }), 'task-4');
+  assert.equal(taskFromDispatchArgs({ prompt: '没有标记' }), undefined);
+  assert.equal(taskFromDispatchArgs(null), undefined);
+});
+
 test('sessionIdOf 读不到时返回 undefined', () => {
   assert.equal(sessionIdOf(LEAD), 's-1');
   assert.equal(sessionIdOf({ session: { id: '' } }), undefined);
   assert.equal(sessionIdOf(null), undefined);
 });
 
+test('duplicateObjectiveTask：同会话、非终态、objective 归一化后相同才算重复', () => {
+  const current = task({ id: 't-2', objective: '把  X  实现出来' });
+  const other = task({ id: 't-1', state: 'working', objective: '把 x 实现出来' });
+  const hit = duplicateObjectiveTask(current, [current, other]);
+  assert.equal(hit?.id, 't-1');
+
+  // 不同会话 / 终态 / objective 不同 → 都不算重复。
+  assert.equal(duplicateObjectiveTask(current, [current, { ...other, sessionId: 's-9' }]), undefined);
+  assert.equal(duplicateObjectiveTask(current, [current, { ...other, state: 'done' }]), undefined);
+  assert.equal(duplicateObjectiveTask(current, [current, { ...other, objective: '另一件事' }]), undefined);
+  assert.equal(duplicateObjectiveTask(null, [current]), undefined);
+  assert.equal(duplicateObjectiveTask(task({ objective: '' }), [current]), undefined);
+});
+
 // ---------------------------------------------------------------- 放行 ---
 
-test('requireMandate=false：不再要求授权（0.5.0 行为）', async () => {
+test('requireMandate=false：整套门禁关闭（0.5.0 行为）', async () => {
   assert.equal(await gate({ requireMandate: false, ledger: makeLedger() }), undefined);
 });
 
@@ -119,219 +161,237 @@ test('不是"新工作"工具：放行', async () => {
 
 test('账本读状态抛错：放行（不拦合法派发）', async () => {
   const broken = {
-    activeMandate: () => {
-      throw new Error('boom');
-    },
-    listTickets: () => [],
-    getTicket: () => null,
+    activeMandate: () => { throw new Error('boom'); },
+    listTasks: () => [],
+    getTask: () => null,
   };
   assert.equal(await gate({ ledger: broken }), undefined);
 });
 
-test('requireTicket=false：有授权即可派发，不要求工单', async () => {
+test('requireTicket=false：有授权即可派发，不要求任务', async () => {
   assert.equal(await gate({ requireTicket: false, args: { task: '实现 X' }, ledger: makeLedger({ mandate: MANDATE }) }), undefined);
 });
 
-test('门禁是 async：返回 Promise，调用方必须 await（否则拿到的是"放行"的假象）', async () => {
-  // 3.3.0 改成 async 是为了在门禁里 `await ensureTeamTask()`（补建投影）。这条钉住
-  // 函数签名：回归成同步会让 `await` 变成无害的 no-op，但也意味着自愈路径被静默删掉。
+test('门禁是 async：返回 Promise，调用方必须 await', async () => {
   const result = gate();
   assert.equal(typeof result?.then, 'function', 'evaluateDispatchGate 必须返回 Promise');
   assert.equal(await result, undefined);
 });
 
-// ---------------------------------------------------------------- 拒绝 ---
-
-test('没有计划授权 → 拒绝，理由给出固定问题 id 与确认选项', async () => {
-  const decision = await gate({ ledger: makeLedger() });
-  assert.equal(decision.kind, 'deny');
-  assert.ok(decision.reason.includes(PLAN_QUESTION_ID), decision.reason);
-  assert.ok(decision.reason.includes(PLAN_CONFIRM_LABEL), decision.reason);
-  assert.match(decision.reason, /不要重试/u);
+test('合法派发 → 放行（specialist 参数或 Team 标记都算）', async () => {
+  assert.equal(await gate(), undefined);
+  assert.equal(
+    await gate({ name: 'subagent', args: { prompt: '[ticket:t-1] 实现 X' }, ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }) }),
+    undefined,
+  );
 });
 
-// --------------------------------------- 3.4.0 无 ask_user_question 的降级 ---
-//
-// 交叉审计发现的同类死锁：Mandate 只从 `ask_user_question` 的 post-execute 结果记录。
-// 这个工具不存在时永远拿不到授权 → 原来会**永久拒绝所有派发**。所以工具视图可读且
-// 确实没有 `ask_user_question` 时跳过授权门禁（协议仍要求先讲计划）。
+// ---------------------------------------------------------------- 授权 ---
+
+test('没有计划授权 → 拒绝，理由给出固定问题 id 与确认选项', async () => {
+  const reason = denyReason(await gate({ ledger: makeLedger({ tasks: [task()] }) }));
+  assert.ok(reason.includes(PLAN_QUESTION_ID), reason);
+  assert.ok(reason.includes(PLAN_CONFIRM_LABEL), reason);
+  assert.match(reason, /不要重试/u);
+});
 
 /** 工具视图里没有 ask_user_question 的 agent 视图。 */
 const NO_ASK_TOOLS = ['read', 'write', 'subagent', 'send_message', 'subagent_architect'];
 
-test('3.4.0 降级：没有 ask_user_question + 无 mandate → 放行', async () => {
+test('3.4.0 降级：没有 ask_user_question + 无 mandate → 放行（否则永远拿不到授权）', async () => {
   assert.equal(
-    await gate({ ledger: makeLedger({ mandate: null, tickets: [ticket()] }), availableTools: NO_ASK_TOOLS }),
+    await gate({ ledger: makeLedger({ mandate: null, tasks: [task()] }), availableTools: NO_ASK_TOOLS }),
     undefined,
   );
 });
 
-test('3.4.0 降级不是跳过所有校验：工单已结束 / 不存在 / 没带工单仍然拒绝', async () => {
+test('3.4.0 降级不是跳过所有校验：任务已结束 / 不存在 / 没带任务仍然拒绝', async () => {
   const availableTools = NO_ASK_TOOLS;
-  // 工单已结束：后续校验仍生效。
   const ended = await gate({
-    ledger: makeLedger({ mandate: null, tickets: [ticket({ status: 'done' })] }),
+    ledger: makeLedger({ mandate: null, tasks: [task({ state: 'done' })] }),
     availableTools,
   });
-  assert.equal(ended.kind, 'deny');
-  assert.match(ended.reason, /已结束/u);
-  // 工单不存在。
-  const missing = await gate({ ledger: makeLedger({ mandate: null, tickets: [] }), availableTools });
-  assert.equal(missing.kind, 'deny');
-  assert.match(missing.reason, /找不到工单/u);
-  // 没带工单（requireTicket 仍生效）。
-  const noTicket = await gate({
-    ledger: makeLedger({ mandate: null, tickets: [ticket()] }),
+  assert.match(denyReason(ended), /已结束/u);
+
+  const missing = await gate({ ledger: makeLedger({ mandate: null, tasks: [] }), availableTools });
+  assert.match(denyReason(missing), /找不到任务/u);
+
+  const noTask = await gate({
+    ledger: makeLedger({ mandate: null, tasks: [task()] }),
     args: { task: '实现 X' },
     availableTools,
   });
-  assert.equal(noTicket.kind, 'deny');
-  assert.match(noTicket.reason, /commander_ticket_create/u);
-});
-
-test('3.4.0 降级：没有 mandate 时不再校验"工单挂在旧授权下"', async () => {
-  // 降级路径下 mandate 为 null —— 根本没有"授权 id 对齐"这回事，不能报"上一版计划"。
-  const decision = await gate({
-    ledger: makeLedger({ mandate: null, tickets: [ticket({ mandateId: 'm-0' })] }),
-    availableTools: NO_ASK_TOOLS,
-  });
-  assert.equal(decision, undefined, '无 mandate 时不应因 mandateId 不一致而拒绝');
+  assert.match(denyReason(noTask), /commander_ticket_create/u);
 });
 
 test('3.4.0 降级判据：有 ask_user_question / 视图读不到 / 非数组 → 仍按"有"处理并拒绝', async () => {
-  const noMandate = () => makeLedger({ mandate: null, tickets: [ticket()] });
-  // 有 ask_user_question：原行为不变（必须先确认计划）。
+  const noMandate = () => makeLedger({ mandate: null, tasks: [task()] });
   const withAsk = await gate({ ledger: noMandate(), availableTools: ['read', 'ask_user_question', 'subagent'] });
-  assert.equal(withAsk.kind, 'deny');
-  assert.ok(withAsk.reason.includes(PLAN_QUESTION_ID), withAsk.reason);
-  // 视图读不到（undefined）→ 按"有"处理。
-  const unknown = await gate({ ledger: noMandate(), availableTools: undefined });
-  assert.equal(unknown.kind, 'deny');
-  assert.ok(unknown.reason.includes(PLAN_QUESTION_ID), unknown.reason);
-  // 不传 availableTools 也一样（兼容旧调用方）。
-  const absent = await gate({ ledger: noMandate() });
-  assert.equal(absent.kind, 'deny');
-  // 非数组（坏值）→ 按"有"处理。
-  const bad = await gate({ ledger: noMandate(), availableTools: 'read' });
-  assert.equal(bad.kind, 'deny');
+  assert.ok(denyReason(withAsk).includes(PLAN_QUESTION_ID));
+  assert.equal((await gate({ ledger: noMandate(), availableTools: undefined })).kind, 'deny');
+  assert.equal((await gate({ ledger: noMandate() })).kind, 'deny');
+  assert.equal((await gate({ ledger: noMandate(), availableTools: 'read' })).kind, 'deny');
 });
 
-test('有授权但没带工单 → 拒绝，并提示先建工单/列出已有工单', async () => {
-  const open = [ticket({ id: 't-1' }), ticket({ id: 't-2' })];
-  const decision = await gate({ args: { task: '实现 X' }, ledger: makeLedger({ mandate: MANDATE, tickets: open }) });
-  assert.equal(decision.kind, 'deny');
-  assert.match(decision.reason, /commander_ticket_create/u);
-  assert.ok(decision.reason.includes('t-1') && decision.reason.includes('t-2'), decision.reason);
+test('有授权但没带任务 → 拒绝，并提示先建任务/列出未结算任务', async () => {
+  const open = [task({ id: 't-1' }), task({ id: 't-2' })];
+  const reason = denyReason(await gate({ args: { task: '实现 X' }, ledger: makeLedger({ mandate: MANDATE, tasks: open }) }));
+  assert.match(reason, /commander_ticket_create/u);
+  assert.ok(reason.includes('t-1') && reason.includes('t-2'), reason);
 });
 
-test('工单不存在/不属于本会话 → 拒绝', async () => {
-  const decision = await gate({ ledger: makeLedger({ mandate: MANDATE, tickets: [] }) });
-  assert.equal(decision.kind, 'deny');
-  assert.match(decision.reason, /找不到工单/u);
+test('任务不存在/不属于本会话 → 拒绝', async () => {
+  const reason = denyReason(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [] }) }));
+  assert.match(reason, /找不到任务/u);
 });
 
-test('工单已结束 → 拒绝（要求新建工单）', async () => {
-  const decision = await gate({
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ status: 'done' })] }),
+test('任务已结束 → 拒绝（要求新建任务）', async () => {
+  const reason = denyReason(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [task({ state: 'done' })] }) }));
+  assert.match(reason, /已结束/u);
+  assert.match(reason, /新建任务/u);
+});
+
+// ------------------------------------------------ 契约 §9.3 任务质量四项 ---
+
+test('§9.3 ①：建单缺验收判据 → 拒绝并给出补法', async () => {
+  const reason = denyReason(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [task({ acceptance: [] })] }) }));
+  assert.match(reason, /验收判据/u);
+  assert.match(reason, /commander_ticket_update/u);
+  assert.match(reason, /acceptance/u);
+});
+
+test('§9.3 ②：建单缺写作用域 → 拒绝并给出补法', async () => {
+  const reason = denyReason(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [task({ writeScopes: [] })] }) }));
+  assert.match(reason, /写作用域/u);
+  assert.match(reason, /scope/u);
+});
+
+test('§9.3 ③：依赖未完成 → 拒绝并点名依赖', async () => {
+  const dep = task({ id: 't-0', state: 'working' });
+  const target = task({ id: 't-1', deps: ['t-0'] });
+  const reason = denyReason(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [target, dep] }) }));
+  assert.ok(reason.includes('t-0'), reason);
+  assert.ok(reason.includes('working'), reason);
+});
+
+test('§9.3 ④：同目标任务已在跑且有 owner → 拒绝，提示改派对方', async () => {
+  const ownerTask = task({
+    id: 't-8',
+    state: 'working',
+    objective: '把 X 实现出来',
+    owner: { name: 'x-lead' },
   });
-  assert.equal(decision.kind, 'deny');
-  assert.match(decision.reason, /已结束/u);
-  assert.match(decision.reason, /新建工单/u);
+  const current = task({ id: 't-9', state: 'queued', objective: '把  X  实现出来' });
+  const reason = denyReason(await gate({
+    args: { ticket: 't-9' },
+    ledger: makeLedger({ mandate: MANDATE, tasks: [current, ownerTask] }),
+  }));
+  assert.ok(reason.includes('t-8'), reason);
+  assert.ok(reason.includes('x-lead'), reason);
+  assert.match(reason, /send_message/u);
 });
 
-test('工单建立在旧授权下 → 拒绝（计划已更新）', async () => {
-  const decision = await gate({
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ mandateId: 'm-0' })] }),
-  });
-  assert.equal(decision.kind, 'deny');
-  assert.match(decision.reason, /上一版计划/u);
+test('§9.3 ④：对方没有 owner / 本任务不在 queued → 不拦', async () => {
+  const noOwner = task({ id: 't-8', state: 'working', objective: '把 X 实现出来' });
+  assert.equal(await gate({
+    args: { ticket: 't-9' },
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task({ id: 't-9', objective: '把 X 实现出来' }), noOwner] }),
+  }), undefined);
+  // 本任务已在 working（续做/补派）时不按重复目标拦。
+  const working = task({ id: 't-9', state: 'working', objective: '把 X 实现出来' });
+  const ownerTask = task({ id: 't-8', state: 'working', objective: '把 X 实现出来', owner: { name: 'x-lead' } });
+  assert.equal(await gate({
+    args: { ticket: 't-9' },
+    ledger: makeLedger({ mandate: MANDATE, tasks: [working, ownerTask] }),
+  }), undefined);
 });
 
-test('合法派发 → 放行（specialist 参数或 Team 标记都算）', async () => {
-  assert.equal(await gate(), undefined);
-  assert.equal(
-    await gate({ name: 'subagent', args: { prompt: '[ticket:t-1] 实现 X' }, ledger: makeLedger({ mandate: MANDATE, tickets: [ticket()] }) }),
-    undefined,
-  );
+test('§9.3：四项质量检查只在能读到任务记录时生效（读不到就跳过）', async () => {
+  // ledger 没有 getTask（旧实现）→ 质量检查整段跳过，行为回到"只校验任务板"。
+  const legacyLedger = {
+    activeMandate: () => MANDATE,
+    listTasks: () => [],
+  };
+  assert.equal(await gate({ ledger: legacyLedger, teamBoard: undefined }), undefined);
 });
 
-// 7.0.1：`commander_worker_spawn` 的用例随 Worker Session 实现一起删除。
-// 同一道门禁对 `workflow`（仍在 NEW_WORK_TOOLS 里、对指挥官已被硬门禁关闭）继续生效，
-// 但正常部署里走不到 —— 这里保留对 Team 建人工具的覆盖即可。
+test('§9.3：调用方传入 task 时以传入记录为准（pre-execute 预先读好）', async () => {
+  // 账本里的任务合格，但调用方传进来的记录缺验收 → 仍然拒绝（以"真实读取"为准）。
+  const reason = denyReason(await gate({
+    task: task({ acceptance: [] }),
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
+  }));
+  assert.match(reason, /验收判据/u);
+});
 
-// ------------------------------------------------------- 共享任务板（1.2.0 D） ---
+test('§9.3：多项同时不达标 → 一次列全（不要挤牙膏）', async () => {
+  const dep = task({ id: 't-0', state: 'queued' });
+  const target = task({ id: 't-1', acceptance: [], writeScopes: [], deps: ['t-0'] });
+  const reason = denyReason(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [target, dep] }) }));
+  assert.match(reason, /验收判据/u, reason);
+  assert.match(reason, /写作用域/u, reason);
+  assert.ok(reason.includes('t-0'), reason);
+});
+
+// ------------------------------------------------------- 共享任务板投影 ---
 
 /** 一个只读任务板适配器。 */
 function board(tasks = []) {
-  return { getTask: (id) => tasks.find((task) => task.id === id) };
+  return { getTask: (id) => tasks.find((entry) => entry.id === id) };
 }
 
 /** 能派 teammate 的合法参数。 */
 const SPAWN_ARGS = { name: 'reviewer', prompt: '[ticket:t-1] 实现 X' };
 
-/** 无投影的工单 + 可派 teammate 的调用。 */
+/** 无投影的任务 + 可派 teammate 的调用。 */
 function noProjectionGate(overrides = {}) {
   return gate({
     name: 'subagent',
     args: SPAWN_ARGS,
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: null })] }),
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
     teamBoard: board([]),
     requireTeamTask: true,
     ...overrides,
   });
 }
 
-test('taskFromDispatchArgs：从 prompt/task/message 里找 [task:task-N]', () => {
-  assert.equal(taskFromDispatchArgs({ prompt: '[ticket:t-1] [task:task-9] 实现' }), 'task-9');
-  assert.equal(taskFromDispatchArgs({ task: '做点事 [task:task-3]' }), 'task-3');
-  assert.equal(taskFromDispatchArgs({ message: '续做 [task:task-4]' }), 'task-4');
-  assert.equal(taskFromDispatchArgs({ prompt: '没有标记' }), undefined);
-  assert.equal(taskFromDispatchArgs(null), undefined);
-});
-
-test('D：没有 Agent Teams（teamBoard 为 undefined）→ 整段跳过，行为与 1.1.x 一致', async () => {
+test('没有 Agent Teams（teamBoard 为 undefined）→ 整段跳过，也不尝试补建', async () => {
   assert.equal(
-    await gate({ name: 'subagent', args: SPAWN_ARGS, ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: null })] }) }),
+    await gate({ name: 'subagent', args: SPAWN_ARGS, ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }) }),
     undefined,
   );
-  // 即使提供了 ensureTeamTask，也不该在没有任务板的部署里被调用。
   let called = 0;
   await gate({
     name: 'subagent',
     args: SPAWN_ARGS,
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: null })] }),
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
     ensureTeamTask: async () => { called += 1; return 'task-1'; },
   });
   assert.equal(called, 0, '没有 Agent Teams 时不应尝试补建投影');
 });
 
-test('D-1：没有投影 + 自愈成功 → 直接放行（不再让模型去触发投影）', async () => {
-  // 会话 def6609d 的根因：旧实现拒绝并让模型"更新工单状态（例如 progress）触发投影"，
-  // 而 3.0.0 起指挥官改工单推进状态被层级门禁拒绝 → 两条门禁互相矛盾。
-  // 3.3.0 改成插件自己补建：ensureTeamTask 返回 taskId → 放行。
+test('没有投影 + 自愈成功 → 直接放行（不再让模型去触发投影）', async () => {
   const calls = [];
   const decision = await noProjectionGate({
-    ensureTeamTask: async (agent, gateTicket) => {
-      calls.push({ agent, ticket: gateTicket });
+    ensureTeamTask: async (agent, gateTask) => {
+      calls.push({ agent, task: gateTask });
       return 'task-9';
     },
   });
   assert.equal(decision, undefined, '自愈成功后应直接放行');
   assert.equal(calls.length, 1, 'ensureTeamTask 应被调用一次');
-  assert.equal(calls[0].agent, LEAD, 'ensureTeamTask 要拿到发起派发的 agent');
-  assert.equal(calls[0].ticket.id, 't-1', 'ensureTeamTask 要拿到工单');
+  assert.equal(calls[0].agent, LEAD);
+  assert.equal(calls[0].task.id, 't-1');
 });
 
-test('D-1：自愈补建的任务不需要再读板校验（刚建的一定存在且 pending）', async () => {
-  // 补建后任务板上可能还看不到（服务缓存/时序），此时若再 getTask 校验会误拒。
-  const decision = await noProjectionGate({
-    teamBoard: { getTask: () => undefined },
-    ensureTeamTask: async () => 'task-9',
-  });
-  assert.equal(decision, undefined, '补建成功后不应再读板校验');
+test('自愈补建的任务不需要再读板校验（刚建的一定存在且 pending）', async () => {
+  assert.equal(
+    await noProjectionGate({ teamBoard: { getTask: () => undefined }, ensureTeamTask: async () => 'task-9' }),
+    undefined,
+  );
 });
 
-test('D-1：自愈失败（返回 undefined / 抛错 / 未提供）→ 拒绝，且理由只给当前实现允许的动作', async () => {
+test('自愈失败（undefined / 抛错 / 非法 id / 未提供）→ 拒绝，理由只给允许的动作', async () => {
   const failureModes = [
     ['返回 undefined', async () => undefined],
     ['抛错', async () => { throw new Error('TEAM_INVALID_WRITE_SCOPE'); }],
@@ -340,12 +400,9 @@ test('D-1：自愈失败（返回 undefined / 抛错 / 未提供）→ 拒绝，
   ];
   for (const [label, ensureTeamTask] of failureModes) {
     const decision = await noProjectionGate(ensureTeamTask === undefined ? {} : { ensureTeamTask });
-    assert.equal(decision?.kind, 'deny', `${label} 时应拒绝`);
-    const reason = decision.reason;
-    // 核心回归：**不再**让模型用 status（progress）去触发投影 —— 那会被层级门禁拒绝。
+    const reason = denyReason(decision);
     assert.ok(!reason.includes('例如 progress'), `${label}：理由不得出现 progress 指令：${reason}`);
     assert.match(reason, /只改描述字段/u, `${label}：应给出"只改描述字段"这条路`);
-    // 7.0.0：Worker Session 通道已下线，兜底改为"标 blocked + 上报用户 + 不要换通道"。
     assert.match(reason, /不要换通道/u, `${label}：应说明不要换通道`);
     assert.match(reason, /blocked/u, `${label}：应给出标 blocked 上报这条路`);
     assert.match(reason, /层级门禁/u, `${label}：应说明为什么不能用 status`);
@@ -354,42 +411,39 @@ test('D-1：自愈失败（返回 undefined / 抛错 / 未提供）→ 拒绝，
   }
 });
 
-test('D-1：投影任务不存在 → 拒绝，理由给"只改描述字段"与不要换通道', async () => {
-  const missing = await gate({
+test('投影任务不存在 → 拒绝，理由给"只改描述字段"与不要换通道', async () => {
+  const reason = denyReason(await gate({
     name: 'subagent',
     args: SPAWN_ARGS,
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: 'task-1' })] }),
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task({ sources: { boardTaskId: 'task-1', boardRevision: 0 } })] }),
     teamBoard: board([]),
     requireTeamTask: true,
-  });
-  assert.equal(missing.kind, 'deny');
-  assert.match(missing.reason, /不存在/u);
-  assert.match(missing.reason, /只改描述字段/u);
-  assert.match(missing.reason, /不要换通道/u);
+  }));
+  assert.match(reason, /不存在/u);
+  assert.match(reason, /只改描述字段/u);
+  assert.match(reason, /不要换通道/u);
 });
 
-test('D-1：投影任务已结束 → 拒绝（要求新建工单）', async () => {
+test('投影任务已结束 → 拒绝（要求新建任务）', async () => {
   for (const status of ['completed', 'deleted']) {
-    const ended = await gate({
+    const reason = denyReason(await gate({
       name: 'subagent',
       args: SPAWN_ARGS,
-      ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: 'task-1' })] }),
+      ledger: makeLedger({ mandate: MANDATE, tasks: [task({ sources: { boardTaskId: 'task-1', boardRevision: 0 } })] }),
       teamBoard: board([{ id: 'task-1', status }]),
       requireTeamTask: true,
-    });
-    assert.equal(ended.kind, 'deny', status);
-    assert.match(ended.reason, /已结束/u);
+    }));
+    assert.match(reason, /已结束/u, status);
   }
 });
 
-test('D-1：有有效投影 → 放行，且不会调用 ensureTeamTask（不重复建任务）', async () => {
+test('有有效投影 → 放行且不重复建任务；requireTeamTask=false 时也不补建', async () => {
   let called = 0;
-  const ledger = makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: 'task-1' })] });
   assert.equal(
     await gate({
       name: 'subagent',
       args: SPAWN_ARGS,
-      ledger,
+      ledger: makeLedger({ mandate: MANDATE, tasks: [task({ sources: { boardTaskId: 'task-1', boardRevision: 1 } })] }),
       teamBoard: board([{ id: 'task-1', status: 'pending' }]),
       requireTeamTask: true,
       ensureTeamTask: async () => { called += 1; return 'task-9'; },
@@ -397,12 +451,12 @@ test('D-1：有有效投影 → 放行，且不会调用 ensureTeamTask（不重
     undefined,
   );
   assert.equal(called, 0, '已有有效投影时不应再补建');
-  // requireTeamTask=false 时无投影也放行（不尝试补建）。
+
   assert.equal(
     await gate({
       name: 'subagent',
       args: SPAWN_ARGS,
-      ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: null })] }),
+      ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
       teamBoard: board([]),
       requireTeamTask: false,
       ensureTeamTask: async () => { called += 1; return 'task-9'; },
@@ -412,11 +466,11 @@ test('D-1：有有效投影 → 放行，且不会调用 ensureTeamTask（不重
   assert.equal(called, 0, 'requireTeamTask=false 时不应补建');
 });
 
-test('D-1 只约束 Team 通道：一次性 specialist 不受影响', async () => {
+test('任务板检查只约束 Team 通道：一次性 specialist 不受影响', async () => {
   assert.equal(
     await gate({
       args: { task: '实现 X', ticket: 't-1' },
-      ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: null })] }),
+      ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
       teamBoard: board([]),
       requireTeamTask: true,
     }),
@@ -424,13 +478,12 @@ test('D-1 只约束 Team 通道：一次性 specialist 不受影响', async () =
   );
 });
 
-test('D-2：requireTeamTaskMarker 要求 prompt 带 [task:task-N] 且与投影一致', async () => {
-  const ledger = makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: 'task-1' })] });
+test('requireTeamTaskMarker：prompt 必须带 [task:task-N] 且与投影一致', async () => {
+  const ledger = makeLedger({ mandate: MANDATE, tasks: [task({ sources: { boardTaskId: 'task-1', boardRevision: 0 } })] });
   const teamBoard = board([{ id: 'task-1', status: 'pending' }]);
 
   const missing = await gate({ name: 'subagent', args: SPAWN_ARGS, ledger, teamBoard, requireTeamTask: true, requireTeamTaskMarker: true });
-  assert.equal(missing.kind, 'deny');
-  assert.match(missing.reason, /\[task:task-N\]/u);
+  assert.match(denyReason(missing), /\[task:task-N\]/u);
 
   const mismatched = await gate({
     name: 'subagent',
@@ -440,8 +493,7 @@ test('D-2：requireTeamTaskMarker 要求 prompt 带 [task:task-N] 且与投影�
     requireTeamTask: true,
     requireTeamTaskMarker: true,
   });
-  assert.equal(mismatched.kind, 'deny');
-  assert.match(mismatched.reason, /不一致/u);
+  assert.match(denyReason(mismatched), /不一致/u);
 
   assert.equal(
     await gate({
@@ -456,11 +508,10 @@ test('D-2：requireTeamTaskMarker 要求 prompt 带 [task:task-N] 且与投影�
   );
 });
 
-test('D-2：自愈补建后，marker 要与新 taskId 一致', async () => {
-  // 补建得到 task-9：prompt 里写 [task:task-9] 才放行，写旧 id 仍拒绝。
+test('自愈补建后，marker 要与新 taskId 一致', async () => {
   const base = {
     name: 'subagent',
-    ledger: makeLedger({ mandate: MANDATE, tickets: [ticket({ teamTaskId: null })] }),
+    ledger: makeLedger({ mandate: MANDATE, tasks: [task()] }),
     teamBoard: board([]),
     requireTeamTask: true,
     requireTeamTaskMarker: true,
@@ -468,6 +519,5 @@ test('D-2：自愈补建后，marker 要与新 taskId 一致', async () => {
   };
   assert.equal(await gate({ ...base, args: { name: 'reviewer', prompt: '[ticket:t-1] [task:task-9] 实现' } }), undefined);
   const mismatched = await gate({ ...base, args: { name: 'reviewer', prompt: '[ticket:t-1] [task:task-1] 实现' } });
-  assert.equal(mismatched.kind, 'deny');
-  assert.match(mismatched.reason, /不一致/u);
+  assert.match(denyReason(mismatched), /不一致/u);
 });

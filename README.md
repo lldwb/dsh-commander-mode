@@ -25,7 +25,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 ## 加载方式
 
-加载方式：按需（挂载点：声明「指挥者模式」agent preset——3 个工单工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets`）、每位专家一个 `subagent_<id>`（出厂名册 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:sync-board` 每轮看板上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
+加载方式：按需（挂载点：声明「指挥者模式」agent preset——3 个任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets`）、每位专家一个 `subagent_<id>`（出厂名册 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
 
 > 加载方式是 DSH 插件开发的必答项（工作区约定 §10.0）：按需的必须有入口与退路，
 > 常驻的必须写理由。这条标记行供人工审阅与将来做门禁。
@@ -329,61 +329,64 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 身份判别的三个证据都来自 `childSessionMeta()`：`header.parentSession`、
 `header.origin === 'subagent'`、`header.delegationDepth > 0`。
 
-## 看板与告警
+## 任务登记册与监督器
 
-看板是**每轮运行时上下文**（`systemPrompt.context`，与用户请求同一条消息）里的确定性文本，
-比 section 的遵从率高得多。四个部分：
+任务状态不靠模型记忆：每条任务是一份**落盘**的记录，跨回合、压缩、重启都在。
 
-- **同步看板**（`syncGuard` 控制）：任务板几项已结算 / 谁还没结算、计划清单完成度、
-  每个成员 running 还是 inactive；有未同步项时直接给 `todo_write` / `send_message` 指令。
-  任务板进展由**小组长**写，指挥官只核对。
-- **工单看板**：计划授权状态、进行中工单、待验收 / 受阻 / 失败 / 停滞 / 等你回答的项与下一步
-  动作；优先级 = 等你回答 > 受阻 > 失败 > 待验收 > 停滞 > 进行中，最多列 6 项；
-  没有工单且没有授权时**不产生任何文本**（安静默认）。
-- **执行者看板**：被委派的小组长 / 子智能体也拿到自己的看板（并行度、下级状态），
-  否则"规则只放指挥官那一层"等于只治症状。
-- **长会话体检**：定期把"规则漂移"摆到眼前（规则每轮重注入、用户消息不会被剪，
-  所以退化不是"忘了"而是"漂移了"）。
+### 任务登记册
 
-回合还没结束就还有未同步项时，`agent/turn-stopping` 会注入一次提醒（每回合最多一次）。
+每条任务记录包含：`id` / `title` / `objective` / `acceptance[]` / `state` / `owner` /
+`assignment`（派发时间、次数、通道、工具、执行者、最近回报）/ `deps` / `writeScopes` /
+`priority` / `evidence[]` / `nextAction` / `blocker` / `history[]` / `sources` / `legacy`。
 
-### 13 类看板告警
+**七态**：`queued`（已建未派）、`working`（已派在跑）、`waiting_person`（等人验收 / 等人回答）、
+`blocked`（受阻）、`failed`（失败，可重派）、`done`、`cancelled`。
 
-| code | 含义 |
-|---|---|
-| `plan-stale` | 任务结算发生在计划清单最后一次更新之后 |
-| `board-open-plan-closed` | 计划清单说全做完了，任务板还有未结算任务 |
-| `plan-missing` | 任务板已有结算项，但**从未**写过计划清单（弱提醒，不拦回合） |
-| `board-stale-open` | **孤儿任务**：未结算、无人认领或主人已停手，且超过宽限期 |
-| `channel-drift` | **团队闲置**：任务板还开着，最近几次派活却全走一次性 specialist（不拦回合） |
-| `all-idle-stalled` | 全员 inactive 但板上还有活——不会再有通知唤醒你 |
-| `ticket-backlog` | 工单积压（太多未结算的单子同时开着） |
-| `ticket-created-not-dispatched` | 建了单但没派活（超 2 分钟仍无 assignment，且不在等用户） |
-| `fan-out-unused` | 小组长独干：明明可以派下级却全部自己扛 |
-| `scope-conflict` | 同一批文件被多个工单声明为写作用域，且双方都在跑；同一冲突对只报一次（消失后重置），文案给"唯一 owner / 文件名前缀 / 真串行 + git 提交窗口"的处置 |
-| `parallel-underused` | 并行度不足：本可并行的活被串行推进 |
-| `starved-ticket` | **多线并行时被冷落的线**：另一条工单在推进，这条超过 25 分钟没被碰 |
-| `dispatch-focus` | 派活过度集中：长期只推同一个小队长，把并行做成串行 |
+六态回报映射：`progress → working`、`waiting → waiting_person`、`ready → waiting_person`、
+`blocked → blocked`、`failed → failed`、`dropped → cancelled`。
 
-每条告警都设计成**可被行动消除**（去更新那条线、去派活、去结算，它就会消失），
-不会变成永久噪音。
+**验收判据**逐项记录 `pending | pass | fail`；**证据**六种（`commit` / `test` / `file` /
+`review` / `legacy-ticket` / `note`），其中 `note` 不可回查，其余要求 `ref` 非空。
 
-## 看门狗与唤醒链
+**完成门禁**：`done` 必须同时满足——① 验收判据全部 `pass`；② 至少一条可回查证据
+（`requireEvidence: false` 可关掉这一项）；③ 子树没有 `running` 下级；④ 依赖任务都已完成。
+任一条不满足都会被拒绝，并逐项列出缺什么、怎么补。
 
-只补"检测"是不够的：告警的可见性建立在"agent 正在运行"这个前提上，而停下来恰恰是
-"它不运行"。所以插件自己补了唤醒机制。
+**有界**：活跃任务上限 100、总任务保留上限由 `maxTasks` 控制；已完成任务保留 14 天后可裁剪；
+历史/证据/验收/依赖各有条数上限。
 
-### 停滞看门狗（`stallWatchdog`）
+### 监督器（12 条确定性规则）
 
-空闲、没有在飞下级、账本里却还有未结算活 → 插件**主动唤醒指挥官一次**（`steer`）。
-这是插件在投递唤醒，不是让 agent 自己轮询。宽限期刻意短：90 秒；"回合刚结束 + 还有 open
-工单 + 没有下级在跑"这个最强停滞信号是 15 秒。小组长侧只有一个判据：**有代投通知就立即
-唤醒**，不等宽限——它的活由指挥官派，不替它判断"有活没活"。看门狗**只提醒，不自动改状态**。
+| 规则 | 触发 | 动作 |
+|---|---|---|
+| `task-stale` | `working` 超过 `taskStaleMs` 没有活动 | 定向催办 owner；连续停滞升级为受阻并上报 |
+| `task-claimed-idle` | owner 存在但成员树里全 `inactive` | 冷唤醒 owner 或换人重派 |
+| `task-ready-unverified` | 回报 `ready` 但验收未全 pass / 缺证据 | 要求补证或派独立验证者 |
+| `task-done-without-evidence` | 目标 `done` 但判据/证据/子树/依赖不满足 | 由完成门禁确定性拒绝 |
+| `task-drift` | 登记册与共享任务板不一致 | 以板为权威回写并记 drift |
+| `task-dep-blocked` | 依赖未完成却被派发 / 认领 | 由派发门禁拒绝并点名依赖 |
+| `waiting-person-digest` | 有等人决定的任务 | 合并成一条 attention 摘要（按 `attentionDigestMs` 去重） |
+| `idle-open-work` | 空闲 + 无在飞下级 + 有可推进任务 | NextActionBrief 续跑（沿用 90 秒宽限 / 20 分钟冷却语义） |
+| `goal-progress-stalled` | goal 连续多轮没有进展 | 建议 `update_goal blocked`（只建议，不改 goal） |
+| `goal-completable` | goal active 且任务全部完成且证据齐 | 建议 `update_goal complete` |
+| `orphan-attention` | 受阻任务跨 ≥2 轮没有变化 | 升级成一条用户摘要（一次） |
+| `evidence-suspect` | 证据回查失败（commit / 文件不存在） | 降级重验并要求补证据 |
+
+同一判定有稳定去重键与冷却窗口，每轮最多 3 条 `wake`/`notify`（其余降级为上下文提示），
+同一状态不重复发。**legacy 任务（迁移来的旧单）不自动唤醒、不自动催办**，只出现在恢复简报与
+attention 摘要里，等用户确认。
+
+### 续跑与恢复
+
+- **NextActionBrief**：空闲但有可推进任务时注入一次「任务 × 下一步 × 该催谁 / 派谁 / 验收谁」，
+  由插件唤醒，不是让 agent 轮询。
+- **Resume Brief**：启动、恢复、fork、压缩之后注入一次未完成任务简报（做到哪 / 证据 / 下一步 /
+  阻塞），不重复已完成项。
+- **压缩后**：登记册上下文仍然完整（它每轮从账本重算，不依赖对话历史）。
 
 ### 通知补投与冷唤醒
 
-运行时的结算通知在父级回合不在跑时会**静默丢弃**（既不生成、不排队、也不唤醒）。插件的
-补救分三层：
+运行时的结算通知在父级回合不在跑时会**静默丢弃**（既不生成、不排队、也不唤醒）。插件的补救分三层：
 
 1. **入队 + 补投**（`lib/pending-notices.js`）：送不到的通知入账本队列（同一子会话只留一条、
    TTL 6 小时、上限 20 条），父级下次渲染上下文时补投并清空，不重复轰炸；会话开场 /
@@ -397,89 +400,81 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 
 ### 退化输出看门狗（`degenerationGuard`）
 
-模型陷入重复循环（例如 `Emit. Now. OK.` 无限重复、或反复对自己说"现在发工具调用"却真的
-不发）时，**在生成中途掐断**当前回合，并把"改用工具、长文档分段写、不要复述计划"的说明
-排给下一回合：`agent.cancel({ kind: 'hook', reason: 'degeneration' }, { keepInbox: true })`。
+模型陷入重复循环（例如 `Emit. Now. OK.` 无限重复）时，**在生成中途掐断**当前回合，并把
+"改用工具、长文档分段写、不要复述计划"的说明排给下一回合：
+`agent.cancel({ kind: 'hook', reason: 'degeneration' }, { keepInbox: true })`。
 
 判据：末尾**连续重复** ≥ 20 次（≥ 8 字符单元）+ 周期搜索（末尾连续 3 个周期全等），
 只取语义明确的正文增量（不拿 frame 元数据当正文），**宁可漏报不可误报**。
-另加**熔断**：60 秒内最多掐 3 次，超过只 warn 不再 cancel，交给 `max-tokens` 自然收场
-（连掐不会让任务变好，只会烧预算）。
+另加**熔断**：60 秒内最多掐 3 次，超过只 warn 不再 cancel，交给 `max-tokens` 自然收场。
 
-## 工单、计划授权与账本
+## 任务工具与计划授权
 
-把"派活"从一段文本变成**有状态、可审计、可恢复**的工单。三个工具：
+把"派活"从一段文本变成**有状态、可审计、可恢复**的任务。三个工具：
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
-| `commander_ticket_create` | 建工单 | `title`（必填）、`intent`、`acceptance`（验收判据数组，建议至少一条）、`scope`（写作用域，只是提示不是锁） |
-| `commander_ticket_update` | 改状态 / 结算 / 改描述 | `status`（`progress` / `waiting` / `ready` / `blocked` / `failed` / `dropped` 六态回报，外加 `done` / `cancelled`）、`reason`、描述字段 |
-| `commander_tickets` | 只读列出当前会话的工单 | 返回工单的当前状态与 `updated_at` 等字段 |
+| `commander_ticket_create` | 建任务 | `title`（必填）、`objective`、`acceptance`（**必填**，字符串数组 ≥1）、`scope`（**必填**，写作用域数组 ≥1）、`deps`、`priority` |
+| `commander_ticket_update` | 改状态 / 结算 / 改描述 | `ticket`（必填）、`status`（六态 + `done` / `cancelled`）、`summary`、`question`、`reason`、`evidence[]`、`next_action`、`acceptance_results[]`、`confirmed_by_user`、描述字段 |
+| `commander_tickets` | 只读查看登记册 | 返回当前会话的任务视图（状态 / owner / 下一步 / 证据 / attention / legacy 标记）、授权与迁移信息；`include_ended` 可含已结束 |
 
-`commander_ticket_create` 的返回不只是工单本身：还带 `mandate_pending`（本会话是否还没有计划
-授权）、`mandate_required`（当前部署是否要求授权）与一段 `note`（下一步该做什么）；
-装了 Agent Teams 时另有 `team_task_id`（派发时在 prompt 首行并列写 `[ticket:t-N] [task:task-N]`）。
-刚建单的返回里 `note` 会明确写「下一步必须派活」，因为**建单不等于派活**。
-
-建单 / 更新的返回还可能带**同文件冲突预警**：`scope_conflicts`（与同会话未结算工单重叠的文件，
-含对方工单 id、共同路径、是否双方都在飞）与 `scope_conflict_warning`（可执行的处置文本）；
-无重叠或冲突对象已结束时不出现（见「共享文件与 git 协作」）。
+刚建任务的返回里 `note` 会明确写「下一步必须派活」，因为**建单不等于派活**；
+同目标的未结束任务会以 `duplicate_of` 提示（优先改派/推进已有任务，而不是并行开新的一份）。
 
 **闭环**：
 
 1. **计划确认有固定格式**：必须用 `ask_user_question`，问题 id 精确写成 `commander-plan`，
    选项第一项 label 精确写成「确认，开始执行」，第二项「需要调整」。只有选中第一项
    （或自定义答案以"确认"开头）才算拿到**计划授权（Mandate）**。
-2. **建单即派**：计划确认后，每一项要交付的活用 `commander_ticket_create` 建工单，
+2. **建单即派**：计划确认后，每一项要交付的活用 `commander_ticket_create` 建任务，
    **建单后必须在同一回合内完成派活**（`team_task_update action:"reassign"` + `send_message`，
-   prompt 首行写 `[ticket:t-N]`）；做不到就在回复里说明为什么先不派。一张工单可多次派发
-   （首轮实现、按验收意见修正、独立审查）。
+   prompt 首行写 `[ticket:t-N]`）；做不到就在回复里说明为什么先不派。
 3. **回报必须结构化**：执行者（小组长）最终答复最后一行写
    `STATUS: progress|waiting|ready|blocked|failed|dropped`，并用 `commander_ticket_update`
-   回报推进状态；指挥官只核对、验收后才 `done` / `cancelled`。
+   回报推进状态（可同时带 `evidence` 与 `next_action`）；指挥官只核对、验收后才 `done` / `cancelled`。
 4. **Team 通道**可另带 `[task:task-N]` marker（`requireTeamTaskMarker` 默认关，
    投影已由插件自动建立，强制模型复述 task id 只会增加一轮重试）。
 
-**账本**：
-
-- 位置：默认 `<DSH_HOME>/commander/<profile>.json`；配置 `stateDir` 可改（相对路径以
-  `DSH_HOME` 为基准；`.json` 结尾视为文件，否则视为目录）；
-- 原子写（临时文件 + rename）、损坏 JSON 自动备份为 `*.corrupt-<时间戳>` 后用空账本启动、
-  按会话隔离、最多保留 `maxTickets` 张（超出裁剪最老的已结束工单）；
-- 只存工单 / 授权 / 派发 / 回报 / 通知这类状态事实；**不存**会话正文或子代理输出；
-- 写盘失败降级为"内存继续 + warning"，绝不把工具调用弄挂；
-- 同步账本会持久化看板状态（任务板镜像、计划快照、派活计数、小组长定位、共享写冲突去重状态），
-  重启后看板与「重复建小组长」门禁仍然有效；
-- 关掉 `ledger: false` 时退化为"只有同步看板与协议"（没有工单工具、没有授权门禁）。
-
 ### 任务板投影
 
-装了「智能体团队」时，每张工单会被**单向投影**成共享任务板上的一张任务：账本仍是权威，
+装了「智能体团队」时，每条任务会被**单向投影**成共享任务板上的一张任务：账本仍是权威，
 任务板是它的可见层。投影任务描述的前三行是机器 marker：
 
 ```text
 [commander:ticket=t-17]
 [commander:channel=team]
 [commander:status=working]
-
-<intent>
-## 验收判据
-- ...
 ```
 
-- **状态映射**：`open` → `pending`；`working`（Team 通道）→ `in_progress`；
-  `waiting` / `review` / `blocked` / `failed` 保持原 status（真实状态见
-  `[commander:status=...]`）；`done` → `completed`；`cancelled` → `deleted`。
-- **自动绑定 owner**：`subagent` 成功后插件把投影任务 `reassign` 给该队友，
-  "建板必有主"不再依赖模型自觉。
-- **写作用域清洗**：工单的 `scope` 经 `sanitizeWriteScopes()` 清洗后才进板上 `writeScopes`——
-  只接受工作区相对路径，绝对路径 / 空段 / `.` / `..` 段丢弃（运行时会拒绝这些值并抛
-  `TEAM_INVALID_WRITE_SCOPE`）；丢弃不影响派发，工单本身保留完整 `scope`。
-- **三条纪律**：板上的投影任务不要重复创建（模型自己建的旧任务会被**收养**，
-  不会出现两份）；任务板只有 4 个状态，`review / blocked / failed` 以描述 marker 与
-  「指挥者·工单看板」为准；改进度用 `commander_ticket_update`，直接改投影任务会被下次同步覆盖。
+- **自动绑定 owner**：`subagent` 成功后插件把投影任务 `reassign` 给该队友。
+- **写作用域清洗**：任务的 `writeScopes` 经清洗后才进板上 `writeScopes`——只接受工作区相对
+  路径，绝对路径 / 空段 / `.` / `..` 段丢弃（运行时会拒绝这些值并抛 `TEAM_INVALID_WRITE_SCOPE`）。
+- **对照**：登记册与板不一致时以板为权威回写并记 drift；任务的进度用
+  `commander_ticket_update` 改，直接改投影任务会被下次同步覆盖。
 - **降级**：没有 `agentTeams` 服务 / 当前 agent 不是 Team 成员 / 方法缺失 → 全部 no-op，
-  工单、门禁、派发照常工作。
+  登记册、门禁、派发照常工作。
+
+## 迁移与升级
+
+账本从 schemaVersion 1（工单）升级到 2（任务登记册）。**升级是破坏性的**，但数据自动迁移：
+
+- **启动时自动迁移**：插件宿主行在创建账本服务之前检测旧 schema → 先备份
+  `<账本文件>.bak-<时间戳>` → 迁移 → 原子写回 → 回读校验；幂等（已是 v2 直接跳过）。
+- **失败绝不改原文件**：迁移失败 / 用户关掉 `autoMigrate` 时，本次运行进入**写保护**
+  （内存里照常工作、但不落盘），并在运行时上下文顶部提示手动修复命令。
+- **旧任务保留原状态**：已完成的旧工单迁为 `done` + `legacy-ticket` 证据；未完成的保留状态并标
+  `legacy`，**不自动唤醒**，恢复会话时提示「旧任务已自动迁移：N 张单 / M 项计划」。
+- **独立 CLI**（默认 dry-run）：
+
+  ```powershell
+  node <本插件目录>\bin\commander-migrate.mjs                 # 只看报告，不写盘
+  node <本插件目录>\bin\commander-migrate.mjs --apply         # 备份后写回
+  node <本插件目录>\bin\commander-migrate.mjs --out <path>    # 写副本，原文件不动
+  ```
+
+账本位置：默认 `<DSH_HOME>/commander/<profile>.json`；配置 `stateDir` 可改（相对路径以
+`DSH_HOME` 为基准；`.json` 结尾视为文件，否则视为目录）。账本只存任务 / 授权 / 派发 / 回报 /
+通知这类状态事实，**不存**会话正文或子代理输出；写盘失败降级为"内存继续 + warning"。
 
 ## 专家名册（多模型 specialist）
 
@@ -710,12 +705,13 @@ node <本插件目录>\bin\commander-status.mjs --profile desktop
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 没有未结束工单（空闲） |
-| `1` | 有未结束工单，但没有待人工项（在跑） |
+| `0` | 没有未结束任务（空闲） |
+| `1` | 有未结束任务，但没有待人工项（在跑） |
 | `2` | 有待人工项（待验收 / 受阻 / 失败 / 等回答 / 停滞）——需要人 |
-| `3` | 账本不可读（损坏 / 读失败 / schema 不支持）——需要人检查 |
+| `3` | 账本不可读或需要迁移（损坏 / 读失败 / schemaVersion 1）——需要人检查 |
 
-`--json` 输出含 `ledger` / `open` / `tickets` / `attention` / `events_pending`。
+`--json` 输出含 `ledger` / `schema_version` / `open` / `tasks` / `attention` /
+`events_pending`。旧账本（schemaVersion 1）会以退出码 3 提示先跑 `commander-migrate --apply`。
 它**只读**：不写账本、不清理、不备份损坏文件，适合被 schedule / 任务计划程序 / CI cron 调用，
 按退出码决定"沉默 / 提醒 / 报告"。
 
@@ -791,22 +787,21 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
 | `maxTeammates` | `16` | 写进协议的建议并行上限（1–16）；真实上限由宿主 `subagent.maxActiveSubagents` 决定（行里不写该键时 schema 兜底 8） |
 | `delegationHierarchy` | `true` | 是否启用"任务板写入 / 工单推进状态"两条层级门禁；`false` 只留协议。**放不开派发通道硬门禁** |
-| `syncGuard` | `true` | 同步看板（每轮运行时上下文）+ 回合结束前的同步兜底 |
-| `stallWatchdog` | `true` | 停滞看门狗：空闲但有活时由插件唤醒一次；`false` 只能靠下级通知或用户说话唤醒 |
+| `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 投影、attention 摘要去重窗口 |
+| `autoMigrate` | `true` | 启动时自动把 schemaVersion 1 账本迁移到 2（备份 + 原子写；失败进入写保护） |
+| `maxTasks` | `200` | 账本最多保留任务数（超出裁剪最老的已结束任务；未结束任务永远保留） |
 | `degenerationGuard` | `true` | 退化输出看门狗：重复循环时在生成中途掐断；`false` 完全关闭 |
 | `blockedTools` | 55 项（见「执行边界」） | 指挥者不许自己调用的工具；传 `[]` 可只留协议约束。别把唯一的派发通道一起禁掉（禁掉也不会死锁，执行边界会放行你自己动手） |
 | `registerSkill` | `true` | 是否把长文协议注册成 `commander-mode` skill |
-| `ledger` | `true` | 工单账本（`commander_ticket_*` + 看板 + 计划授权门禁）；关掉退化为"只有同步看板与协议" |
+| `ledger` | `true` | 任务登记册（`commander_ticket_*` + 登记册上下文 + 计划授权门禁）；关掉退化为"只有协议" |
 | `stateDir` | `''` | 账本位置；空 = `<DSH_HOME>/commander/<profile>.json`。相对路径以 `DSH_HOME` 为基准 |
 | `requireMandate` | `true` | 派发新工作前必须有用户确认的计划授权（`commander-plan`） |
-| `requireTicket` | `true` | 每次派发必须带工单（Team 的 `[ticket:t-N]` / 小组长的 `ticket` 参数） |
+| `requireTicket` | `true` | 每次派发必须带任务（Team 的 `[ticket:t-N]` / 小组长的 `ticket` 参数） |
 | `teamTaskProjection` | `true` | 工单自动投影到共享任务板；没有团队服务时 no-op |
 | `requireTeamTask` | `true` | Team 通道派发要求工单已有有效投影（缺投影时插件先自愈补建） |
 | `requireTeamTaskMarker` | `false` | Team 通道派发要求 prompt 带 `[task:task-N]` 且与投影一致 |
 | `asyncDelegation` | `true` | 小组长的一次性 specialist 异步派发：工具立即返回，完成通知唤醒调用者；`false` 回退前台阻塞 |
 | `maxAsyncTasks` | `16` | 同一会话同时在飞的一次性 specialist 上限（1–16） |
-| `ticketStallMs` | `600000` | 派发后多久没有新回报算"疑似停滞"（只进看板，不自动处理） |
-| `maxTickets` | `100` | 账本最多保留工单数（超出裁剪最老的已结束工单） |
 | `eventInbox` | `true` | 外部事件投递：轮询 `events/inbox/` 并 `steer` 对应指挥者会话 |
 | `eventPollMs` | `15000` | 外部事件轮询间隔（ms，≥1000） |
 
@@ -830,13 +825,13 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
 
 - **投影是单向且尽力而为的。** 任务板上的改动不会回写工单；投影任何一步失败只记日志，
   工单、门禁、派发照常工作。任务板被手动改坏时，下一次工单变更会把它同步回来。
-- **投影任务表达不了 4 个以上状态。** `review / blocked / failed / waiting` 在板上显示为
+- **投影任务表达不了 7 个状态。** `waiting_person / blocked / failed` 等在板上显示为
   `in_progress` 或 `pending`，真实状态在描述里的 `[commander:status=...]`；完整视图看
-  「指挥者·工单看板」。
+  运行时上下文里的【任务登记册】。
 - **一次性 specialist 的投影任务没有 owner。** 它不是 Team 成员，板上只能保持 `pending`；
   Team 通道的任务由插件自动绑定 owner。
-- **投影任务不参与同步看板的告警。** 「团队闲置」「孤儿任务」只看**非投影**任务，
-  避免把投影的 specialist 工单误判；投影进度由工单看板负责。
+- **投影任务不参与登记册的催办。** 监督器只看登记册里的任务，投影只是可见层；
+  任务的推进与验收以登记册为准。
 - **名册改动对新会话生效。** 已打开的会话保持启动时的工具清单；旧工具执行时会检查名册，
   发现 specialist 已被移除就给出可执行的错误（提示重新规划），而不是静默派给旧配置。
 - **名册为空时协议走降级段。** 不点名不存在的工具：让小组长自己执行，或改用 Team 通道按
@@ -845,32 +840,31 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
   剔除（避免点名不存在的工具）；其余 specialist 与整个模式照常工作。
 - **`inactive` ≠ 做完了。** 它只表示"当前没有轮次在执行"。判断结果要看它报回来的内容与
   验收判据——协议里写明了，但这是模型行为，不是代码保证。
-- **看板成员状态来自异步快照。** 成员状态用 `ctx.subagents.listDescendants()` **异步**读取，
-  看板用的是缓存快照，最多过期十几秒。
-- **同步兜底最多每回合提醒一次。** 模型若坚持不同步，回合会正常结束（不会卡住），下一次有
-  新未同步项时才会再提醒。看板只报告**证据充分**的未同步，读不到的一律按"未知"处理，不误报。
-- **同一步先结算再写清单不算未同步。** 写清单时会先把当时的任务板记成新基线。
+- **成员状态来自异步快照。** 成员状态用 `ctx.subagents.listDescendants()` **异步**读取，
+  监督器用的是缓存快照，最多过期十几秒。
+- **收尾提醒最多每回合一次。** 回合收尾时只把 attention 摘要与「建单未派」注入一次；
+  内容为空就不注入（留给下一步的运行时上下文承载），不会卡住回合。
 - **协议 section 不再注入给小组长（原生模式）。** 子级返回空串以省 token；CC 模式例外，
   它会拿一份 ~1 KB 的 brief。副作用：原生小组长看不到「结算同步」等条款——它们不需要，
   指挥官负责。
-- **告警是提示，不是强拦。** 孤儿任务、团队闲置、并行度不足等只进看板（部分带一次性收尾
-  提醒），不拦回合；阈值写死在 `lib/sync.js`。
-- **派发配比只统计指挥者自己的派活动作。** `subagent` / `subagent_fork` / `send_message`
-  记 Team；`subagent_<id>` / `workflow` 记一次性；`list_agents` / `team_task_*` 不计入
-  （它们是读状态与建板）。重启不丢：计数随同步账本持久化。
+- **规则是提示，门禁才是强拦。** 12 条规则里 `wake / notify / context` 类只催办与提示，
+  不拦回合；`done` 四条件与派发质量检查由门禁确定性拒绝。阈值在 `supervisor` 配置里。
+- **派发记录按会话持久化。** `noteDelegation` 把派发目标计数写进 `sessionRuntime`，
+  重启后仍可读；它只用于「是否复用同一小组长」的判断，不是配额。
 - **门禁只覆盖 DSH 工具调用。** 如果某个插件通过别的途径派活（例如自定义工具自己起子代理），
   本插件的 `tools/pre-execute` 看不到；`blockedTools` 可用来补。
-- **工单是"状态"不是"锁"。** 工单的 `scope`（写作用域）只是提示；执行环境仍共享 cwd，
+- **任务是"状态"不是"锁"。** 任务的 `writeScopes`（写作用域）只是提示；执行环境仍共享 cwd，
   没有 worktree / 文件锁，`writeScopes` 也只是 advisory——Bash、formatter、代码生成器与
   直接外部写入都能绕过它。最终 diff 仍需人（或指挥者的只读核对）来看。
-- **停滞只是代理指标。** "派发后 N 分钟没有新回报"不等于任务没进展，也不等于失败；看板只
-  提示"先只读核对产物，再决定问用户 / 补派 / 标记受阻"，**不自动重派或结束**。
+- **停滞只是代理指标。** "派发后 `taskStaleMs` 没有活动"不等于任务没进展，也不等于失败；
+  监督器只提示"先只读核对产物，再决定问用户 / 补派 / 标记受阻"，**不自动改状态**。
 - **账本是单进程文件。** 同一 profile 下多进程写同一 `stateDir` 没有锁；正常部署只有一个
-  桌面进程，不构成问题。账本损坏时自动备份并用空账本启动，工单会"丢"（历史仍在会话日志里）。
-- **没有计划授权也能建工单。** `commander_ticket_create` 不要求授权；门禁在**派发**时检查。
-  这样规划阶段可以先建工单，但"建了工单≠可以派活"。
-- **工单工具依赖配置行的账本服务。** 账本初始化失败 / `ledger: false` 时工具不可用或报
-  可执行错误，模式其余部分（门禁、看板降级）仍工作。
+  桌面进程，不构成问题。账本 JSON 损坏时旧文件会被改名为 `*.corrupt-<时间戳>` 保留（不会被
+  静默覆盖），插件以空账本继续运行。
+- **没有计划授权也能建任务。** `commander_ticket_create` 不要求授权；门禁在**派发**时检查。
+  这样规划阶段可以先建任务，但"建了任务 ≠ 可以派活"。
+- **任务工具依赖配置行的账本服务。** 账本初始化失败 / `ledger: false` 时工具不可用或报
+  可执行错误，模式其余部分（门禁、协议）仍工作。
 - **异步完成通知依赖调用者 agent 仍存活。** 会话关闭后再结算：账本仍会写入，但 `steer`
   投递失败（只记 warning），通知丢失——该工单属于旧会话，新会话的看板看不到它。这是
   "会话内模式"的边界，不是队列；重启后靠「重启后续做」提示 + `session_resume_subagents`
@@ -935,22 +929,29 @@ node --test "test/**/*.test.mjs"
 | `lib/settings-service.js` | 配置行与模式行之间的桥：读配置/名册、广播 volatile 变化 |
 | `lib/specialists.js` | 名册清洗、人设渲染、specialist preset 定义、`subagent_<id>` 工具的自实现 |
 | `lib/presets.js` | 出厂预置名册（`DEFAULT_SPECIALISTS`） |
-| `lib/guard.js` | 全部确定性门禁的纯函数：执行边界、禁止等待、禁止轮询、派发通道硬门禁、任务板/工单写入、结算门禁、重复建小组长、CC 两条门禁，以及 `blockedTools` 默认清单 |
-| `lib/dispatch-gate.js` | 派发门禁：计划授权 / 工单 / 任务板投影，含缺投影自愈 |
-| `lib/ticket-tools.js` | 三个工单工具（create / update / list）的 schema、执行与错误文案 |
-| `lib/tickets.js` | 工单状态机：六态回报 → 工单状态/阶段、停滞判定、计划授权判定、`STATUS:` 解析、工单看板渲染（纯函数） |
-| `lib/ledger.js` / `lib/ledger-service.js` | 账本存储层（原子写、损坏备份、schema 清洗、路径解析）与 `commanderLedger` 服务 |
-| `lib/sync.js` / `lib/sync-store.js` | 结算同步状态机、13 类看板告警、收尾兜底提醒的渲染（纯函数）与持久化 |
-| `lib/team-board-bridge.js` | 工单 → 共享任务板的单向投影（best-effort，永不抛错） |
+| `lib/task-register.js` | 任务登记册 v2：Task 记录清洗、七态状态机、验收/证据/依赖/有界裁剪、`taskView`（JSON-lossless） |
+| `lib/task-sources.js` | 事实源采集与对账：团队任务板、goal、成员树、todo 快照，容错降级、以板为权威回写 |
+| `lib/ledger-migrate.js` | schema 1 → 2 迁移（备份、原子写、回读校验、幂等）与启动时自动迁移 |
+| `lib/ledger.js` / `lib/ledger-service.js` | 账本存储层（原子写、损坏备份、schema 清洗、路径解析、写保护）与 `commanderLedger` 服务 |
+| `lib/supervisor-rules.js` | 12 条监督规则的纯函数（时间从 `now` 传入、无 I/O、确定性） |
+| `lib/supervisor.js` | 监督器执行器：巡检、去重/冷却/预算、三条落地通道（steer / 通知队列 / 写账本） |
+| `lib/task-context.js` | 每轮登记册上下文渲染（≤2200 字符硬上限 + attention 摘要） |
+| `lib/task-recovery.js` | Resume Brief 与迁移提示的渲染 |
+| `lib/goal-bridge.js` | goal 只读桥与建议（不改 goal） |
+| `lib/guard.js` | 全部确定性门禁的纯函数：执行边界、禁止等待、禁止轮询、派发通道硬门禁、任务板/任务写入、完成门禁（验收 / 证据 / 依赖）、重复建小组长、CC 两条门禁，以及 `blockedTools` 默认清单 |
+| `lib/dispatch-gate.js` | 派发门禁：计划授权 / 任务 / 任务板投影 / 建单质量（验收、写作用域、依赖、同目标重复），含缺投影自愈 |
+| `lib/ticket-tools.js` | 三个任务工具（create / update / list）的 schema、执行与错误文案 |
+| `lib/tickets.js` | 计划授权判定与 `STATUS:` 回报解析（纯函数） |
+| `lib/sync.js` | 建单未派 advisory、写作用域冲突检测、执行者看板渲染等无状态纯函数 |
+| `lib/team-board-bridge.js` | 任务 → 共享任务板的单向投影（best-effort，永不抛错） |
 | `lib/team-mode.js` | 强制开启智能体团队（三条通道） |
-| `lib/stall-watchdog.js` | 停滞看门狗（空闲但有活时唤醒） |
 | `lib/degeneration-guard.js` | 退化输出看门狗（生成中途掐断 + 熔断） |
 | `lib/wake-chain.js` / `lib/pending-notices.js` | 冷唤醒三级降级与通知补投队列 |
 | `lib/reboot-resume.js` | 重启后续做的离线可续做下级提示 |
 | `lib/event-inbox.js` / `lib/events.js` | 外部事件文件队列与投递 |
 | `lib/in-flight-advisory.js` | 有在飞下级时的收尾提醒 |
 | `lib/config.js` | schemastery `Config`、默认值、宽容读取器 |
-| `bin/commander-status.mjs` / `bin/commander-event.mjs` | 运维巡检 / 外部事件 CLI |
+| `bin/commander-status.mjs` / `bin/commander-event.mjs` / `bin/commander-migrate.mjs` | 运维巡检 / 外部事件 / 账本迁移 CLI |
 
 ### 图标
 

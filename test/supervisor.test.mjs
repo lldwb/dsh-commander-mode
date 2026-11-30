@@ -1,0 +1,446 @@
+/**
+ * 「监督器执行器」的测试（`lib/supervisor.js`）。
+ *
+ * 规则层已有独立单测；这里钉的是**执行**语义：
+ *
+ * 1. 跟踪按 sessionId 去重；`dispose()` 清空；
+ * 2. tick 的动作真的落到允许的三条通道（`steer` / `queuePendingNotice` / 账本写）；
+ * 3. 冷却与预算生效——同一个事实不会每 tick 都打扰；
+ * 4. `buildContext` 的顺序与"注入一次"语义（迁移提示、Resume Brief）；
+ * 5. 任何服务读不到/抛错，tick 与 buildContext 都不抛。
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { TaskSupervisor, WRITE_PROTECTED_WARNING } from '../lib/supervisor.js';
+
+const MIN = 60 * 1000;
+
+/** 造一条任务记录。 */
+function makeTask(overrides = {}) {
+  return {
+    id: 't-1',
+    sessionId: 'session-a',
+    title: '实现导出',
+    state: 'working',
+    legacy: false,
+    requires_human_confirm: false,
+    owner: { sessionId: null, name: 'export-lead', alive: null },
+    assignment: {
+      dispatchedAt: 1000,
+      lastActivityAt: 1000,
+      report: null,
+      reportSummary: '',
+      question: '',
+      attempts: 1,
+      ref: 'export-lead',
+    },
+    acceptance: [{ id: 'ac-1', text: '能导出', state: 'pass', evidenceRefs: [] }],
+    evidence: [{ kind: 'commit', ref: 'abc1234' }],
+    deps: [],
+    writeScopes: ['src/'],
+    nextAction: '',
+    blocker: null,
+    createdAt: 500,
+    updatedAt: 1000,
+    ...overrides,
+  };
+}
+
+/**
+ * 造一个账本替身（只实现监督器用到的 v2 方法）。
+ *
+ * @param {object[]} tasks - 初始任务。
+ * @param {object} [options] - 开关。
+ * @returns {object} 账本替身。
+ */
+function makeLedger(tasks = [], options = {}) {
+  const notices = new Map();
+  const notified = new Set();
+  const calls = { setState: [], setOwner: [], attachBoardSource: [], patchRuntime: [] };
+  const state = {
+    tasks: tasks.map((task) => ({ ...task })),
+    writeProtected: options.writeProtected === true,
+    migration: options.migration ?? null,
+    attentionRows: options.attention ?? [],
+  };
+  return {
+    state,
+    calls,
+    notices,
+    listTasks: (sessionId, opts = {}) => state.tasks
+      .filter((task) => task.sessionId === sessionId)
+      .filter((task) => opts.includeEnded === true || !['done', 'cancelled'].includes(task.state))
+      .map((task) => ({ ...task })),
+    getTask: (taskId, sessionId) => {
+      const task = state.tasks.find((row) => row.id === taskId && row.sessionId === sessionId);
+      return task === undefined ? null : { ...task };
+    },
+    attention: () => state.attentionRows,
+    getSessionRuntime: () => ({}),
+    patchSessionRuntime: (sessionId, patch) => calls.patchRuntime.push({ sessionId, patch }),
+    setState: (taskId, sessionId, next, meta) => {
+      calls.setState.push({ taskId, sessionId, next, meta });
+      const task = state.tasks.find((row) => row.id === taskId);
+      if (task !== undefined) task.state = next;
+    },
+    setOwner: (taskId, sessionId, owner) => calls.setOwner.push({ taskId, sessionId, owner }),
+    attachBoardSource: (taskId, sessionId, info) => calls.attachBoardSource.push({ taskId, sessionId, info }),
+    queuePendingNotice: (sessionId, notice) => {
+      const rows = notices.get(sessionId) ?? [];
+      rows.push(notice);
+      notices.set(sessionId, rows);
+    },
+    drainPendingNotices: (sessionId) => {
+      const rows = notices.get(sessionId) ?? [];
+      notices.delete(sessionId);
+      return rows;
+    },
+    migrationReport: () => state.migration,
+    migrationNotified: (sessionId) => notified.has(sessionId),
+    markMigrationNotified: (sessionId) => notified.add(sessionId),
+    activeMandate: () => null,
+    get writeProtected() {
+      return state.writeProtected;
+    },
+  };
+}
+
+/** 造一个指挥者 agent。 */
+function makeAgent(sessionId = 'session-a', { status = 'idle' } = {}) {
+  const steers = [];
+  return {
+    steers,
+    status,
+    session: { id: sessionId, header: { id: sessionId } },
+    steer: (message) => steers.push(message),
+  };
+}
+
+/** 造一个监督器：`clock.now` 由测试推进。 */
+function makeSupervisor({ ledger, services = {}, clock = { now: 10 * MIN }, logger } = {}) {
+  const clockRef = typeof clock === 'object' ? clock : { now: clock };
+  const supervisor = new TaskSupervisor({
+    getService: (name) => {
+      if (name === 'commanderLedger') return ledger;
+      if (name === 'commanderSettings') return { options: () => ({ supervisor: {} }) };
+      return services[name];
+    },
+    logger,
+    now: () => clockRef.now,
+  });
+  return { supervisor, clock: clockRef };
+}
+
+/** 让 tick 里的 await 全部结算。 */
+async function flushTick(supervisor) {
+  await supervisor.tick();
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+// ---------------------------------------------------------------- 跟踪 ---
+
+test('track：按 sessionId 去重；untrack 只删自己的记录；dispose 清空', () => {
+  const { supervisor } = makeSupervisor({ ledger: makeLedger() });
+  const first = makeAgent('session-a');
+  const second = makeAgent('session-a');
+  supervisor.track(first);
+  supervisor.track(second);
+  assert.equal(supervisor.entries.size, 1);
+  assert.equal(supervisor.entries.get('session-a').agent, second, '重挂时换 agent 引用');
+  supervisor.untrack(first);
+  assert.equal(supervisor.entries.size, 1, '旧实例 untrack 不能误删新实例');
+  supervisor.untrack(second);
+  assert.equal(supervisor.entries.size, 0);
+  supervisor.track(second);
+  supervisor.dispose();
+  assert.equal(supervisor.entries.size, 0);
+  // dispose 之后 tick 是空操作。
+  return flushTick(supervisor);
+});
+
+test('track：读不到 sessionId 的 agent 被忽略', () => {
+  const { supervisor } = makeSupervisor({ ledger: makeLedger() });
+  supervisor.track({});
+  supervisor.track(undefined);
+  assert.equal(supervisor.entries.size, 0);
+});
+
+// ------------------------------------------------------------ wake 落地 ---
+
+test('tick：停滞任务用 agent.steer 唤醒一次；冷却窗口内不再唤醒', async () => {
+  const clock = { now: 30 * MIN };
+  const ledger = makeLedger([makeTask({ assignment: { ...makeTask().assignment, lastActivityAt: 1000, dispatchedAt: 1000 } })]);
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+
+  await flushTick(supervisor);
+  assert.equal(agent.steers.length, 1, '应当唤醒一次');
+  assert.equal(agent.steers[0].role, 'user');
+  assert.ok(agent.steers[0].content[0].text.includes('t-1'), agent.steers[0].content[0].text);
+  assert.equal(agent.steers[0].source.kind, 'dsh-commander-mode');
+
+  // 下一 tick（冷却窗口内）不再唤醒。
+  clock.now += 10_000;
+  await flushTick(supervisor);
+  assert.equal(agent.steers.length, 1);
+});
+
+test('tick：legacy 任务不参与 wake（迁移来的旧任务只等人确认）', async () => {
+  const clock = { now: 30 * MIN };
+  const ledger = makeLedger([makeTask({ legacy: true, requires_human_confirm: true, assignment: { ...makeTask().assignment, lastActivityAt: 1000 } })]);
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+  await flushTick(supervisor);
+  assert.equal(agent.steers.length, 0);
+});
+
+test('tick：一次 tick 在所有会话间最多 3 条 wake/notify（其余降级为 context）', async () => {
+  const clock = { now: 30 * MIN };
+  const sessions = ['session-a', 'session-b', 'session-c', 'session-d'];
+  const tasks = sessions.map((sessionId, index) => makeTask({
+    id: `t-${index + 1}`,
+    sessionId,
+    assignment: { ...makeTask().assignment, lastActivityAt: 1000 },
+  }));
+  const ledger = makeLedger(tasks);
+  const agents = sessions.map((sessionId) => makeAgent(sessionId));
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  for (const agent of agents) supervisor.track(agent);
+
+  await flushTick(supervisor);
+  const woken = agents.filter((agent) => agent.steers.length > 0);
+  assert.equal(woken.length, 3, `应当只唤醒 3 个会话，实际 ${woken.length}`);
+  // 被降级的会话在上下文里仍然能看到提示。
+  const downgraded = agents.find((agent) => agent.steers.length === 0);
+  assert.ok(downgraded !== undefined);
+  const context = supervisor.buildContext(downgraded);
+  assert.ok(context.includes('【任务登记册】') || context.includes('任务停滞'), context);
+});
+
+// ---------------------------------------------------------- notify 落地 ---
+
+test('tick：notify 入待投递队列；buildContext 交付一次后清空', async () => {
+  const clock = { now: 30 * MIN };
+  const ledger = makeLedger([
+    makeTask({
+      state: 'blocked',
+      owner: { name: 'export-lead' },
+      blocker: { code: 'perm', message: '需要管理员权限', since: 1000 },
+      assignment: { ...makeTask().assignment, report: 'blocked', question: '权限要不要申请？' },
+    }),
+  ]);
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+
+  await flushTick(supervisor);
+  const queued = ledger.notices.get('session-a') ?? [];
+  assert.equal(queued.length, 1, '应当入队一条通知');
+  assert.equal(queued[0].kind, 'supervisor');
+  assert.ok(queued[0].text.includes('权限要不要申请？'), queued[0].text);
+
+  const context = supervisor.buildContext(agent);
+  assert.ok(context.includes('权限要不要申请？'), context);
+  assert.equal((ledger.notices.get('session-a') ?? []).length, 0, '交付后必须出队');
+  // 第二次上下文里没有重复的通知段。
+  const second = supervisor.buildContext(agent);
+  assert.ok(!second.includes('【等你决定的'), second);
+});
+
+// ------------------------------------------------------ buildContext 语义 ---
+
+test('buildContext：登记册 + 写保护警告；没有账本/身份时返回空串', () => {
+  const ledger = makeLedger([makeTask({ state: 'queued', assignment: { ...makeTask().assignment, dispatchedAt: null } })], {
+    writeProtected: true,
+  });
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  const text = supervisor.buildContext(agent);
+  assert.ok(text.includes(WRITE_PROTECTED_WARNING), text);
+  assert.ok(text.includes('【任务登记册】活跃 1 项'), text);
+  assert.ok(text.includes('t-1[queued]'), text);
+
+  const empty = makeSupervisor({ ledger: undefined }).supervisor;
+  assert.equal(empty.buildContext(agent), '');
+  assert.equal(supervisor.buildContext({}), '');
+});
+
+test('buildContext：迁移提示只注入一次（并记账本已通知）', () => {
+  const ledger = makeLedger([makeTask()], {
+    migration: { sessions: [{ sessionId: 'session-a', tickets: 2, planItems: 1 }] },
+  });
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  const first = supervisor.buildContext(agent);
+  assert.ok(first.includes('旧任务已自动迁移：2 张单 / 1 项计划'), first);
+  const second = supervisor.buildContext(agent);
+  assert.ok(!second.includes('旧任务已自动迁移'), second);
+});
+
+test('buildContext：Resume Brief 在新建跟踪时注入一次；压缩后再次注入', async () => {
+  const ledger = makeLedger([makeTask()]);
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+
+  const first = supervisor.buildContext(agent);
+  assert.ok(first.includes('【续做简报】'), first);
+  const second = supervisor.buildContext(agent);
+  assert.ok(!second.includes('【续做简报】'), '同一份简报不该每轮重复');
+
+  supervisor.noteSessionEvent({ agent, event: { type: 'compaction/start' } });
+  const third = supervisor.buildContext(agent);
+  assert.ok(third.includes('【续做简报】'), '压缩后必须重新注入');
+
+  // 没有未完成任务时不注入空 Brief。
+  const emptyLedger = makeLedger([makeTask({ state: 'done' })]);
+  const emptySupervisor = makeSupervisor({ ledger: emptyLedger }).supervisor;
+  const emptyAgent = makeAgent('session-a');
+  emptySupervisor.track(emptyAgent);
+  assert.ok(!emptySupervisor.buildContext(emptyAgent).includes('【续做简报】'));
+});
+
+test('buildContext：上次规则产出的 context 动作会出现在上下文里', async () => {
+  const clock = { now: 30 * MIN };
+  const ledger = makeLedger([
+    makeTask({
+      state: 'waiting_person',
+      assignment: { ...makeTask().assignment, report: 'ready' },
+      acceptance: [{ id: 'ac-2', text: '中文不串码', state: 'pending', evidenceRefs: [] }],
+    }),
+  ]);
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+  await flushTick(supervisor);
+  const text = supervisor.buildContext(agent);
+  assert.ok(text.includes('报 ready 但未验证'), text);
+  assert.ok(text.includes('ac-2'), text);
+});
+
+// -------------------------------------------------------------- 回合提醒 ---
+
+test('buildTurnNotice：建单未派 + attention；干净时返回空串', () => {
+  const ledger = makeLedger([
+    makeTask({ id: 't-9', state: 'queued', createdAt: 1000, assignment: { ...makeTask().assignment, dispatchedAt: null } }),
+  ], { attention: [{ id: 't-9', code: 'task-stale', detail: '停了很久' }] });
+  const { supervisor } = makeSupervisor({ ledger, clock: { now: 30 * MIN } });
+  const text = supervisor.buildTurnNotice(makeAgent('session-a'));
+  assert.ok(text.includes('建单未派'), text);
+  assert.ok(text.includes('t-9'), text);
+  assert.ok(text.includes('【attention】1 项待处理'), text);
+
+  const clean = makeSupervisor({ ledger: makeLedger([makeTask()]) }).supervisor;
+  assert.equal(clean.buildTurnNotice(makeAgent('session-a')), '');
+  assert.equal(clean.buildTurnNotice({}), '');
+});
+
+// --------------------------------------------------------- 会话事件与空闲 ---
+
+test('noteSessionEvent：turn/end 后空闲超宽限且有可推进任务 → 唤醒续跑', async () => {
+  const clock = { now: 10 * MIN };
+  const ledger = makeLedger([
+    makeTask({ id: 't-2', state: 'queued', assignment: { ...makeTask().assignment, dispatchedAt: null }, nextAction: '先写测试' }),
+  ]);
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+
+  supervisor.noteSessionEvent({ agent, event: { type: 'turn/end' } });
+  // 90 秒宽限内不叫。
+  await flushTick(supervisor);
+  assert.equal(agent.steers.length, 0);
+
+  clock.now += 2 * MIN;
+  await flushTick(supervisor);
+  assert.equal(agent.steers.length, 1, '过宽限后应当唤醒');
+  assert.ok(agent.steers[0].content[0].text.includes('t-2'), agent.steers[0].content[0].text);
+
+  // 回合在跑时不叫。
+  supervisor.noteSessionEvent({ agent, event: { type: 'turn/start' } });
+  clock.now += 10 * MIN;
+  await flushTick(supervisor);
+  assert.equal(agent.steers.length, 1);
+});
+
+// ------------------------------------------------------------- 工具后对账 ---
+
+test('noteToolCall：任务工具调用后立刻对账，把任务板 completed 回写成 done', async () => {
+  const clock = { now: 30 * MIN };
+  const mappedTask = makeTask({ state: 'working', sources: { boardTaskId: 'task-7', boardRevision: 0 } });
+  const ledger = makeLedger([mappedTask]);
+  const services = {
+    agentTeams: {
+      listTasks: async () => [{ id: 'task-7', status: 'completed', subject: '导出', description: '', ownerName: 'export-lead', revision: 2 }],
+    },
+  };
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, services, clock });
+  supervisor.track(agent);
+
+  await supervisor.noteToolCall({ agent, name: 'commander_ticket_update', args: {}, result: {} });
+  const done = ledger.calls.setState.find((call) => call.taskId === 't-1' && call.next === 'done');
+  assert.ok(done !== undefined, `应当回写 done，实际：${JSON.stringify(ledger.calls.setState)}`);
+  assert.equal(done.meta.reason, 'board-completed');
+});
+
+test('noteTodoWrite：快照进事实源缓存，下一次 tick 能读到', async () => {
+  const clock = { now: 30 * MIN };
+  const ledger = makeLedger([makeTask()]);
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+  supervisor.noteTodoWrite({ agent, args: { todos: [{ content: '写测试', status: 'in_progress' }] } });
+  const entry = supervisor.entries.get('session-a');
+  assert.deepEqual(entry.cache.get('todo').items, [{ content: '写测试', status: 'in_progress' }]);
+  await flushTick(supervisor);
+  assert.deepEqual(entry.sources.todo.items, [{ content: '写测试', status: 'in_progress' }]);
+});
+
+// ---------------------------------------------------------------- 健壮性 ---
+
+test('tick：账本缺失 / 服务全抛错 / 任务板读不到都不抛', async () => {
+  const clock = { now: 30 * MIN };
+  const brokenServices = {
+    agentTeams: { listTasks: async () => { throw new Error('boom'); } },
+    subagents: { listDescendants: async () => { throw new Error('boom'); } },
+    goals: { get: () => { throw new Error('boom'); } },
+  };
+  const ledger = makeLedger([makeTask()]);
+  const agent = makeAgent('session-a');
+  const warnings = [];
+  const logger = { warn: (...args) => warnings.push(args.map(String).join(' ')), debug: () => {}, info: () => {} };
+  const { supervisor } = makeSupervisor({ ledger, services: brokenServices, clock, logger });
+  supervisor.track(agent);
+  await flushTick(supervisor);
+
+  const noLedger = makeSupervisor({ ledger: undefined, clock }).supervisor;
+  noLedger.track(makeAgent('session-a'));
+  await flushTick(noLedger);
+  assert.equal(warnings.length, 0, `正常降级不应产生 warning：${warnings.join(' | ')}`);
+});
+
+test('tick：agent.steer 抛错时降级为 context，不中断巡检', async () => {
+  const clock = { now: 30 * MIN };
+  const ledger = makeLedger([makeTask({ assignment: { ...makeTask().assignment, lastActivityAt: 1000 } })]);
+  const agent = makeAgent('session-a');
+  agent.steer = () => { throw new Error('closed'); };
+  const { supervisor } = makeSupervisor({ ledger, clock });
+  supervisor.track(agent);
+  await flushTick(supervisor);
+  const entry = supervisor.entries.get('session-a');
+  assert.ok(entry.contextActions.length > 0, '唤醒失败后应当留在 context 里');
+});
+
+test('buildContext / buildTurnNotice：渲染异常时返回空串而不是抛', () => {
+  const ledger = makeLedger([makeTask()]);
+  ledger.listTasks = () => { throw new Error('boom'); };
+  const { supervisor } = makeSupervisor({ ledger });
+  assert.equal(supervisor.buildContext(makeAgent('session-a')), '');
+  assert.equal(supervisor.buildTurnNotice(makeAgent('session-a')), '');
+});

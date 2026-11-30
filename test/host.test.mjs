@@ -190,7 +190,9 @@ test('配置行不注册任何工具（能力泄漏会污染别的模式）', ()
   // 7.0.0：Worker Session 通道下线（用户硬要求「连 Worker Session 一起禁」），
   // 配置行不再提供 commanderWorkers 服务（workerSessions 恒 false）。
   assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderLedger']);
-  assert.equal(typeof record.services.commanderLedger.createTicket, 'function');
+  // 9.0.0：账本服务暴露任务登记册 API（旧的 createTicket 已删除）。
+  assert.equal(typeof record.services.commanderLedger.createTask, 'function');
+  assert.equal(typeof record.services.commanderLedger.listTasks, 'function');
   assert.equal(typeof record.services.commanderSettings.options, 'function');
   // CAPABILITY_ROWS 是模式行（specialist preset）用的，配置行不该引用它注册任何东西。
   assert.ok(CAPABILITY_ROWS.length > 0);

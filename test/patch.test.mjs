@@ -201,7 +201,9 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
     'maxTeammates',
     // 3.0.0：三层指挥链门禁开关（默认开）。漏写它，按 id 定向覆盖时会被整块替换回默认值。
     'delegationHierarchy',
-    'syncGuard',
+    // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
+    'supervisor',
+    'autoMigrate',
     'blockedTools',
     'registerSkill',
     'maxSpecialists',
@@ -211,8 +213,7 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
     'requireTicket',
     'asyncDelegation',
     'maxAsyncTasks',
-    'ticketStallMs',
-    'maxTickets',
+    'maxTasks',
     'eventInbox',
     'eventPollMs',
   ]) {
@@ -288,10 +289,35 @@ test('0.6.0：patch 写全账本与计划授权配置（默认开）', () => {
   assert.match(PATCH, /\n {8}requireMandate: true/u);
   assert.match(PATCH, /\n {8}requireTicket: true/u);
   assert.match(PATCH, /\n {8}stateDir: ''/u);
-  assert.match(PATCH, /\n {8}ticketStallMs: 600000/u);
-  assert.match(PATCH, /\n {8}maxTickets: 100/u);
+  // 9.0.0：旧的 ticketStallMs / maxTickets 已删除（进 DEPRECATED_CONFIG_KEYS，只 warning），
+  // 由 supervisor.taskStaleMs / maxTasks 取代。
+  assert.match(PATCH, /\n {8}maxTasks: 200/u);
+  assert.ok(!/\n {8}ticketStallMs:/u.test(PATCH), 'ticketStallMs 已删除，不应再写');
+  assert.ok(!/\n {8}maxTickets:/u.test(PATCH), 'maxTickets 已删除，不应再写');
   // 为什么默认开：注释要能让用户知道关掉后的后果（回退 0.5 行为）。
   assert.match(PATCH, /关掉后退化为 0\.5\.0/u);
+});
+
+test('9.0.0：patch 写全任务登记册与监督器配置（supervisor 七键 + autoMigrate）', () => {
+  // supervisor 是加载期配置：按 id 定向覆盖会整块替换 config，漏写子键就等于重置默认。
+  for (const key of [
+    'enabled',
+    'intervalMs',
+    'taskStaleMs',
+    'requireEvidence',
+    'resumeBrief',
+    'todoProjection',
+    'attentionDigestMs',
+  ]) {
+    assert.match(PATCH, new RegExp(`\\n {10}${key}:`, 'u'), `supervisor 缺 ${key}`);
+  }
+  assert.match(PATCH, /\n {8}autoMigrate: true/u);
+  // 旧的同步看板/停滞看门狗配置键必须从 patch 消失（schema 仍接受，但默认配置不再写）。
+  assert.ok(!/\n {8}syncGuard:/u.test(PATCH), 'syncGuard 已废弃，不应再写');
+  assert.ok(!/\n {8}stallWatchdog:/u.test(PATCH), 'stallWatchdog 已废弃，不应再写');
+  // 注释要说明迁移的两条安全语义（备份 + 失败写保护），否则用户不知道 autoMigrate 的风险边界。
+  assert.match(PATCH, /备份/u);
+  assert.match(PATCH, /写保护/u);
 });
 
 test('3.6.0：所有 locale JSON 可解析，且中英键完全一致', () => {

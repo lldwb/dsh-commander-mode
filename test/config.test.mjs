@@ -310,10 +310,20 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       confirmPlan: true,
       escalateOnConflict: true,
       registerSkill: true,
-      syncGuard: true,
-      // 6.0.0：schema 默认是 8；这里的 16 是 `readMaxTeammates()` 对"完全没给
-      // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径），
-      // 与 schema / protocol 的 8 不一致 —— 按 lib 现状钉住，待 lib 统一后改 8。
+      // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
+      supervisor: {
+        enabled: true,
+        intervalMs: 30000,
+        taskStaleMs: 720000,
+        requireEvidence: true,
+        resumeBrief: true,
+        todoProjection: true,
+        attentionDigestMs: 600000,
+      },
+      autoMigrate: true,
+      maxTasks: 200,
+      // 6.0.0：schema 默认是 8；这里的 8 是 `readMaxTeammates()` 对"完全没给
+      // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
       maxTeammates: 8,
       // 3.0.0：三层指挥链门禁（只有小组长改进度/排期、指挥官不直调子智能体）默认开启。
       delegationHierarchy: true,
@@ -329,15 +339,31 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       requireTeamTaskMarker: false,
       asyncDelegation: true,
       maxAsyncTasks: 16,
-      // 7.0.1：Worker Session 实现已删除，`resolveConfig()` **不再输出**这五个键
+      // 7.0.1：Worker Session 实现已删除，`resolveConfig()` **不再输出**那五个键
       // （schema 里仍保留，仅为兼容旧 profile patch）。
-      ticketStallMs: 600000,
-      maxTickets: 100,
       eventInbox: true,
       eventPollMs: 15000,
     },
     warnings: [],
   });
+});
+
+test('9.0.0：旧配置键只产生 deprecation 警告并被忽略（不让插件变红）', () => {
+  // 破坏性改动但**不破坏启动**：老 profile patch 里还写着 syncGuard / stallWatchdog /
+  // ticketStallMs / maxTickets 时必须照常加载，只 warning。这是 9.0.0 的兼容红线。
+  const { options, warnings } = resolveConfig({
+    syncGuard: false,
+    stallWatchdog: false,
+    ticketStallMs: 123456,
+    maxTickets: 7,
+  });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /syncGuard/u);
+  assert.match(warnings[0], /maxTickets/u);
+  // 旧键不得影响新默认值。
+  assert.deepEqual(options.supervisor, resolveConfig({}).options.supervisor);
+  assert.equal(options.autoMigrate, true);
+  assert.equal(options.maxTasks, 200);
 });
 
 test('resolveConfig 对未知键给出可行动的警告', () => {
@@ -375,7 +401,8 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     confirmPlan: { get: () => false },
     escalateOnConflict: { get: () => false },
     registerSkill: { get: () => false },
-    syncGuard: { get: () => false },
+    supervisor: { get: () => ({ enabled: false }) },
+    autoMigrate: { get: () => false },
     maxTeammates: { get: () => 9 },
     delegationHierarchy: { get: () => false },
     blockedTools: { get: () => ['read'] },
@@ -385,7 +412,17 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     confirmPlan: false,
     escalateOnConflict: false,
     registerSkill: false,
-    syncGuard: false,
+    supervisor: {
+      enabled: false,
+      intervalMs: 30000,
+      taskStaleMs: 720000,
+      requireEvidence: true,
+      resumeBrief: true,
+      todoProjection: true,
+      attentionDigestMs: 600000,
+    },
+    autoMigrate: false,
+    maxTasks: 200,
     maxTeammates: 9,
     delegationHierarchy: false,
     blockedTools: ['read'],
@@ -400,10 +437,7 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     requireTeamTaskMarker: false,
     asyncDelegation: true,
     maxAsyncTasks: 16,
-    // 7.0.1：Worker 实现已删除，resolveConfig 不再输出这五个键
-    // （schema 仍保留它们，只为兼容旧 profile patch；连 volatile 引用也不读）。
-    ticketStallMs: 600000,
-    maxTickets: 100,
+    // 7.0.1：Worker 实现已删除，resolveConfig 不再输出那五个键。
     eventInbox: true,
     eventPollMs: 15000,
   });
@@ -513,7 +547,7 @@ test('resolveConfig 不快照名册 —— 名册只能由 specialists.js 实时
 
 // ---------------------------------------------------------------- 0.6.0 工单 ---
 
-test('5.0.0 默认：账本开，但计划授权 / 每单工单门禁默认关（按需严格流程）', () => {
+test('9.0.0 默认：账本开，监督器开、自动迁移开，计划授权 / 每单工单门禁按需（默认关）', () => {
   const config = Config();
   assert.equal(config.ledger, true);
   // 5.0.0：合并成单模式后，工单工具仍在，但"每次派活先拿授权 / 带工单"是可选严格流程。
@@ -523,25 +557,28 @@ test('5.0.0 默认：账本开，但计划授权 / 每单工单门禁默认关�
   // 3.0.0：8 → 16（规则 2，与运行时并行上限对齐）。
   assert.equal(config.maxAsyncTasks, 16);
   assert.equal(config.stateDir, '');
-  assert.equal(config.ticketStallMs, 10 * 60 * 1000);
-  assert.equal(config.maxTickets, 100);
+  // 9.0.0：旧的 ticketStallMs / maxTickets 被 supervisor / maxTasks 取代。
+  assert.equal(config.supervisor.enabled, true);
+  assert.equal(config.supervisor.taskStaleMs, 12 * 60 * 1000);
+  assert.equal(config.autoMigrate, true);
+  assert.equal(config.maxTasks, 200);
 });
 
-test('0.6.0 读取器：ledger 可关、stateDir 去空白、阈值有下限', () => {
+test('9.0.0 读取器：ledger 可关、stateDir 去空白、阈值有下限', () => {
   const { options } = resolveConfig({
     ledger: false,
     requireMandate: false,
     requireTicket: false,
     stateDir: '  my-ledger.json  ',
-    ticketStallMs: 1,
-    maxTickets: 0,
+    supervisor: { taskStaleMs: 1 },
+    maxTasks: 0,
   });
   assert.equal(options.ledger, false);
   assert.equal(options.requireMandate, false);
   assert.equal(options.requireTicket, false);
   assert.equal(options.stateDir, 'my-ledger.json');
-  assert.equal(options.ticketStallMs, 600_000, '低于 1 分钟回退默认（10 分钟）');
-  assert.equal(options.maxTickets, 100, '非正数回退默认');
+  assert.equal(options.supervisor.taskStaleMs, 720_000, '低于 1 分钟回退默认（12 分钟）');
+  assert.equal(options.maxTasks, 200, '非正数回退默认');
 });
 
 test('0.6.0 读取器：readString/readPositiveNumber 宽容处理引用与异常值', () => {
@@ -553,9 +590,13 @@ test('0.6.0 读取器：readString/readPositiveNumber 宽容处理引用与异�
   assert.equal(readPositiveNumber(3.6, 9, 1), 4);
 });
 
-test('0.6.0 已知键包含新配置，未知键警告仍列出完整清单', () => {
-  for (const key of ['ledger', 'stateDir', 'requireMandate', 'requireTicket', 'ticketStallMs', 'maxTickets']) {
+test('9.0.0 已知键包含新配置，未知键警告仍列出完整清单', () => {
+  for (const key of ['ledger', 'stateDir', 'requireMandate', 'requireTicket', 'supervisor', 'autoMigrate', 'maxTasks']) {
     assert.ok(KNOWN_CONFIG_KEYS.includes(key), `KNOWN_CONFIG_KEYS 缺少 ${key}`);
+  }
+  // 旧键不再算"已知"（它们在 DEPRECATED_CONFIG_KEYS 里，只 warning、不进已知清单）。
+  for (const key of ['ticketStallMs', 'maxTickets', 'syncGuard', 'stallWatchdog']) {
+    assert.equal(KNOWN_CONFIG_KEYS.includes(key), false, `${key} 应已从已知键移除`);
   }
   const { warnings } = resolveConfig({ maxTemmates: 4 });
   assert.match(warnings[0], /requireMandate/u);

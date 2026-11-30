@@ -77,3 +77,54 @@ test('工作纪律正文没有 Markdown 表格（文件头约束）', () => {
   const tableLines = WORK_DISCIPLINE.split('\n').filter((line) => line.trim().startsWith('|'));
   assert.equal(tableLines.length, 0, 'WORK_DISCIPLINE 不允许 Markdown 表格');
 });
+
+// ------------------------------------------- 9.0.0：登记册与监督器口径 ---
+
+/** 9.0.0 新增的「任务状态只认登记册」一节（从 `## 2.9` 到 `## 3.`）。 */
+const REGISTER_DISCIPLINE_SECTION = WORK_DISCIPLINE.slice(
+  WORK_DISCIPLINE.indexOf('## 2.9'),
+  WORK_DISCIPLINE.indexOf('## 3.'),
+);
+
+test('9.0.0：纪律正文含「任务状态只认登记册」（跨回合 / 压缩 / 重启）', () => {
+  assert.ok(REGISTER_DISCIPLINE_SECTION.length > 0, '缺少 2.9 节');
+  for (const phrase of [
+    '任务登记册',
+    '跨回合',
+    '七态',
+    '六态',
+    '可回查证据',
+    'Resume Brief',
+    'legacy',
+    '监督器',
+    '不要自己编状态',
+  ]) {
+    assert.ok(REGISTER_DISCIPLINE_SECTION.includes(phrase), `2.9 节缺少：${phrase}`);
+  }
+  // done 的四道门禁必须在场（与协议同一口径，不能只在协议里写）。
+  for (const phrase of ['全 `pass`', '可回查证据', '`running`', '依赖已完成']) {
+    assert.ok(REGISTER_DISCIPLINE_SECTION.includes(phrase), `2.9 节缺完成门禁：${phrase}`);
+  }
+});
+
+test('9.0.0：紧凑版新增「状态认登记册」动作级 bullet', () => {
+  const bullet = WORK_DISCIPLINE_BRIEF.split('\n').find((line) => line.includes('**状态认登记册**'));
+  assert.ok(bullet, '紧凑版缺少「状态认登记册」bullet');
+  for (const phrase of ['commander_ticket_update', '七态', '不要凭记忆报状态', 'done', '监督器']) {
+    assert.ok(bullet.includes(phrase), `紧凑版 bullet 缺少：${phrase}`);
+  }
+});
+
+test('9.0.0：纪律里不再有已删除概念的残留（同步看板 / 停滞看门狗 / 计划镜像）', () => {
+  for (const [label, text] of [['正文', WORK_DISCIPLINE], ['紧凑版', WORK_DISCIPLINE_BRIEF]]) {
+    for (const concept of ['同步看板', '看板是权威', '计划镜像', '停滞看门狗', 'syncGuard', 'stallWatchdog', '三同步']) {
+      assert.ok(!text.includes(concept), `${label} 仍残留已删概念：${concept}`);
+    }
+  }
+});
+
+test('9.0.0：派发通道纪律用「任务」而非旧「工单」措辞', () => {
+  // 工具名仍是 commander_ticket_*，但对象叫"任务"——旧工单措辞会让模型以为还有另一套账本。
+  assert.ok(!WORK_DISCIPLINE.includes('接管同一张工单'), '恢复阶梯应说"接管同一张任务"');
+  assert.ok(WORK_DISCIPLINE.includes('接管同一张任务'), '恢复阶梯要写"接管同一张任务"');
+});

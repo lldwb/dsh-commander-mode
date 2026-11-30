@@ -38,6 +38,7 @@
 
 import { Config, resolveConfig } from './lib/config.js';
 import { CommanderEventInbox, EVENTS_SERVICE_NAME } from './lib/event-inbox.js';
+import { autoMigrateLedger } from './lib/ledger-migrate.js';
 import { resolveLedgerFile } from './lib/ledger.js';
 import { CommanderLedger, LEDGER_SERVICE_NAME } from './lib/ledger-service.js';
 import { hidePresetsFromCatalog, isSpecialistPresetId } from './lib/preset-catalog.js';
@@ -72,33 +73,69 @@ export function apply(ctx, config) {
   // ① 发布配置服务：模式行靠它读 option / 名册，并订阅 volatile 变化。
   provideSettings(ctx, config);
 
-  // ①.5 发布工单账本服务（0.6.0）：模式行/工单工具靠它读写，账本是唯一写者。
-  //
-  //     为什么不放在模式行：账本要跨会话、跨回合、跨重启存在，而 preset 子行只在某个
-  //     agent 挂载期间存在；配置行是 profile 顶层、进程级常驻，是天然宿主。
-  //     写盘失败只降级（内存继续），绝不因为账本坏了让模式起不来。
+  // 加载期选项（名册之外的字段；名册随设置页实时变化，由 settings 服务提供）。
   const options = resolveConfig(config).options;
 
-  // ①.5 工单账本（0.6.0）：模式行/工单工具靠它读写，账本是唯一写者。
+  // ①.5 工单账本（0.6.0）→ 任务登记册（9.0.0）：模式行/工单工具靠它读写，账本是唯一写者。
   //     用本地变量把实例传给下面的外部事件块 —— **不要**在同一 apply 里用 ctx.get() 回读：
   //     实测（0.8.0 E2E）provide 后同 tick 读不到，会误判"没有账本"而静默跳过后续服务。
+  //
+  //     9.0.0：创建服务之前先做**自动迁移**。顺序很重要：
+  //     旧文件（schemaVersion 1）必须先被迁移成 v2，否则 v2 服务要么读不懂（当成损坏备份掉），
+  //     要么用空账本覆盖原文件（数据丢失）。迁移失败/关闭时进入**写保护**：
+  //     本次运行内存态继续工作，但绝不落盘，并在上下文提示用户手动运行 commander-migrate。
   let ledgerService = null;
   if (options.ledger !== false) {
     try {
       const file = resolveLedgerFile({ stateDir: options.stateDir });
+      const migration = autoMigrateLedger({
+        file,
+        enabled: options.autoMigrate !== false,
+        logger: ctx.logger,
+      });
+      if (migration.status === 'migrated') {
+        const report = migration.report ?? {};
+        ctx.logger?.info?.(
+          'commander-mode: 账本已从 schemaVersion 1 迁移到 2（%d 张工单 → %d 个任务，%d 项计划清单，备份 %s）',
+          report.tasks ?? 0, report.tasks ?? 0, report.planTasks ?? 0, migration.backupFile ?? '(无备份)',
+        );
+        for (const warning of Array.isArray(report.warnings) ? report.warnings : []) {
+          ctx.logger?.warn?.('commander-mode: 迁移提示：%s', warning);
+        }
+      } else if (migration.status === 'blocked' || migration.status === 'disabled' || migration.status === 'error') {
+        // 写保护是**有意的降级**：旧文件还在原地、数据没丢，只是本次运行不落盘。
+        ctx.logger?.error?.(
+          'commander-mode: 账本自动迁移未完成（%s），本次运行进入写保护（不落盘）：%s。请运行 `node bin/commander-migrate.mjs --apply` 修复后重启 DSH。',
+          migration.status,
+          migration.warning ?? '未知原因',
+        );
+      }
+
+      const writeProtected = migration.status === 'blocked' || migration.status === 'disabled';
       const ledger = new CommanderLedger({
         file,
         logger: ctx.logger,
-        maxTickets: options.maxTickets,
+        maxTasks: options.maxTasks,
+        migration: migration.report,
+        writeProtected,
       });
       const loaded = ledger.load();
+      // 双保险：迁移报告说"没问题"但实际读到了 foreignSchema（例如两次检查之间文件被换回），
+      // 也必须进入写保护 —— 宁可这次不落盘，也不能用空 v2 覆盖 v1 数据。
+      if (ledger.foreignSchema === 1) ledger.writeProtected = true;
       ctx.provide(LEDGER_SERVICE_NAME, ledger);
       ledgerService = ledger;
       for (const warning of loaded.warnings) ctx.logger?.warn?.('commander-mode: %s', warning);
-      ctx.logger?.info?.('commander-mode: 工单账本就绪（%s，%d 张工单）', file, ledger.state.tickets.length);
+      ctx.logger?.info?.(
+        'commander-mode: 任务登记册就绪（%s，%d 个任务%s，schemaVersion %s）',
+        file,
+        ledger.state.tasks.length,
+        ledger.writeProtected ? '，写保护：未落盘' : '',
+        ledger.schemaVersion ?? 2,
+      );
     } catch (error) {
-      // 账本初始化失败：模式仍可用，只是没有工单/授权门禁（降级到 0.5 行为）。
-      ctx.logger?.warn?.('commander-mode: 工单账本初始化失败，已降级为无账本模式：%o', error);
+      // 账本初始化失败：模式仍可用，只是没有任务登记/授权门禁（降级到 0.5 行为）。
+      ctx.logger?.warn?.('commander-mode: 任务登记册初始化失败，已降级为无账本模式：%o', error);
     }
   }
 

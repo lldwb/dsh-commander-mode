@@ -3,6 +3,48 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.30.0 — 2026-12-01
+
+### 破坏性重构：任务登记册 + 监督器（含自动迁移）
+
+把「工单账本 + 结算同步看板 + 停滞看门狗」整体换成「任务登记册 + 监督器」，解决多任务场景下
+「记不住任务、无法有效监督任务完成」的问题。
+
+- **任务登记册（schemaVersion 2）**：Task 记录含验收判据（逐项 state）、证据、owner、依赖、
+  写作用域、next_action、history；七态状态机、有界裁剪、JSON-lossless 视图。
+- **监督器**：12 条确定性规则（task-stale / task-claimed-idle / task-ready-unverified /
+  task-done-without-evidence / task-drift / task-dep-blocked / waiting-person-digest /
+  idle-open-work / goal-progress-stalled / goal-completable / orphan-attention / evidence-suspect），
+  带去重键、冷却与每轮预算；legacy 任务不自动唤醒。
+- **续跑与恢复**：NextActionBrief（空闲有活时续跑一次）、Resume Brief（启动/恢复/fork/压缩后注入）。
+- **完成门禁**：`done` 需验收全 pass + 至少一条可回查证据 + 子树无 running + 依赖已完成。
+- **自动迁移**：启动时检测 schemaVersion 1 → 备份 `.bak-<时间戳>` → 迁移 → 原子写 → 回读校验；
+  失败绝不改原文件并进入写保护。旧任务保留状态并标 legacy（不自动推进），迁移过的会话注入一次提示。
+- **迁移 CLI**：`bin/commander-migrate.mjs`（默认 dry-run；`--apply`；`--out`；`--file`；`--json`）。
+- **配置**：新增 `supervisor`（enabled / intervalMs / taskStaleMs / requireEvidence / resumeBrief /
+  todoProjection / attentionDigestMs）、`autoMigrate`、`maxTasks`；废弃
+  `syncGuard` / `stallWatchdog` / `ticketStallMs` / `maxTickets`（仍被 schema 接受，只 warning）。
+- **工具契约**：`commander_ticket_create` 的 `acceptance` 与 `scope` 改为必填；
+  `commander_ticket_update` 支持 `evidence` / `next_action` / `acceptance_results` /
+  `confirmed_by_user`；`commander_tickets` 返回登记册视图。
+- **删除**：同步看板与 13 类看板告警、计划镜像、停滞看门狗（`lib/stall-watchdog.js`）、
+  `lib/sync-store.js` 及其测试。
+
+### 升级步骤
+
+1. （可选）先看迁移报告：`node bin/commander-migrate.mjs`；
+2. `node bin/commander-migrate.mjs --apply`（应用会先备份；也可以交给启动时自动迁移）；
+3. 重启 DSH 桌面版（Host 半改动）；
+4. 迁移失败时插件以写保护运行（不落盘）并在上下文提示手动修复，不会覆盖原账本。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 904 tests / 904 pass / 0 fail / 0 skipped；
+- 真实 Loader（web 沙箱）装入本版本 + 拷入真实 v1 账本副本：启动时自动迁移为 schema 2
+  （100 张工单 + 45 项计划 → 145 个任务，17 个会话），备份保留原 v1；损坏账本原样保留为
+  `.corrupt-<时间戳>` 且不覆盖；
+- 真实账本副本 `commander-migrate` dry-run / apply / 二次幂等通过，原文件未被修改。
+
 ## 1.29.0 — 2026-11-30
 
 ### 共享文件并发写与 git 写操作协作：文件级唯一写者 + git 写操作唯一窗口 + 外部并发写者（协议 / 纪律 / 确定性预警三层）

@@ -103,7 +103,6 @@ import { randomUUID } from 'node:crypto';
 
 import {
   DEFAULT_BLOCKED_TOOLS,
-  DELEGATION_TOOLS,
   agentToolNames,
   evaluateBoardWrite,
   evaluateCcDelegation,
@@ -140,41 +139,20 @@ import {
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
-import { createRestoredLedger, toSnapshot } from './lib/sync-store.js';
-import { buildStallNotice, shouldWakeStall } from './lib/stall-watchdog.js';
 import { DEGENERATION_FIRE_LIMIT, DEGENERATION_FIRE_WINDOW_MS, DegenerationTracker, buildDegenerationNotice } from './lib/degeneration-guard.js';
 import { renderPendingNotices, shouldQueueNotice, takePendingForRedelivery } from './lib/pending-notices.js';
 import { createColdWaker, handleSettlement, parseSettlement, steerParent } from './lib/wake-chain.js';
 import { buildInFlightAdvisory } from './lib/in-flight-advisory.js';
-import { createTeamBoardBridge, isProjectedTask } from './lib/team-board-bridge.js';
+import { createTeamBoardBridge } from './lib/team-board-bridge.js';
 import { installSpecialist, outputText, MAX_RESULT_CHARS } from './lib/specialists.js';
-import {
-  findPlanQuestion,
-  isOpen,
-  isPlanConfirmed,
-  isTerminal,
-  parseReportStatus,
-  planHash,
-  renderTicketBoard,
-} from './lib/tickets.js';
-import {
-  DELEGATION_CHANNELS,
-  SYNC_CONTEXT_NAME,
-  SYNC_CONTEXT_ORDER,
-  buildSyncNudge,
-  buildPendingDispatchAdvisory,
-  consumeStaleNudge,
-  evaluateSync,
-  recordBoard,
-  recordDelegation,
-  recordLeadRole,
-  knownLeadRoles,
-  recordPlan,
-  recordTurn,
-  renderExecutorBoard,
-  renderLongSessionCheck,
-  renderSyncBoard,
-} from './lib/sync.js';
+import { findPlanQuestion, isPlanConfirmed, parseReportStatus, planHash } from './lib/tickets.js';
+// 9.0.0：任务登记册的纯谓词（派发失败结算等分支要判断"是不是已经终态"）。
+import { isTerminalTask } from './lib/task-register.js';
+// 9.0.0：任务登记册上下文取代旧的「结算同步看板」；监督器取代停滞看门狗。
+import { TASK_CONTEXT_NAME, TASK_CONTEXT_ORDER } from './lib/task-context.js';
+import { buildMigrationNotice } from './lib/task-recovery.js';
+import { TaskSupervisor } from './lib/supervisor.js';
+import { renderExecutorBoard } from './lib/sync.js';
 // 7.28.0 重启后续做：识别离线可续做下级，提示先复用而不是新开。
 import {
   renderRebootResumeNotice,
@@ -299,30 +277,31 @@ export function apply(ctx) {
   };
 
   /**
-   * 把某张工单同步到共享任务板（尽力而为，失败只记日志）。
+   * 把某条任务同步到共享任务板（尽力而为，失败只记日志）。
    *
-   * 用在所有工单状态变化点：派发记账、后台结算、失败回报、worker 回报。
+   * 用在所有任务状态变化点：派发记账、后台结算、失败回报。
    * 工单工具（create/update）自己在工具层同步，不需要经过这里。
    *
    * @param {object} agent - 指挥者 agent。
-   * @param {string} ticketId - 工单 id。
+   * @param {string} taskId - 任务 id。
    * @returns {void}
    */
-  const syncTicketMirror = (agent, ticketId) => {
+  const syncTaskMirror = (agent, taskId) => {
     try {
       if (!projectionEnabled()) return;
-      if (typeof ticketId !== 'string' || ticketId === '') return;
+      if (typeof taskId !== 'string' || taskId === '') return;
       const ledger = getLedger();
       const sessionId = sessionIdOf(agent);
       if (ledger === undefined || sessionId === undefined) return;
-      const ticket = ledger.getTicket(ticketId, sessionId, { allowMissing: true });
-      if (ticket === null) return;
-      void teamBridge.syncProjection(agent, ticket).then((projected) => {
+      const task = ledger.getTask(taskId, sessionId, { allowMissing: true });
+      if (task === null) return;
+      void teamBridge.syncProjection(agent, task).then((projected) => {
         if (projected === undefined) return;
-        const record = ledger.getTicket(ticketId, sessionId, { allowMissing: true });
-        if (record !== null && record.teamTaskId !== projected.taskId) {
+        const record = ledger.getTask(taskId, sessionId, { allowMissing: true });
+        const mapped = record?.sources?.boardTaskId ?? null;
+        if (record !== null && mapped !== projected.taskId) {
           try {
-            ledger.attachTeamTask(ticketId, sessionId, projected.taskId);
+            ledger.attachBoardSource(taskId, sessionId, { boardTaskId: projected.taskId, boardRevision: 0 });
           } catch {
             // 映射写失败不影响投影本身；下次同步会重试。
           }
@@ -335,42 +314,37 @@ export function apply(ctx) {
     }
   };
 
-  // -------------------------------------------------- 结算同步（看板 + 兜底） ---
+
+
+  // -------------------------------------------- 任务登记册与监督器（9.0.0） ---
 
   //
-  // 为什么需要这一块：长会话里任务板一直在动，而计划清单没人更新。实测一次三小时会话
-  // （1111 个事件、3 个子代理）：`todo_write` 只调了 5 次，最后一次停在 +61 分钟，之后
-  // 100 分钟里任务板完成/删除了 4 个任务，清单一次没动，直到用户亲口问「进度怎么不同步」。
+  // 为什么需要这一块：「任务状态靠模型记忆」在长会话里必然失效——实测 52 小时 / 127 回合的
+  // 会话里，任务板在动、计划清单停更 100 分钟，用户亲口问「进度怎么不同步」；宿主重启后
+  // 纯内存的看板账本整段归零，检测静默失效。
   //
-  // 协议只能降低概率，所以这里补两道确定性的：
+  // 9.0.0 起换成两层**确定性**设施：
   //
-  // 1. **每轮运行时上下文**（`systemPrompt.context`）——把任务板 / 计划清单 / 团队状态
-  //    的实时快照放在模型每一步都能读到的地方；有未同步项时直接给出纠正指令。这是"事前"。
-  // 2. **回合结束兜底**（`agent/turn-stopping`）——回合要结束了还有未同步项时注入一条提醒，
-  //    让模型在同一个回合里补完。这是"事后"。
+  // 1. **任务登记册**（`commander_ticket_*` 工具 + 账本 schemaVersion 2）：任务状态、owner、
+  //    证据、下一步、依赖都落盘，跨回合 / 压缩 / 重启仍在；每一步由 `systemPrompt.context`
+  //    渲染成登记册摘要。
+  // 2. **监督器**（`lib/supervisor.js`）：按 12 条规则主动催办停滞任务、冷唤醒空闲 owner、
+  //    合并等人摘要、空闲有活时续跑、检查证据、给出 goal 建议。
   //
-  // 两者都**只对指挥者本人**生效：teammate 走同一个 preset scope（`composeFrom`），所以
-  // 必须用 `isDelegatedAgent` 区分，否则会给执行者注入"你该去同步任务板"的噪声。
+  // 两者都**只对指挥者本人**生效：小组长 / 子智能体走同一个 preset scope（`composeFrom`），
+  // 所以必须用 `isDelegatedAgent` 区分，否则会给执行者注入"你该去推进任务"的噪声。
 
-  /** 每个 agent 一份同步账本；agent 是活对象，会话结束自然回收。 */
-  const ledgers = new WeakMap();
+  /** 监督器：任务登记册的执行器（9.0.0）。 */
+  const supervisor = new TaskSupervisor({ getService, logger: ctx.logger });
 
   /**
-   * 停滞看门狗（7.16.0）：空闲但有活时把指挥官叫醒一次。
+   * 被跟踪的会话（只用于**被委派 agent** 的通知补投；指挥官由监督器负责）。
    *
-   * 为什么必须有它（用户 2026-11-17 第 3 次报同一问题）：本插件到 7.15.0 为止的所有
-   * "防退化"能力都是**看板**——只在**回合运行时**渲染。于是结构性的死角：
-   * **告警的可见性建立在"它正在运行"这个前提上，而"停下来"恰恰是"它不运行"。**
-   *
-   * 实测 `session-1d8c8c60`（重启后）：13 个间隙、空闲 134.2 分钟；唤醒源是
-   * **用户消息 3 次 / 下级通知 10 次 / 自己 0 次**——最近一次空闲 11 分钟后用户问
-   * 「进度如何了？」才继续。同期 `长会话体检`/`dispatch-focus` 都在报，但**检测不会唤醒任何东西**。
-   *
-   * 与用户「不要定期检查进度」不冲突：那条禁的是 **agent 自己轮询**；这里是**插件**在
-   * "无回合 + 无下级在跑 + 还有未结算工作 + 不在等用户"时投递一次唤醒（像 CI 告警）。
+   * 为什么还留着它：运行时 `notifySettlement()` 在父级回合不在跑时会静默丢弃完成通知
+   * （实测 `9fbe2191` 小组长 6 个子智能体只收到 2 个），7.19.0 的队列 + 这里的唤醒是
+   * 让"通知链不断"的兜底——它不属于任务规则，所以留在接线层。
    */
   const watchedSessions = new Map();
-  let watchdogTimer;
 
   /**
    * 判断一个 agent 此刻是否空闲。
@@ -378,7 +352,7 @@ export function apply(ctx) {
    * 优先用运行时自己的 `status`（运行时在 `notifySettlement` 里就用 `parent.status === 'idle'`
    * 决定投递方式，所以这个字段可靠）；读不到时保守地认为"不空闲"，宁可不叫也不打断。
    *
-   * @param {object} agent - 指挥者 agent。
+   * @param {object} agent - agent。
    * @returns {boolean} 是否空闲。
    */
   function isAgentIdle(agent) {
@@ -392,55 +366,14 @@ export function apply(ctx) {
   }
 
   /**
-   * 数一数"可推进的未结算工作"（工单口径）。
+   * 给**被委派**的 agent 补投"送不到的结算通知"（7.19.0 / 7.20.0 的既有语义）。
    *
-   * ⚠️ **必须用 `isOpen()`，不能硬编码状态名**：7.16.0 第一版写的是
-   * `status === 'open' || status === 'working'`，而真实状态词是
-   * `queued`（实测该会话出现 **1716 次**）/ `working`（654）/ `failed`（20）——
-   * **`open` 根本不存在**。于是"排队中"的工单被当成"没活"：
-   * 2026-11-18 04:08 会话停下时，最后一条看板正是 `t-456[queued]`（工作区清理），
-   * 但看门狗算出 `openWork = 0` 就保持了沉默——**而用户说任务还没完成**。
+   * 指挥官不走这里：它的待办由监督器按任务规则处理；这里只解决"小组长空闲 → 运行时静默
+   * 丢弃通知 → 整棵树停摆"这个链路缺陷。谷峰「高峰暂停」期间跳过（暂停是故意的）。
    *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {number} 未结算工单数。
+   * @returns {Promise<void>} 检查完成。
    */
-  function countOpenWork(agent) {
-    try {
-      const service = getLedger();
-      const sessionId = sessionIdOf(agent);
-      if (service === undefined || sessionId === undefined) return 0;
-      if (typeof service.listTickets !== 'function') return 0;
-      const rows = service.listTickets(sessionId);
-      if (!Array.isArray(rows)) return 0;
-      // `listTickets` 默认不含已结束工单；再用 isOpen 兜一层，避免将来的状态词漂移。
-      return rows.filter((ticket) => isOpen(ticket)).length;
-    } catch {
-      return 0;
-    }
-  }
-
-  /**
-   * 数一数正在跑的下级（异步，只在定时器里调用）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {Promise<number>} 正在跑的下级数量。
-   */
-  async function countRunningChildren(agent) {
-    try {
-      const subagents = getService('subagents');
-      const sessionId = sessionIdOf(agent);
-      if (subagents === undefined || sessionId === undefined) return 0;
-      if (typeof subagents.listDescendants !== 'function') return 0;
-      const rows = await subagents.listDescendants(sessionId);
-      if (!Array.isArray(rows)) return 0;
-      return rows.filter((row) => row !== null && typeof row === 'object' && row.activity === 'running').length;
-    } catch {
-      return 0;
-    }
-  }
-
-  /** 跑一轮看门狗检查（对所有被跟踪的会话）。 */
-  async function runStallWatchdog() {
+  async function wakeDelegatedNotices() {
     for (const [sessionId, entry] of watchedSessions) {
       try {
         const agent = entry.agent;
@@ -448,68 +381,22 @@ export function apply(ctx) {
           watchedSessions.delete(sessionId);
           continue;
         }
-        if (readOptions().stallWatchdog === false) continue;
-        const delegated = isDelegatedAgent(agent);
-        if (isAgentIdle(agent) === false) continue; // 回合在跑 → 不打扰
-
-        // 7.20.0：**被委派的小组长 / 子智能体也要看门狗**。
-        // 此前这里直接 `continue` 跳过它们，于是小组长空闲后没有任何东西叫醒它：
-        // 实测 `layout-paradigm-lead` 03:29:07 回合结束 → 它派的 `multi-level-ordinal-plan`
-        // 03:41:37 完成并写出 818 行方案，但父级空闲 → 运行时静默丢弃通知 →
-        // 小组长之后**零事件**，直到用户 03:55:37 问「进度如何？」才被发现。
+        if (!isDelegatedAgent(agent)) continue;
+        if (isAgentIdle(agent) === false) continue;
         const pending = countPendingNotices(sessionId);
-        if (delegated) {
-          // 有代投通知 = 通知已经在队列里，只差叫醒它 → 立即叫（不等宽限、不受冷却限制）。
-          if (pending > 0) {
-            const woke = steerParent(
-              agent,
-              [
-                `【通知补投】你有 ${pending} 条子智能体结算通知送不到（运行时在父级空闲时会静默丢弃）。`,
-                '现在已唤醒你：请核对这些子智能体的产物与结论，继续推进；该结算就结算、该回报就回报。',
-              ].join('\n'),
-              `通知补投：${pending} 条`,
-            );
-            if (woke) {
-              entry.lastWokeAt = Date.now();
-              ctx.logger?.info?.('commander-mode: 唤醒小组长补投 %d 条通知（会话 %s）', pending, sessionId);
-            }
-            continue;
-          }
-          // 小组长没有代投通知时不做"有活没活"的判定：它的"活"由指挥官派，
-          // 自己判断容易误唤醒（会把在等上级指令的小组长反复叫起来）。
-          continue;
-        }
-
-        const runningChildren = await countRunningChildren(agent);
-        // 谷峰「高峰暂停」期间不要唤醒（用户 2026-11-30 要求）：这段空闲是**故意**的，
-        // 叫醒只会被谷峰的 hold/cancel 再挡回去，还会刷「停滞看门狗」消息
-        // （实测 session-3dd733a2 连续 8 次，间隔 20 分钟）。
-        if (await isSessionOffpeakPausedFor(sessionId)) {
-          // 把"最后活动"刷新到现在：谷峰恢复后再给完整宽限，避免一恢复就被判停滞。
-          entry.lastActiveAt = Date.now();
-          entry.afterTurnEnd = false;
-          continue;
-        }
-        const decision = shouldWakeStall({
-          now: Date.now(),
-          lastActiveAt: entry.lastActiveAt,
-          turnRunning: false,
-          runningChildren,
-          openWork: countOpenWork(agent),
-          waitingOnUser: false,
-          lastWokeAt: entry.lastWokeAt,
-          // 回合刚结束 + 还有 open 工单 + 无下级在跑 → 用 15 秒宽限（最强停滞信号）。
-          justEndedTurn: entry.afterTurnEnd === true,
-        });
-        if (!decision.wake) continue;
-        const idleMinutes = (Date.now() - entry.lastActiveAt) / 60000;
-        const woke = steerParent(agent, buildStallNotice({ idleMinutes, openWork: countOpenWork(agent) }), '停滞看门狗');
-        if (woke) {
-          entry.lastWokeAt = Date.now();
-          ctx.logger?.info?.('commander-mode: 停滞看门狗唤醒会话 %s（空闲 %.1f 分钟）', sessionId, idleMinutes);
-        }
+        if (pending <= 0) continue;
+        if (await isSessionOffpeakPausedFor(sessionId)) continue;
+        const woke = steerParent(
+          agent,
+          [
+            `【通知补投】你有 ${pending} 条子智能体结算通知送不到（运行时在父级空闲时会静默丢弃）。`,
+            '现在已唤醒你：请核对这些子智能体的产物与结论，继续推进；该结算就结算、该回报就回报。',
+          ].join('\n'),
+          `通知补投：${pending} 条`,
+        );
+        if (woke) ctx.logger?.info?.('commander-mode: 唤醒小组长补投 %d 条通知（会话 %s）', pending, sessionId);
       } catch (error) {
-        ctx.logger?.debug?.('commander-mode: 看门狗检查失败：%o', error);
+        ctx.logger?.debug?.('commander-mode: 通知补投检查失败：%o', error);
       }
     }
   }
@@ -530,93 +417,32 @@ export function apply(ctx) {
     }
   }
 
-  /**
-   * 登记/刷新一个会话的活跃时间（回合开始与结束都算"有动作"）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @param {boolean} [afterTurnEnd] - 是否是"回合刚结束"这一下（用更短的宽限）。
-   */
-  function touchSession(agent, afterTurnEnd = false) {
-    try {
-      const sessionId = sessionIdOf(agent);
-      if (sessionId === undefined) return;
-      const existing = watchedSessions.get(sessionId);
-      if (existing === undefined) {
-        watchedSessions.set(sessionId, { agent, lastActiveAt: Date.now(), lastWokeAt: 0, afterTurnEnd });
-      } else {
-        existing.agent = agent;
-        existing.lastActiveAt = Date.now();
-        existing.afterTurnEnd = afterTurnEnd;
-      }
-    } catch {
-      /* 登记失败不影响主流程 */
-    }
-  }
 
-  // 每 60 秒检查一次：频率与"5 分钟宽限 + 20 分钟冷却"配合，不会变成轮询。
-  watchdogTimer = setInterval(() => { void runStallWatchdog(); }, 60 * 1000);
-  if (typeof watchdogTimer?.unref === 'function') watchdogTimer.unref();
+
+  // 监督器巡检：间隔来自 `supervisor.intervalMs`（默认 30 秒；加载期配置）。
+  // 与「不要定期检查进度」不冲突：那条禁的是 agent 自己轮询；这里是插件在
+  // "无回合 + 有可推进任务 / 有停滞任务 / 有等人项"时投递**一次**唤醒（像 CI 告警），
+  // 是否真的投递由监督器规则 + 冷却窗口决定。
+  const supervisorIntervalMs = (() => {
+    try {
+      const value = Number(readOptions().supervisor?.intervalMs);
+      return Number.isSafeInteger(value) && value >= 5000 ? value : 30_000;
+    } catch {
+      return 30_000;
+    }
+  })();
+  const supervisorTimer = setInterval(() => { void supervisor.tick(); }, supervisorIntervalMs);
+  if (typeof supervisorTimer?.unref === 'function') supervisorTimer.unref();
+  // 通知补投是独立的小循环（被委派 agent 的通知链保底，不属于任务规则）。
+  const noticeTimer = setInterval(() => { void wakeDelegatedNotices(); }, 60 * 1000);
+  if (typeof noticeTimer?.unref === 'function') noticeTimer.unref();
   ctx.on('dispose', () => {
-    if (watchdogTimer !== undefined) clearInterval(watchdogTimer);
+    if (supervisorTimer !== undefined) clearInterval(supervisorTimer);
+    if (noticeTimer !== undefined) clearInterval(noticeTimer);
+    supervisor.dispose();
     degenerationTrackers.clear();
     degenerationFires.clear();
   });
-
-  /**
-   * 取（或创建）某个 agent 的同步账本。
-   *
-   * @param {object} agent - 活着的 agent。
-   * @returns {object} 账本。
-   */
-  const ledgerOf = (agent) => {
-    let ledger = ledgers.get(agent);
-    if (ledger === undefined) {
-      // 7.12.0：首次创建时**从账本恢复快照**。同步账本原本纯内存，宿主重启即丢
-      // （实测：看板「计划清单」整段消失、plan-stale 52 小时零触发、派活分布归零）。
-      ledger = createRestoredLedger(loadSyncSnapshot(agent));
-      ledgers.set(agent, ledger);
-    }
-    return ledger;
-  };
-
-  /**
-   * 读本会话的持久化同步快照（7.12.0；读不到返回 `undefined`）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {object | undefined} 快照。
-   */
-  function loadSyncSnapshot(agent) {
-    try {
-      const ledger = getLedger();
-      if (ledger === undefined || typeof ledger.getSyncSnapshot !== 'function') return undefined;
-      const sessionId = sessionIdOf(agent);
-      if (sessionId === undefined) return undefined;
-      return ledger.getSyncSnapshot(sessionId);
-    } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 读取同步快照失败（按无快照处理）：%o', error);
-      return undefined;
-    }
-  }
-
-  /**
-   * 把同步账本落盘一次（7.12.0；失败只记 debug，不影响回合）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {void}
-   */
-  function persistSyncSnapshot(agent) {
-    try {
-      const service = getLedger();
-      if (service === undefined || typeof service.putSyncSnapshot !== 'function') return;
-      const sessionId = sessionIdOf(agent);
-      if (sessionId === undefined) return;
-      const ledger = ledgers.get(agent);
-      if (ledger === undefined) return;
-      service.putSyncSnapshot(sessionId, toSnapshot(ledger));
-    } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 保存同步快照失败：%o', error);
-    }
-  }
 
   /** 已经提醒过的回合（`sessionId:turn`）；只需要覆盖还可能在收尾的轮次。 */
   const nudgedTurns = new Set();
@@ -634,13 +460,13 @@ export function apply(ctx) {
    *
    * DSH 0.2.2-rc.2 移除了同步的 `agentTeams.listMembers()` 名册 API：成员现在就是
    * subagent 树里的可续做子代理，唯一的读取入口是**异步**的
-   * `ctx.subagents.listDescendants(rootSessionId)`。而同步看板是 `systemPrompt.context`
-   * 的**同步**文本渲染，所以这里用「异步刷新 + 同步读缓存」：
+   * `ctx.subagents.listDescendants(rootSessionId)`。而 `systemPrompt.context` 是**同步**
+   * 文本渲染，所以这里用「异步刷新 + 同步读缓存」：
    *
-   * - `refreshTeamMembers()` 在异步位置（`tools/post-execute`）刷新快照；
-   * - `readTeam()` 只读最近一份快照（没有就是空数组），并顺手触发一次后台刷新。
+   * - `refreshTeamMembers()` 在异步位置（`tools/post-execute` / 定时器）刷新快照；
+   * - `readExecutorMembers()` / `readChildSnapshot()` 只读最近一份快照并顺手触发一次后台刷新。
    *
-   * 快照过期最多让看板少报一次"主人已停手"，不会给出错误结论（判定只会在证据充分时报）。
+   * 快照过期最多让看板少报一次状态，不会给出错误结论（判定只会在证据充分时报）。
    */
   const teamMembers = new WeakMap();
   const TEAM_MEMBERS_MAX_AGE_MS = 15000;
@@ -826,96 +652,6 @@ export function apply(ctx) {
     }
   }
 
-  /**
-   * 读团队视图（任务板 + 成员快照）。
-   *
-   * 读不到一律返回 `undefined`（"未知"），让同步判定跳过而不是误报。
-   *
-   * 6.0.0：`agentTeams` 的成员/名册 API 已被 rc.2 移除，成员改读 subagent 树快照；
-   * Team 模式由本插件强制开启，所以这里用 `isEnabled(agent)` 判断任务板是否可用。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {{ tasks: object[], members: object[] } | undefined} 团队视图。
-   */
-  const readTeam = (agent) => {
-    const service = getService('agentTeams');
-    if (service === undefined) return undefined;
-    try {
-      // 任务板只在 Team 模式开启时可用（本模式下恒为开启；读不到按"未开启"处理）。
-      if (typeof service.isEnabled === 'function' && service.isEnabled(agent) !== true) return undefined;
-      const tasks = typeof service.listTasks === 'function' ? service.listTasks(agent) : [];
-      const allTasks = Array.isArray(tasks) ? tasks : [];
-      // 成员快照：读缓存 + 触发后台刷新（同步文本渲染不能 await）。
-      const cached = teamMembers.get(agent);
-      if (cached === undefined || Date.now() - cached.at > TEAM_MEMBERS_MAX_AGE_MS) {
-        void refreshTeamMembers(agent);
-      }
-      return {
-        tasks: allTasks,
-        // 1.2.0：投影任务（`[commander:ticket=...]`）由工单看板负责，同步看板只看"真正的团队任务"，
-        // 否则投影的 specialist 工单会被误判成孤儿任务 / 团队闲置。
-        nativeTasks: allTasks.filter((task) => !isProjectedTask(task)),
-        members: Array.isArray(cached?.members) ? cached.members : [],
-      };
-    } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 读取团队状态失败（按未知处理）：%o', error);
-      return undefined;
-    }
-  };
-
-  /**
-   * 同步能力的运行时开关：配置开启**且**这个部署里真有团队服务。
-   *
-   * @returns {boolean} 是否提供「指挥者·同步看板」。
-   */
-  const syncBoardEnabled = () => {
-    try {
-      return readOptions().syncGuard !== false && getService('agentTeams') !== undefined;
-    } catch {
-      return false;
-    }
-  };
-
-  /**
-   * 观测一次同步状态：读团队视图 → 更新账本 → 给出视图。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {{ view: object, members: object[] }} 视图与成员（读不到团队时 members 为空）。
-   */
-  const inspectSync = (agent) => {
-    const ledger = ledgerOf(agent);
-    const team = readTeam(agent);
-    const now = Date.now();
-    if (team !== undefined) recordBoard(ledger, team.nativeTasks, now);
-    // 7.12.0（b）：把工单传给评估器——模型不写 todo 时，看板从**工单派生**计划清单。
-    // 实测该会话 todo_write 只有 5 次/127 回合（后半程 0 次），而工单用了 34 创建/36 更新：
-    // 与其强制维护第二份台账，不如从它已经在维护的那份推导。
-    return {
-      ledger,
-      view: evaluateSync(ledger, { members: team?.members ?? [], now, tickets: listTicketsSafe(agent) }),
-      members: team?.members ?? [],
-    };
-  };
-
-  /**
-   * 读本会话的工单（含已结束；7.12.0）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {object[]} 工单视图；读不到返回空数组。
-   */
-  function listTicketsSafe(agent) {
-    try {
-      const service = getLedger();
-      if (service === undefined || typeof service.listTickets !== 'function') return [];
-      const sessionId = sessionIdOf(agent);
-      if (sessionId === undefined) return [];
-      const rows = service.listTickets(sessionId, { includeEnded: true });
-      return Array.isArray(rows) ? rows : [];
-    } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 读取工单失败（派生计划按无处理）：%o', error);
-      return [];
-    }
-  }
 
   /**
    * Team 通道的**派活**动作（`wait_agent` / `list_agents` 不算派活，它们是等待与读状态）。
@@ -934,9 +670,9 @@ export function apply(ctx) {
    * @returns {string | undefined} `'team'` / `'one-shot'`；不是派活动作时 undefined。
    */
   const classifyDelegation = (toolName) => {
-    if (TEAM_DISPATCH_TOOLS.has(toolName)) return DELEGATION_CHANNELS.TEAM;
-    if (ONE_SHOT_DISPATCH_TOOLS.has(toolName)) return DELEGATION_CHANNELS.ONE_SHOT;
-    if (toolName.startsWith('subagent_')) return DELEGATION_CHANNELS.ONE_SHOT;
+    if (TEAM_DISPATCH_TOOLS.has(toolName)) return 'team';
+    if (ONE_SHOT_DISPATCH_TOOLS.has(toolName)) return 'one-shot';
+    if (toolName.startsWith('subagent_')) return 'one-shot';
     return undefined;
   };
 
@@ -946,6 +682,36 @@ export function apply(ctx) {
    * @returns {object | undefined} `commanderLedger` 实例。
    */
   const getLedger = () => getService('commanderLedger');
+
+  /**
+   * 读某会话登记过的小组长名册（name → role）。
+   *
+   * 9.0.0：登记册把 `leadRoles` 挪进 `sessionRuntime` 并落盘；为避免把某个版本的服务
+   * 当唯一真相，这里按能力降级：优先 `getSessionRuntime().leadRoles`，退而求其次用
+   * `ledger.leadRoles(sessionId)`，都读不到返回空对象（重复建人门禁照常放行）。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @returns {Record<string, string>} 名册；读不到返回 `{}`。
+   */
+  const leadRolesOf = (agent) => {
+    try {
+      const ledger = getLedger();
+      const sessionId = sessionIdOf(agent);
+      if (ledger === undefined || sessionId === undefined) return {};
+      if (typeof ledger.leadRoles === 'function') {
+        const roles = ledger.leadRoles(sessionId);
+        if (roles !== null && typeof roles === 'object') return roles;
+      }
+      if (typeof ledger.getSessionRuntime === 'function') {
+        const runtime = ledger.getSessionRuntime(sessionId);
+        const roles = runtime?.leadRoles;
+        if (roles !== null && typeof roles === 'object') return roles;
+      }
+      return {};
+    } catch {
+      return {};
+    }
+  };
 
   // ------------------------------------------------------ 异步派工（0.7.0） ---
 
@@ -1096,7 +862,7 @@ export function apply(ctx) {
               : text.slice(0, 2000),
           });
           // 1.2.0 B：异步结算也同步共享任务板。
-          syncTicketMirror(entry.agent, entry.ticketId);
+          syncTaskMirror(entry.agent, entry.ticketId);
         } catch (error) {
           ctx.logger?.debug?.('commander-mode: 写异步结算到账本失败：%o', error);
         }
@@ -1138,7 +904,7 @@ export function apply(ctx) {
             summary: `异步执行者结算失败：${message}`,
             question: '这个任务接下来怎么办：重派、改派，还是先看产物？',
           });
-          syncTicketMirror(entry.agent, entry.ticketId);
+          syncTaskMirror(entry.agent, entry.ticketId);
         } catch (ledgerError) {
           ctx.logger?.debug?.('commander-mode: 写异步失败到账本失败：%o', ledgerError);
         }
@@ -1260,14 +1026,14 @@ export function apply(ctx) {
         });
       }
       // 1.2.0 B：回报状态同步到共享任务板。
-      syncTicketMirror(exec.agent, ticketId);
+      syncTaskMirror(exec.agent, ticketId);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录执行者回报失败：%o', error);
     }
   };
 
   /**
-   * 派发工具结算 → 补写 Assignment 的执行者引用（childId / teammate 名）。
+   * 派发工具结算 → 补写 assignment 的执行者引用（childId / teammate 名）。
    *
    * @param {object} exec - `tools/post-execute` 的执行上下文。
    * @param {object} result - 工具结果。
@@ -1275,7 +1041,7 @@ export function apply(ctx) {
    */
   const settleObservedDispatch = (exec, result) => {
     try {
-      // 异步受理时 Assignment 才刚开始，结算要等 asyncCompleted（否则看板会立刻显示"已结算"）。
+      // 异步受理时 assignment 才刚开始，结算要等 asyncCompleted（否则看板会立刻显示"已结算"）。
       if (result?.value?.async === true) return;
       const toolName = typeof exec?.name === 'string' ? exec.name : '';
       if (!isNewWorkTool(toolName) || result?.isError === true) return;
@@ -1299,18 +1065,18 @@ export function apply(ctx) {
       ledger.markAssignmentSettled(ticketId, sessionId, ref);
       // 1.2.0 D：Team 通道建人后把投影任务的 owner 自动绑到这个小组长（"建板必有主"）。
       if ((toolName === 'subagent' || toolName === 'subagent_fork') && memberName !== undefined && projectionEnabled()) {
-        const record = ledger.getTicket(ticketId, sessionId, { allowMissing: true });
+        const record = ledger.getTask(ticketId, sessionId, { allowMissing: true });
         if (record !== null) {
           void teamBridge.bindOwner(exec.agent, record, memberName).then((bound) => {
             if (bound === undefined) return;
-            syncTicketMirror(exec.agent, ticketId);
+            syncTaskMirror(exec.agent, ticketId);
           }).catch((error) => {
             ctx.logger?.debug?.('commander-mode: 自动绑定任务 owner 失败：%o', error);
           });
         }
       }
     } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 结算工单派发失败：%o', error);
+      ctx.logger?.debug?.('commander-mode: 结算任务派发失败：%o', error);
     }
   };
 
@@ -1338,19 +1104,21 @@ export function apply(ctx) {
         : (typeof exec?.arguments?.name === 'string' ? exec.arguments.name : '');
       const role = extractLeadRole(exec?.arguments?.prompt);
       if (name === '' || role === '') return;
-      recordLeadRole(ledgerOf(agent), name, role);
+      const ledger = getLedger();
+      const sessionId = sessionIdOf(agent);
+      if (ledger === undefined || sessionId === undefined) return;
+      ledger.noteLeadRole(sessionId, name, role);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录小组长定位失败：%o', error);
     }
   }
 
   /**
-   * 派发工具**报错** → 把工单从"working 幽灵"里拉回来：结算 Assignment 并记 failed。
+   * 派发工具**报错** → 把任务从"working 幽灵"里拉回来：结算 assignment 并记 failed。
    *
-   * 0.8.0 E2E 抓到的真实问题：一个派发工具已记录 Assignment 后报错（当时的现场是
-   * Worker Session 缺宿主服务；Worker 实现已在 7.0.1 删除），工单看板一直显示 `working`，
-   * 但根本没有执行者。这里在 post-execute 兜住：
-   * 有未结算 Assignment、且没有比它更新的 Report 时，记 `failed` + 一个待用户决定的问题。
+   * 0.8.0 E2E 抓到的真实问题：一个派发工具已记录 assignment 后报错，任务一直显示 `working`，
+   * 但根本没有执行者。这里在 post-execute 兜住：有未结算 assignment、且没有比它更新的
+   * 回报时，记 `failed` + 一个待用户决定的问题。
    *
    * @param {object} exec - `tools/post-execute` 的执行上下文。
    * @param {object} result - 工具结果。
@@ -1366,12 +1134,12 @@ export function apply(ctx) {
       const sessionId = sessionIdOf(exec.agent);
       const ledger = getLedger();
       if (sessionId === undefined || ledger === undefined) return;
-      const ticket = ledger.getTicket(ticketId, sessionId, { allowMissing: true });
-      if (ticket === null || isTerminal(ticket) || ticket.assignments.length === 0) return;
-      const last = ticket.assignments[ticket.assignments.length - 1];
-      if (last.endedAt !== null) return;
-      const reportedAt = ticket.lastReport?.at ?? 0;
-      if (reportedAt >= (last.startedAt ?? 0)) return; // 已有更新的回报，不覆盖
+      const task = ledger.getTask(ticketId, sessionId, { allowMissing: true });
+      if (task === null || isTerminalTask(task)) return;
+      const assignment = task.assignment;
+      if (assignment === null || typeof assignment !== 'object' || assignment.dispatchedAt === null) return;
+      const reportedAt = Number(assignment.lastReportAt) || 0;
+      if (reportedAt >= Number(assignment.dispatchedAt)) return; // 已有更新的回报，不覆盖
       const raw = result?.error?.message ?? extractText(result);
       const message = String(raw ?? '').trim().replace(/\s+/g, ' ').slice(0, 500) || '工具报错（无错误文本）';
       ledger.markAssignmentSettled(ticketId, sessionId);
@@ -1380,39 +1148,14 @@ export function apply(ctx) {
         summary: `派发失败（${toolName}）：${message}`,
         question: '这一步要重试、换一个小组长重派，还是先核对产物？',
       });
-      syncTicketMirror(exec.agent, ticketId);
+      syncTaskMirror(exec.agent, ticketId);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录派发失败状态失败：%o', error);
     }
   };
 
   /**
-   * 渲染本会话的工单看板（无内容时返回空串）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {string} 看板文本。
-   */
-  const renderLedgerBoard = (agent) => {
-    try {
-      if (!ledgerEnabled()) return '';
-      const ledger = getLedger();
-      const sessionId = sessionIdOf(agent);
-      if (ledger === undefined || sessionId === undefined) return '';
-      const options = readOptions();
-      return renderTicketBoard({
-        tickets: ledger.listTickets(sessionId),
-        mandate: ledger.activeMandate(sessionId),
-        now: Date.now(),
-        stallMs: options.ticketStallMs,
-      });
-    } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 渲染工单看板失败：%o', error);
-      return '';
-    }
-  };
-
-  /**
-   * 这次配置是否启用了工单账本。
+   * 这次配置是否启用了任务登记册（账本服务）。
    *
    * @returns {boolean} 是否启用。
    */
@@ -1442,14 +1185,13 @@ export function apply(ctx) {
       const sessionId = sessionIdOf(agent);
       const ledger = getLedger();
       if (sessionId === undefined || ledger === undefined) return;
-      // 7.0.1：`worker` 通道随 Worker Session 实现一起删除（历史工单里可能还有该 channel，
-      // 读取侧由 `lib/ledger.js` / `lib/team-board-bridge.js` 的兼容分支处理）。
+      // 9.0.0：通道词保持 `specialist` / `team` / `one-shot`（v1 账本迁移时按同名映射）。
       const channel = isSpecialistDispatchTool(toolName)
         ? 'specialist'
-        : classifyDelegation(toolName) === DELEGATION_CHANNELS.TEAM ? 'team' : 'one-shot';
+        : classifyDelegation(toolName) === 'team' ? 'team' : 'one-shot';
       ledger.recordAssignment(ticketId, sessionId, { channel, toolName });
       // 1.2.0 B：工单进入"已派发"状态后同步投影（板上能看到它在跑）。
-      syncTicketMirror(agent, ticketId);
+      syncTaskMirror(agent, ticketId);
     } catch (error) {
       // 记账失败不能影响派发；门禁已经单独校验过授权。
       ctx.logger?.debug?.('commander-mode: 记录工单派发失败：%o', error);
@@ -1489,13 +1231,15 @@ export function apply(ctx) {
     try {
       const agent = exec?.agent;
       if (agent === undefined || isDelegatedAgent(agent)) return;
-      if (readOptions().syncGuard === false) return;
       const toolName = typeof exec?.name === 'string' ? exec.name : '';
       const kind = classifyDelegation(toolName);
       if (kind === undefined) return;
+      const ledger = getLedger();
+      const sessionId = sessionIdOf(agent);
+      if (ledger === undefined || sessionId === undefined) return;
       // 7.10.0：把**派活目标**也记下来（`send_message` 的 agent / `subagent` 的 name）——
-      // 用它检测"26 小时全在推同一个小队长"这种退化（派活集中 = 把并行做成串行）。
-      recordDelegation(ledgerOf(agent), kind, toolName, dispatchTargetOf(exec));
+      // 用它观察"一直推同一个小队长"这类退化（派活集中 = 把并行做成串行）。
+      ledger.noteDelegation(sessionId, kind, toolName, dispatchTargetOf(exec));
     } catch (error) {
       // 观测失败不影响派活本身。
       ctx.logger?.debug?.('commander-mode: 记录派发通道失败：%o', error);
@@ -1536,8 +1280,9 @@ export function apply(ctx) {
           })(),
           specialists: installedRoster,
           hasSpecialistTools: installedRoster.length > 0,
-          syncBoard: syncBoardEnabled(),
-          // 1.2.0：Agent Teams 可用时，协议里补一段"共享任务板是工单投影"的说明。
+          // 9.0.0：任务登记册取代同步看板；协议里这一段始终存在（登记册由插件保证）。
+          taskRegister: true,
+          // 1.2.0：Agent Teams 可用时，协议里补一段"共享任务板是任务投影"的说明。
           teamBoard: teamBridge.available(agent) !== undefined,
           // 6.0.0：Team 是 base 自带、且本模式强制开启 —— 不再有"这个部署没有 Team"的
           // 降级形态（旧的 hasTeamTools 探测已删除；rc.2 里 `subagent` / `send_message` /
@@ -1552,22 +1297,24 @@ export function apply(ctx) {
     },
   });
 
-  // ------------------------------------------------------------ 同步看板 ---
+  // ------------------------------------------------------ 运行时上下文 ---
 
   // `systemPrompt.context` 是**每轮**下发的运行时上下文（与用户请求同一条消息），
-  // 实测比 section 的遵从率高得多；这里用它把"当前有没有未同步项"放在模型眼前。
+  // 实测比 section 的遵从率高得多。9.0.0 起它承载两样东西：
+  //
+  // 1. **任务登记册**（由监督器渲染：活跃任务一行 + attention 摘要 + legacy 标记 +
+  //    Resume Brief + 迁移/写保护提示）—— 这是"任务状态不靠模型记忆"的落点；
+  // 2. 被委派 agent（小组长 / 子智能体）的执行者看板与待补投结算通知（保留 7.14.1 / 7.19.0）。
   if (typeof ctx.systemPrompt.context === 'function') {
     ctx.systemPrompt.context({
-      name: SYNC_CONTEXT_NAME,
-      order: SYNC_CONTEXT_ORDER,
+      name: TASK_CONTEXT_NAME,
+      order: TASK_CONTEXT_ORDER,
       text: (context) => {
         try {
           const agent = context?.agent;
           if (agent === undefined) return '';
-          // 7.14.1：**被委派的 agent（小组长 / 子智能体）也必须有看板**。
-          // 此前这里一律 `return ''`，于是"逐层重演的缺陷"没人管：实测小组长层并发均值 0.58、
-          // 55.2% 采样点无人，3/4 位小组长零扇出，`b013bfbf` 的小组长还在轮询——
-          // 它们自己看不到任何提示。**规则只放指挥官那一层，等于只治症状不入病根。**
+          // 7.14.1：**被委派的 agent 也要有看板**。规则只放指挥官那一层，等于只治症状
+          // 不入病根（实测小组长层并发均值 0.58、55.2% 采样点无人）。
           if (isDelegatedAgent(agent)) {
             const executorText = renderExecutorBoard({
               depth: delegationDepthOf(agent),
@@ -1575,13 +1322,13 @@ export function apply(ctx) {
               selfRunning: true,
             });
             // 7.19.0：把空闲期间被运行时**静默丢弃**的子智能体完成通知补给它。
-            // 实测 `9fbe2191` 小组长 6 个子智能体只收到 2 个，最后靠上级提醒才知道。
             const pending = renderPendingNotices(drainNotices(agent));
             return [pending, executorText].filter((part) => part !== '').join('\n');
           }
           const parts = [];
-          // 7.16.0：上下文渲染发生在每个回合里 → 用它登记"有动作"，看门狗的宽限期从这里起算。
-          touchSession(agent);
+          // 9.0.0：登记册（含 attention / Legacy / Resume Brief / 迁移与写保护提示）。
+          const taskText = supervisor.buildContext(agent);
+          if (taskText !== '') parts.push(taskText);
           // 7.28.0 重启后续做：有离线可续做下级时，先把它摆到眼前。
           // 用户 2026-11-25：「重启后应该复用之前被停止的会话，而不是单独开」。
           {
@@ -1614,23 +1361,10 @@ export function apply(ctx) {
               if (pausedText !== '') parts.push(pausedText);
             }
           }
-          if (syncBoardEnabled()) {
-            const { view, members } = inspectSync(agent);
-            const syncText = renderSyncBoard(view, members);
-            if (syncText !== '') parts.push(syncText);
-            // 7.10.0 长会话体检：规则每轮重注入、用户消息也不会被剪（实测 14 次 prune
-            // 全是 tool/result），所以退化不是"忘了"而是"漂移了"——定期把漂移摆到眼前。
-            const checkText = renderLongSessionCheck(ledgerOf(agent), view);
-            if (checkText !== '') parts.push(checkText);
-          }
-          // 0.6.0：工单看板（计划授权 / 进行中 / 待人工 / 停滞）独立于同步看板 ——
-          // 即使部署里没有「智能体团队」，工单状态也照样要出现在每一步。
-          const ticketText = renderLedgerBoard(agent);
-          if (ticketText !== '') parts.push(ticketText);
           return parts.join('\n');
         } catch (error) {
           // 运行时上下文抛错会让每个请求都失败；读不到就当没有可报的。
-          ctx.logger?.warn?.('commander-mode: 渲染看板失败：%o', error);
+          ctx.logger?.warn?.('commander-mode: 渲染运行时上下文失败：%o', error);
           return '';
         }
       },
@@ -1757,6 +1491,8 @@ export function apply(ctx) {
     try {
       if (agent === undefined || agent === null) return;
       rememberSessionTree(agent);
+      // 9.0.0：把**指挥者本人**登记进监督器（被委派 agent 只走执行者看板，不参与任务规则）。
+      if (!isDelegatedAgent(agent)) supervisor.track(agent);
       // 修2：会话开场（含被冷唤醒后 resume）主动补投积压的结算通知。
       // `drain` 是破坏性的 → 同一批通知只会交付一次；冷唤醒正文不含清单，不重复。
       const sessionId = sessionIdOf(agent);
@@ -1771,6 +1507,33 @@ export function apply(ctx) {
       ctx.logger?.info?.('commander-mode: 会话开场补投 %d 条结算通知（%s）', pending.count, sessionId);
     } catch (error) {
       ctx.logger?.warn?.('commander-mode: 开场补投失败（按跳过处理）：%o', error);
+    }
+  });
+
+  // 9.0.0：监督器的运行时状态从这里更新——
+  //   `agent/disposed` → 解除跟踪；
+  //   `session/event`  → 活跃时间、回合是否在跑、压缩后是否要补 Resume Brief。
+  // `session/event` 是 emit 观察者：只读不写、全程 try/catch。观测失败最多少一次提醒，
+  // 绝不能让会话本身出错（append 重入保护也要求这里不写会话日志）。
+  ctx.on('agent/disposed', ({ agent } = {}) => {
+    try {
+      supervisor.untrack(agent);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 监督器 untrack 失败：%o', error);
+    }
+  });
+  ctx.on('session/event', (session, event) => {
+    try {
+      const sessionId = session?.id;
+      if (sessionId === undefined) return;
+      const agentsService = getService('agents');
+      const agent = agentsService !== undefined && typeof agentsService.get === 'function'
+        ? agentsService.get(sessionId)
+        : undefined;
+      if (agent === undefined) return;
+      supervisor.noteSessionEvent({ agent, event });
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 监督器会话事件观察失败：%o', error);
     }
   });
 
@@ -1855,26 +1618,18 @@ export function apply(ctx) {
         settleObservedDispatch(exec, _result);
         reportDispatchFailure(exec, _result);
       }
-      // 6.0.0：成员名册只能异步读（`ctx.subagents.listDescendants`），这里在异步位置刷新
-      // 同步看板用的快照 —— 工具调用之后正是团队状态最容易变化的时候。
-      if (agent !== undefined && !isDelegatedAgent(agent) && syncBoardEnabled()) {
-        void refreshTeamMembers(agent);
+      // 9.0.0：监督器的工具后对账——任何工具调用都可能改变事实源（团队板 / goal / 成员 /
+      // 工单），工单类工具变更后立即对账一次；todo 快照单独记（它是续跑判定的事实源之一）。
+      if (agent !== undefined && !isDelegatedAgent(agent)) {
+        void supervisor.noteToolCall({
+          agent,
+          name: typeof exec?.name === 'string' ? exec.name : '',
+          args: exec?.arguments,
+          result: _result,
+        });
       }
-      if (exec?.name === 'todo_write') {
-        const agent = exec.agent;
-        if (agent !== undefined && !isDelegatedAgent(agent) && readOptions().syncGuard !== false) {
-          const todos = exec.arguments?.todos;
-          if (Array.isArray(todos)) {
-            const ledger = ledgerOf(agent);
-            // ⚠️ 顺序陷阱：模型可能在**同一步**里"先 task_update 结算、再 todo_write 同步"。
-            // 任务板的变化要等到下一次求值（看板/兜底）才会被账本观测到；如果只在那一刻
-            // 算 epoch，这次已经完全同步的写入会被误判成"清单落后于结算"。
-            // 所以写清单时先把**当时真实的板**记成新基线：它代表"这次同步之后"的状态。
-            const team = readTeam(agent);
-            if (team !== undefined) recordBoard(ledger, team.nativeTasks, Date.now());
-            recordPlan(ledger, todos);
-          }
-        }
+      if (exec?.name === 'todo_write' && agent !== undefined && !isDelegatedAgent(agent)) {
+        supervisor.noteTodoWrite({ agent, args: exec.arguments });
       }
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录计划清单失败：%o', error);
@@ -1912,53 +1667,16 @@ export function apply(ctx) {
         ctx.logger?.info?.('commander-mode: 执行者收尾时仍有在飞下级，已注入提醒（turn=%s）', String(turn));
         return;
       }
-      // 7.25.0：建单未派 —— **建单成功不等于已派活**。
-      // 现场 session-1d8c8c60 至少 5 次：建单后继续处理别的输入，回合收尾时这张单的
-      // assignments 仍是 []，直到用户追问「安排给谁了」。这里在收尾时补一次提醒：
-      // 不硬拦、每回合最多一次、派活后（assignments 非空）自然不再注入。
-      {
-        const advisory = buildPendingDispatchAdvisory(listTicketsSafe(agent));
-        if (advisory !== '' && typeof agent.inject === 'function') {
-          const pendingTurn = payload?.turn;
-          const pendingKey = `pending-dispatch:${String(agent.session?.id ?? agent.id)}:${String(pendingTurn)}`;
-          if (!nudgedTurns.has(pendingKey)) {
-            if (nudgedTurns.size > 256) nudgedTurns.clear();
-            nudgedTurns.add(pendingKey);
-            agent.inject({
-              id: randomUUID(),
-              role: 'user',
-              content: [{ type: 'text', text: advisory }],
-              source: { kind: 'dsh-commander-mode', form: 'notice', summary: '建单未派提醒' },
-            });
-            ctx.logger?.info?.('commander-mode: 建单未派，已注入提醒（turn=%s）', String(pendingTurn));
-          }
-        }
-      }
-      if (readOptions().syncGuard === false) return;
-      if (!syncBoardEnabled()) return;
+      // 9.0.0：任务登记册的收尾提醒——attention 摘要（等人决定 / 阻塞 / 失败 / 停滞）
+      // + 「建单未派」advisory，都由监督器从登记册派生。同一回合最多一次；内容为空就
+      // 不注入（留给下一步的运行时上下文承载，不打断回合）。
       if (typeof agent.inject !== 'function') return;
+      const text = supervisor.buildTurnNotice(agent);
+      if (text === '') return;
 
       const turn = payload?.turn;
       const key = `${String(agent.session?.id ?? agent.id)}:${String(turn)}`;
       if (nudgedTurns.has(key)) return; // 同一回合只兜一次，否则会死循环
-
-      // 7.10.0：累加回合数，供「长会话体检」判断节奏（每 LONG_SESSION_EVERY 回合一次）。
-      recordTurn(ledgerOf(agent));
-      // 7.16.0：回合收尾即"有动作"，登记活跃时间供停滞看门狗判断。
-      // 7.18.0：标记 `afterTurnEnd`，让看门狗用 15 秒宽限（而不是 90 秒）——
-      // 实测"回合刚结束 + 还有 open 工单 + 无人无活"是最强的停滞信号。
-      touchSession(agent, true);
-      // 7.12.0：回合收尾时把同步账本落盘一次——重启后 epoch / plan / tasks / turns /
-      // dispatchTargets 都还在，检测不会静默失效。
-      persistSyncSnapshot(agent);
-
-      const { ledger, view } = inspectSync(agent);
-      // 孤儿任务（未结算 + 无人认领/主人已停手）每条会话强制提醒一次；之后它仍会留在
-      // 每一步的看板里，但不该每回合都用注入拦人。
-      const text = buildSyncNudge(view, { includeStale: consumeStaleNudge(ledger, view) });
-      if (text === '') return;
-
-      // 账本只需要覆盖那些还可能正在收尾的轮次。
       if (nudgedTurns.size > 256) nudgedTurns.clear();
       nudgedTurns.add(key);
 
@@ -1967,9 +1685,9 @@ export function apply(ctx) {
         role: 'user',
         content: [{ type: 'text', text }],
         // 不是 `kind: 'user'`：这是插件提醒，不是用户发言（技能手势扫描只读真正的用户输入）。
-        source: { kind: 'dsh-commander-mode', form: 'notice', summary: '结算同步提醒' },
+        source: { kind: 'dsh-commander-mode', form: 'notice', summary: '任务登记册提醒' },
       });
-      ctx.logger?.info?.('commander-mode: 结算未同步，已注入一次兜底提醒（turn=%s）', String(turn));
+      ctx.logger?.info?.('commander-mode: 回合收尾提醒已注入（登记册 attention / 建单未派，turn=%s）', String(turn));
     } catch (error) {
       // 兜底钩子自己出错绝不能把回合弄挂 —— 最坏情况是少一次提醒。
       ctx.logger?.warn?.('commander-mode: 结算同步兜底失败：%o', error);
@@ -2191,7 +1909,7 @@ export function apply(ctx) {
       if ((toolName === 'subagent' || toolName === 'subagent_fork') && !isDelegatedAgent(exec?.agent)) {
         const duplicate = evaluateDuplicateLead({
           prompt: exec?.arguments?.prompt,
-          knownLeads: knownLeadRoles(ledgerOf(exec.agent)),
+          knownLeads: leadRolesOf(exec.agent),
         });
         if (duplicate !== undefined) {
           ctx.logger?.info?.('commander-mode: 拒绝重复建小组长（已有同定位的小组长）');

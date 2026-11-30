@@ -280,9 +280,68 @@ test('7.0.0 文案：三份正文都写出「不换通道 + 恢复阶梯」', ()
   }
   // 恢复阶梯的四步细节（建人 / 冷恢复 / 换人接管 / 报错重试）在 section 与长文里。
   for (const [label, text] of Object.entries({ 'section': renderCommanderSection(), '长文协议': COMMANDER_PROTOCOL })) {
-    for (const phrase of ['inactive', '接管同一张工单', 'blocked', '重试一次']) {
+    for (const phrase of ['inactive', '接管同一张任务', 'blocked', '重试一次']) {
       assert.ok(text.includes(phrase), `${label} 的恢复阶梯缺：${phrase}`);
     }
+  }
+});
+
+// ------------------------------------- 9.0.0：已删概念的跨文件门禁 ---
+//
+// 9.0.0 把「同步看板 / 计划清单镜像 / 停滞看门狗」整体删掉，职责并入任务登记册 + 监督器。
+// 提示词是**跨文件拼装**的（section 拼协议、团队模型、工作纪律；长文再拼一遍），所以
+// 只在某一个文件里删干净不算数：任何一份模型看得见的正文里残留旧概念，模型都会照着旧机制
+// 找不存在的看板。这条用例把所有面向模型的正文一起扫一遍。
+
+/** 9.0.0 删除的概念（渲染层一个都不能出现）。 */
+const REMOVED_IN_900 = Object.freeze([
+  '同步看板',
+  '【指挥者·同步看板】',
+  '看板是权威',
+  '三同步',
+  '计划镜像',
+  '停滞看门狗',
+  'syncGuard',
+  'stallWatchdog',
+  '工单看板',
+  'ticketId',
+]);
+
+test('9.0.0 文案：所有面向模型的正文都不再出现已删概念', () => {
+  const texts = {
+    'section（默认）': renderCommanderSection(),
+    'section（名册）': renderCommanderSection({
+      specialists: [{ id: 'architect', provider: 'deepseek', model: 'deepseek-reasoner', description: '架构' }],
+      hasSpecialistTools: true,
+    }),
+    'section（CC 变体）': renderCommanderSection({ delegation: 'cc' }),
+    '长文协议': COMMANDER_PROTOCOL,
+    '团队模型': TEAM_MODEL,
+    '团队模型紧凑版': TEAM_MODEL_BRIEF.join('\n'),
+    '工作纪律': WORK_DISCIPLINE,
+    '工作纪律紧凑版': WORK_DISCIPLINE_BRIEF,
+    '工作流手册': WORKFLOW_PROTOCOL,
+  };
+  for (const [label, text] of Object.entries(texts)) {
+    for (const concept of REMOVED_IN_900) {
+      assert.ok(!text.includes(concept), `${label} 仍残留已删概念：${concept}`);
+    }
+  }
+});
+
+test('9.0.0 文案：各份正文对新机制的口径一致（登记册 / 监督器 / 七态六态）', () => {
+  // 协议正文（section + 长文）必须同时讲清"状态事实源"与"谁兜底推进"。
+  for (const [label, text] of Object.entries({
+    'section': renderCommanderSection(),
+    '长文协议': COMMANDER_PROTOCOL,
+  })) {
+    for (const phrase of ['任务登记册', '监督器', '七态', '六态']) {
+      assert.ok(text.includes(phrase), `${label} 缺 9.0.0 机制：${phrase}`);
+    }
+  }
+  // 工作纪律（全文）也要与协议同一口径，否则模型会看到两套状态观。
+  for (const phrase of ['任务登记册', '监督器', '七态', '六态']) {
+    assert.ok(WORK_DISCIPLINE.includes(phrase), `工作纪律缺 9.0.0 机制：${phrase}`);
   }
 });
 

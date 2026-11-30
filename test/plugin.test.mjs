@@ -21,9 +21,9 @@ import { DEGENERATION_FIRE_LIMIT } from '../lib/degeneration-guard.js';
 import { DEFAULT_BLOCKED_TOOLS } from '../lib/guard.js';
 import { emptyLedger } from '../lib/ledger.js';
 import { CommanderLedger } from '../lib/ledger-service.js';
-import { isOpen } from '../lib/tickets.js';
 import { PLAN_CONFIRM_LABEL, PLAN_QUESTION_ID } from '../lib/tickets.js';
-import { SYNC_CONTEXT_NAME, SYNC_CONTEXT_ORDER } from '../lib/sync.js';
+import { isOpenTask } from '../lib/task-register.js';
+import { TASK_CONTEXT_NAME, TASK_CONTEXT_ORDER } from '../lib/task-context.js';
 
 // ---------------------------------------------------------------- 夹具 ---
 
@@ -228,10 +228,10 @@ function listenerOf(record, event) {
   return entry.listener;
 }
 
-/** 取同步看板的运行时上下文定义。 */
-function syncContext(record) {
-  const entry = record.contexts.find((item) => item.name === SYNC_CONTEXT_NAME);
-  assert.ok(entry, '没有注册同步看板运行时上下文');
+/** 取任务登记册的运行时上下文定义。 */
+function taskContext(record) {
+  const entry = record.contexts.find((item) => item.name === TASK_CONTEXT_NAME);
+  assert.ok(entry, '没有注册任务登记册运行时上下文');
   return entry;
 }
 
@@ -375,8 +375,10 @@ test('注册了确定性钩子：门禁、计划清单记录、结算兜底、�
   assert.deepEqual([...events].sort(), [
     'agent/assistant-stream',
     'agent/created',
+    'agent/disposed',
     'agent/turn-stopping',
     'dispose',
+    'session/event',
     'subagent/end',
     'tools/post-execute',
     'tools/pre-execute',
@@ -499,7 +501,7 @@ test('7.28.0 接线：有离线下级时，运行时上下文里出现"重启后
       agents: { get: (id) => (id === 'session-lead-b' ? { id } : undefined) },
     },
   });
-  const definition = syncContext(built.record);
+  const definition = taskContext(built.record);
   const root = { id: 'session-root', session: { id: 'session-root', header: { id: 'session-root' } } };
 
   // 第一轮只触发后台刷新，第二轮才读到快照。
@@ -812,10 +814,10 @@ test('没有 next 时返回 undefined，不冒充 allow', async () => {
   assert.equal((await listener({ name: 'write', agent: LEAD }, undefined)).kind, 'deny');
 });
 
-// ---------------------------------------------------------- 结算同步（0.4.0） ---
+// ------------------------------------ 任务登记册与监督器（9.0.0） ---
 
 test('指挥者协议不注入给 teammate（0.4.0 修复的系统提示泄漏）', () => {
-  // 0.3.x 的实测现象：teammate 与指挥者共用同一个 preset scope，于是每个执行者的
+  // 0.3.x 的现场：teammate 与指挥者共用同一个 preset scope，于是每个执行者的
   // 系统提示里都带着整份「指挥者模式 … 你不执行操作」（约 4.4 KB/请求），
   // 既浪费 token 又和它自己的执行者人设打架。0.4.0 起 section 按 agent 判定。
   const { record } = boot();
@@ -826,335 +828,159 @@ test('指挥者协议不注入给 teammate（0.4.0 修复的系统提示泄漏�
   assert.ok(section.text({ agent: LEAD }).includes('指挥者模式'));
 });
 
-test('注册了同步看板运行时上下文，名字与 order 是约定的', () => {
+test('注册了任务登记册运行时上下文，名字与 order 是约定的', () => {
   const { record } = boot();
-  const context = syncContext(record);
-  assert.equal(context.name, SYNC_CONTEXT_NAME);
-  assert.equal(context.name, 'commander:sync-board');
+  const context = taskContext(record);
+  assert.equal(context.name, TASK_CONTEXT_NAME);
+  assert.equal(context.name, 'commander:tasks');
   // 排在 TEAM_IDENTITY（125）之后、HARNESS_SOURCE（200）之前。
-  assert.equal(context.order, SYNC_CONTEXT_ORDER);
+  assert.equal(context.order, TASK_CONTEXT_ORDER);
   assert.equal(context.order, 130);
   // 每轮求值：text 必须是函数而不是静态字符串。
   assert.equal(typeof context.text, 'function');
 });
 
-test('没有智能体团队的部署里，同步看板不产生任何文本', () => {
+test('根治：根 agent 没有任务时，任务登记册上下文安静（不再有看板噪声）', () => {
   const { record } = boot();
-  assert.equal(syncContext(record).text({ agent: LEAD }), '');
-  // 7.14.1 变更：teammate 不再拿到**指挥者**看板，但会拿到**执行者**看板（见下一条用例）。
-  const teammateText = syncContext(record).text({ agent: TEAMMATE });
-  assert.ok(!teammateText.includes('指挥者'), `teammate 不该拿到指挥者看板：${teammateText}`);
-  assert.ok(teammateText.includes('执行者'), `teammate 应拿到执行者看板：${teammateText}`);
+  assert.equal(taskContext(record).text({ agent: LEAD }), '');
 });
 
-test('7.14.1：小组长与子智能体也收到执行者看板（不再是空）', () => {
-  // 此前 `systemPrompt.context` 对 isDelegatedAgent 一律 return ''，于是同一批缺陷在每层重演：
-  // 小组长层并发均值 0.58、55.2% 采样点无人、3/4 位小组长零扇出、b013bfbf 的小组长还在轮询。
+test('被委派 agent 只拿执行者看板，不拿指挥者登记册', () => {
   const { record } = boot();
-  // L1 小组长：没有下级 → 提示"先拆再扇出"
-  const lead = syncContext(record).text({ agent: TEAMMATE });
+  // L1 小组长：没有下级 → 提示"先拆再扇出"。
+  const lead = taskContext(record).text({ agent: TEAMMATE });
   assert.ok(lead.includes('小组长'), lead);
   assert.ok(lead.includes('先拆再扇出'), lead);
-  // L2 子智能体：不再向下派 + 不等待/不轮询 + 结论写进最终答复
-  const child = syncContext(record).text({ agent: { session: { header: { delegationDepth: 2 } } } });
+  assert.ok(!lead.includes('任务登记册'), '执行者不该拿到指挥者登记册');
+  // L2 子智能体：不再向下派 + 不等待/不轮询 + 结论写进最终答复。
+  const child = taskContext(record).text({ agent: { session: { header: { delegationDepth: 2 } } } });
   assert.ok(child.includes('L2 子智能体'), child);
   assert.ok(child.includes('不再向下派'), child);
   assert.ok(child.includes('不等待'), child);
   assert.ok(child.includes('最终答复'), child);
 });
 
-test('7.12.0（b）：没写 todo 时，看板从**工单派生**计划清单（真实接线）', () => {
-  // 实测依据：session-1d8c8c60 里 todo_write 只有 5 次/127 回合（后半程 0 次），
-  // 而工单用了 34 创建 / 36 更新——模型不是不管理状态，只是不用 todo。
-  // 所以看板直接用已经在维护的工单派生清单，**清单不可能与事实脱钩**。
+test('9.0.0：登记册有任务时，上下文渲染出任务行与下一步', () => {
   const ledger = memoryLedger();
-  const open = ledger.createTicket({ sessionId: 'session-lead', title: '安装器优化' });
-  const done = ledger.createTicket({ sessionId: 'session-lead', title: '判例4 树状图' });
-  ledger.setStatus(done.id, 'session-lead', 'done', { reason: '已交付' });
-
-  // 同步看板只在有「智能体团队」服务时渲染（`syncBoardEnabled()`）。
-  const { record } = boot({ ledger, agentTeams: makeAgentTeams({ tasks: [] }) });
-  const text = syncContext(record).text({ agent: LEAD });
-
-  assert.ok(text.includes('计划清单（工单派生）'), `应显示派生清单：${text}`);
-  assert.ok(text.includes('1/2 已完成'), `派生进度应为 1/2：${text}`);
-  assert.ok(text.includes(open.id), '应点名进行中的工单');
-  assert.ok(!text.includes('计划清单：未建立'), '有工单时不该再说未建立');
-});
-
-test('7.12.0（b）：有 todo 清单时以 todo 为准（派生不覆盖模型自己的计划）', () => {
-  const ledger = memoryLedger();
-  ledger.createTicket({ sessionId: 'session-lead', title: '某工单' });
-  const { record } = boot({ ledger, agentTeams: makeAgentTeams({ tasks: [] }) });
-  const postExecute = listenerOf(record, 'tools/post-execute');
-  postExecute({ name: 'todo_write', agent: LEAD, arguments: { todos: [
-    { content: '步骤一', status: 'completed' },
-    { content: '步骤二', status: 'pending' },
-    { content: '步骤三', status: 'pending' },
-  ] } }, undefined, spyNext({ kind: 'accept' }).next);
-
-  const text = syncContext(record).text({ agent: LEAD });
-  assert.ok(text.includes('计划清单 1/3 已完成'), `应以 todo 为准：${text}`);
-  assert.ok(!text.includes('工单派生'), '有 todo 时不该再派生');
-});
-
-test('任务结算后，看板立刻指出计划清单没同步', () => {
-  const agentTeams = makeAgentTeams({
-    tasks: [
-      { id: 'task-1', status: 'in_progress', subject: '实现', ownerName: 'browser-ops' },
-      { id: 'task-2', status: 'pending', subject: '验收' },
-    ],
+  ledger.createTask({
+    sessionId: 'session-lead',
+    title: '安装器优化',
+    acceptance: ['安装器可离线安装'],
+    scope: ['installer.js'],
+    nextAction: '把安装器脚本改成幂等',
   });
-  const { record } = boot({ agentTeams });
-  const context = syncContext(record);
-  const postExecute = listenerOf(record, 'tools/post-execute');
-  // 规划阶段先写一次计划清单（否则看板只会说"未建立"，不构成"结算没同步"）。
-  postExecute({ name: 'todo_write', agent: LEAD, arguments: { todos: [{ content: '实现', status: 'in_progress' }, { content: '验收', status: 'pending' }] } }, undefined, spyNext({ kind: 'accept' }).next);
-
-  // 第一次只建基线，不应报"未同步"（账本之前的历史不算）。
-  const first = context.text({ agent: LEAD });
-  assert.ok(first.includes('任务板'), '应当给出任务板摘要');
-  assert.ok(!first.includes('⚠️'), `基线不该报未同步：${first}`);
-
-  // 队友把 task-1 做完 → 下一次求值必须报"计划清单没更新"。
-  agentTeams.tasks = [
-    { id: 'task-1', status: 'completed', subject: '实现', ownerName: 'browser-ops' },
-    { id: 'task-2', status: 'pending', subject: '验收' },
-  ];
-  const second = context.text({ agent: LEAD });
-  assert.ok(second.includes('⚠️'), `结算后应当出现未同步提示：${second}`);
-  assert.ok(second.includes('todo_write'), '提示里应给出纠正动作');
-  assert.ok(second.includes('task-1'), '提示里应点名未同步的任务');
+  const { record } = boot({ ledger });
+  const text = taskContext(record).text({ agent: LEAD });
+  assert.ok(text.includes('安装器优化'), text);
+  assert.ok(text.includes('t-1'), text);
 });
 
-test('post-execute 记录 todo_write 之后，看板不再报未同步', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress', subject: '实现' }] });
-  const { record } = boot({ agentTeams });
-  const context = syncContext(record);
-  const postExecute = listenerOf(record, 'tools/post-execute');
-
-  context.text({ agent: LEAD }); // 建基线
-  agentTeams.tasks = [{ id: 'task-1', status: 'completed', subject: '实现' }];
-  assert.ok(context.text({ agent: LEAD }).includes('⚠️'));
-
-  // 指挥者调 todo_write 把清单同步掉。
-  const { next } = spyNext({ kind: 'accept' });
-  postExecute({ name: 'todo_write', agent: LEAD, arguments: { todos: [{ content: '实现', status: 'completed' }] } }, undefined, next);
-  const after = context.text({ agent: LEAD });
-  assert.ok(!after.includes('⚠️'), `同步后不应再报：${after}`);
-  assert.ok(after.includes('计划清单 1/1 已完成'), after);
-});
-
-test('post-execute 只记录指挥者自己的 todo_write，teammate 的不记', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress' }] });
-  const { record } = boot({ agentTeams });
-  const context = syncContext(record);
-  const postExecute = listenerOf(record, 'tools/post-execute');
-
-  context.text({ agent: LEAD });
-  agentTeams.tasks = [{ id: 'task-1', status: 'completed' }];
-  const { next } = spyNext({ kind: 'accept' });
-  postExecute({ name: 'todo_write', agent: TEAMMATE, arguments: { todos: [{ content: '子代理自己的清单', status: 'completed' }] } }, undefined, next);
-  const text = context.text({ agent: LEAD });
-  assert.ok(text.includes('计划清单：未建立'), `teammate 的清单不该影响指挥者看板：${text}`);
-});
-
-test('同一步里"先结算、再写清单"不会被误报成未同步', () => {
-  // 模型经常在一步里连发两个工具：team_task_update(complete) + todo_write。
-  // 任务板变化要等下一次求值才被账本观测到，如果只比 epoch，这次已经同步好的写入
-  // 会被误判成"清单落后于结算"，然后白提醒一轮。
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress' }] });
-  const { record } = boot({ agentTeams });
-  const context = syncContext(record);
-  const postExecute = listenerOf(record, 'tools/post-execute');
-
-  context.text({ agent: LEAD }); // 基线：in_progress
-  // 同一步：先结算，再写清单。
-  agentTeams.tasks = [{ id: 'task-1', status: 'completed' }];
-  postExecute({ name: 'todo_write', agent: LEAD, arguments: { todos: [{ content: '实现', status: 'completed' }] } }, undefined, spyNext({ kind: 'accept' }).next);
-
-  const text = context.text({ agent: LEAD });
-  assert.ok(!text.includes('⚠️'), `同一步内已同步，不该再提醒：${text}`);
-});
-
-test('回合结束兜底：未同步时注入一次，同一回合不重复', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress' }] });
-  const { record } = boot({ agentTeams });
-  const stop = listenerOf(record, 'agent/turn-stopping');
+test('9.0.0：turn-stopping 用登记册 attention 注入一次，同一 turn 不重复', () => {
+  const ledger = memoryLedger();
+  const task = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '安装器优化',
+    acceptance: ['安装器可离线安装'],
+    scope: ['installer.js'],
+  });
+  ledger.recordReport(task.id, 'session-lead', { status: 'blocked', summary: '等用户确认口径', question: '选 A 还是 B？' });
+  const { record } = boot({ ledger });
+  // 9.0.0：监督器只对**被跟踪的指挥者**生效 —— 走真实的 agent/created 接线。
+  const created = listenerOf(record, 'agent/created');
   const agent = injectableLead();
-  const context = syncContext(record);
-  const postExecute = listenerOf(record, 'tools/post-execute');
+  created({ agent });
+  const stop = listenerOf(record, 'agent/turn-stopping');
 
-  // 规划阶段先写清单，再建基线（第一次观测）。
-  postExecute({ name: 'todo_write', agent, arguments: { todos: [{ content: '实现', status: 'in_progress' }] } }, undefined, spyNext({ kind: 'accept' }).next);
-  context.text({ agent });
-  agentTeams.tasks = [{ id: 'task-1', status: 'completed' }];
-  context.text({ agent }); // 观测到结算 → 账本里出现未同步项
-
-  stop({ agent, turn: 3, signal: { aborted: false } });
-  assert.equal(agent.injected.length, 1, '应当注入一次');
+  stop({ agent, turn: 1, signal: { aborted: false } });
+  assert.equal(agent.injected.length, 1, '应当注入一次 attention 摘要');
   const message = agent.injected[0];
   assert.equal(message.role, 'user');
   assert.notEqual(message.source.kind, 'user', '不能冒充用户输入');
-  const text = message.content.map((block) => block.text ?? '').join('');
-  assert.ok(text.includes('结算同步'), text);
-  assert.ok(text.includes('task-1'), text);
-  assert.ok(text.includes('不要重复刚才的报告'), '要说明不要重复报告');
+  const text = message.content.map((part) => part.text ?? '').join('');
+  assert.ok(text.includes('attention') || text.includes('待处理'), text);
+  assert.ok(text.includes('t-1'), text);
 
-  // 同一回合再结束一次：不重复注入（否则可能死循环）。
-  stop({ agent, turn: 3, signal: { aborted: false } });
-  assert.equal(agent.injected.length, 1);
+  // 同一回合再收尾一次：不重复注入。
+  stop({ agent, turn: 1, signal: { aborted: false } });
+  assert.equal(agent.injected.length, 1, '同一 turn 只注入一次');
 
-  // 新回合但已同步（清单写了）→ 不注入。
-  agent.injected.length = 0;
-  postExecute({ name: 'todo_write', agent, arguments: { todos: [{ content: '实现', status: 'completed' }] } }, undefined, spyNext({ kind: 'accept' }).next);
-  stop({ agent, turn: 4, signal: { aborted: false } });
-  assert.equal(agent.injected.length, 0, '同步完成后的新回合不该再注入');
-});
-
-test('回合结束兜底不碰 teammate / 已中断的回合 / 没有团队的状态', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress' }] });
-  const { record } = boot({ agentTeams });
-  const stop = listenerOf(record, 'agent/turn-stopping');
-  const context = syncContext(record);
-  const agent = injectableLead();
-
-  context.text({ agent });
-  agentTeams.tasks = [{ id: 'task-1', status: 'completed' }];
-  context.text({ agent });
-
-  stop({ agent: TEAMMATE, turn: 1, signal: { aborted: false } });
+  // 已中断的回合：不注入。
   stop({ agent, turn: 2, signal: { aborted: true } });
-  stop({ agent: undefined, turn: 3 });
-  assert.equal(agent.injected.length, 0);
-
-  // 没有 agentTeams 服务的部署里连看板都没有，兜底自然也不该注入。
-  const bare = boot();
-  const bareAgent = injectableLead();
-  listenerOf(bare.record, 'agent/turn-stopping')({ agent: bareAgent, turn: 1, signal: { aborted: false } });
-  assert.equal(bareAgent.injected.length, 0);
+  assert.equal(agent.injected.length, 1);
 });
 
-test('syncGuard: false 时看板与兜底一起关掉（协议仍要求同步）', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress' }] });
-  const settings = makeSettings({ options: { syncGuard: false } });
-  const { record } = boot({ agentTeams, settings });
-  const context = syncContext(record);
+test('9.0.0：迁移提示进入运行时上下文（按会话幂等）', () => {
+  let state = emptyLedger();
+  const ledger = new CommanderLedger({
+    file: 'memory.json',
+    migration: {
+      from: 1,
+      at: Date.now(),
+      backupFile: 'memory.json.bak-x',
+      tasks: 2,
+      planTasks: 0,
+      sessions: [{ sessionId: 'session-lead', tickets: 2, planItems: 0 }],
+      dropped: { syncSnapshots: 0, fields: [] },
+      warnings: [],
+    },
+    load: () => ({ state }),
+    save: (_file, next) => {
+      state = JSON.parse(JSON.stringify(next));
+    },
+  });
+  ledger.load();
+  const { record } = boot({ ledger });
+  const created = listenerOf(record, 'agent/created');
   const agent = injectableLead();
+  created({ agent });
+  const context = taskContext(record);
+  const first = context.text({ agent });
+  assert.ok(first.includes('旧任务已自动迁移'), first);
+  assert.ok(first.includes('2 张单'), first);
+  // 第二次求值：不再重复提示（按会话幂等）。
+  const second = context.text({ agent });
+  assert.ok(!second.includes('旧任务已自动迁移'), second);
+});
 
-  context.text({ agent });
-  agentTeams.tasks = [{ id: 'task-1', status: 'completed' }];
+test('9.0.0：写保护时上下文给出可执行提示', () => {
+  const ledger = memoryLedger();
+  ledger.writeProtected = true;
+  const { record } = boot({ ledger });
+  const created = listenerOf(record, 'agent/created');
+  const agent = injectableLead();
+  created({ agent });
+  const text = taskContext(record).text({ agent });
+  assert.ok(text.includes('账本未迁移'), text);
+  assert.ok(text.includes('commander-migrate'), text);
+});
+
+test('9.0.0：post-execute 对账 —— 工单工具变更后登记册上下文立刻反映', async () => {
+  const ledger = memoryLedger();
+  const { record } = boot({ ledger });
+  const created = listenerOf(record, 'agent/created');
+  const agent = injectableLead();
+  created({ agent });
+  const context = taskContext(record);
   assert.equal(context.text({ agent }), '');
-  listenerOf(record, 'agent/turn-stopping')({ agent, turn: 1, signal: { aborted: false } });
-  assert.equal(agent.injected.length, 0);
-  // 协议里仍写着结算同步的要求 —— 关掉的只是"看板/兜底"这两样确定性设施。
-  assert.ok(record.sections[0].text({ agent: LEAD }).includes('结算同步'));
+
+  // 模型建了一张单 → 工具后对账刷新缓存 → 下一步上下文里能看到它。
+  const task = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '安装器优化',
+    acceptance: ['安装器可离线安装'],
+    scope: ['installer.js'],
+  });
+  const post = record.listeners.find((item) => item.event === 'tools/post-execute');
+  assert.ok(post, '必须注册 tools/post-execute 监听器');
+  await post.listener({
+    name: 'commander_ticket_create',
+    agent,
+    arguments: {},
+  }, { isError: false }, async () => ({ kind: 'allow' }));
+  await flush();
+  const text = context.text({ agent });
+  assert.ok(text.includes(task.id), text);
 });
-
-test('7.0.0：一次性 specialist 派发对指挥官被拒 → 看板不会误报"团队闲置"', () => {
-  // 0.5.0 的依据：session-7064696b 里重启后 15 次派活全走一次性 specialist，Team 通道归零。
-  // 7.0.0 起指挥官**根本不能**走一次性 specialist（硬通道门禁），所以"团队闲置"这条
-  // 告警对指挥官不再可能被真实派发触发 —— 这里钉住"被拒的尝试不计入配比、也不误报"。
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-14', status: 'pending', subject: '核验', ready: true }] });
-  // 即使显式关掉层级门禁，通道硬门禁仍然生效（不可配置）。
-  const settings = makeSettings({ options: { delegationHierarchy: false } });
-  const { record } = boot({ agentTeams, settings });
-  const context = syncContext(record);
-  const preExecuteListener = preExecute(record);
-
-  context.text({ agent: LEAD }); // 建看板基线（同时把任务板记进账本）
-  for (let index = 0; index < 3; index += 1) {
-    preExecuteListener({ name: 'subagent_implementer', agent: LEAD }, spyNext({ kind: 'allow' }).next);
-  }
-  const text = context.text({ agent: LEAD });
-  assert.ok(!text.includes('派发通道'), `被拒的一次性派发不应计入配比：${text}`);
-  assert.ok(!text.includes('团队闲置'), `不应误报团队闲置：${text}`);
-});
-
-test('3.0.0 P3 回归：被层级门禁拒绝的 subagent_* 尝试不计入派发通道统计', async () => {
-  // W3 修复的 P3-3：层级门禁已上移到 `observeDelegation` **之前**。被拒的直调尝试不是
-  // "派活"——若仍计入配比，看板会把"被门禁拒掉的 subagent_* 尝试"误报成
-  // 「派活全走一次性 specialist」，给模型一个与事实相反的自我认知。
-  //
-  // 3.3.0：`tools/pre-execute` 监听器改成 async（派发门禁要 await 补建投影），
-  // 所以这里必须 `await` —— 拿到 Promise 再断言 `.kind` 会得到 undefined。
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-14', status: 'pending', subject: '核验', ready: true }] });
-  const { record } = boot({ agentTeams });
-  const context = syncContext(record);
-  const preExecuteListener = preExecute(record);
-
-  context.text({ agent: LEAD }); // 建看板基线
-  const decisions = [];
-  for (let index = 0; index < 3; index += 1) {
-    decisions.push(await preExecuteListener({ name: 'subagent_implementer', agent: LEAD }, spyNext({ kind: 'allow' }).next));
-  }
-  // 三次都真的被层级门禁拒绝（否则这条回归用例没有意义）。
-  for (const decision of decisions) {
-    assert.ok(decision !== undefined, '层级门禁开启时应拒绝 Lead 直调 subagent_*');
-    assert.equal(decision.kind, 'deny');
-  }
-
-  const text = context.text({ agent: LEAD });
-  assert.ok(!text.includes('派发通道'), `被拒的尝试不应计入配比：${text}`);
-  assert.ok(!text.includes('一次性 specialist'), `不应报"派活全走一次性 specialist"：${text}`);
-});
-
-test('Team 通道派活会记进配比；等待/读状态/子级派发都不记', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'in_progress', subject: '实现' }] });
-  const { record } = boot({ agentTeams });
-  const context = syncContext(record);
-  const preExecuteListener = preExecute(record);
-  context.text({ agent: LEAD });
-
-  for (const exec of [
-    { name: 'send_message', agent: LEAD },
-    { name: 'subagent', agent: LEAD },
-    { name: 'wait_agent', agent: LEAD }, // 等待不算派活
-    { name: 'list_agents', agent: LEAD }, // 读状态不算派活
-    { name: 'team_task_create', agent: LEAD }, // 建板不算派活
-    { name: 'subagent_implementer', agent: TEAMMATE }, // 子级自己的派发
-  ]) {
-    preExecuteListener(exec, spyNext({ kind: 'allow' }).next);
-  }
-  const text = context.text({ agent: LEAD });
-  assert.ok(text.includes('Team 2 次 / 一次性 specialist 0 次'), text);
-});
-
-test('syncGuard: false 时完全不记派发通道', () => {
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'pending', subject: 'x', ready: true }] });
-  // 7.0.0：用合法的 Team 建人工具 `subagent` 制造派活动作（一次性专家已被硬门禁拒绝）。
-  const settings = makeSettings({ options: { syncGuard: false } });
-  const { record } = boot({ agentTeams, settings });
-  const preExecuteListener = preExecute(record);
-  for (let index = 0; index < 3; index += 1) {
-    preExecuteListener({ name: 'subagent', agent: LEAD }, spyNext({ kind: 'allow' }).next);
-  }
-  // 看板整体关闭，自然也不该有派发统计。
-  assert.equal(syncContext(record).text({ agent: LEAD }), '');
-});
-
-test('看板里带上团队状态（subagent 树快照的 running/inactive），不含 Lead 自己', async () => {
-  // 6.0.0：`agentTeams.listMembers()` 已移除，成员改由 `ctx.subagents.listDescendants(sessionId)`
-  // 的**缓存快照**读（agent.js 用异步刷新 + 同步读缓存；`tools/post-execute` 也会刷新）。
-  // 快照只取 `kind === 'child'` 的行，所以 Lead 自己（root 行）天然不会出现在团队状态里。
-  const agentTeams = makeAgentTeams({ tasks: [{ id: 'task-1', status: 'completed' }] });
-  const descendants = [
-    // Lead 自己：即使 listDescendants 返回了它，也必须被 `kind === 'child'` 过滤掉。
-    { kind: 'root', id: 'session-lead', path: 'lead', activity: 'running', depth: 0 },
-    { kind: 'child', id: 'child-1', path: 'browser-ops', activity: 'inactive', depth: 1 },
-    { kind: 'child', id: 'child-2', path: 'expert-knowledge', activity: 'running', depth: 1 },
-  ];
-  const { record } = boot({ agentTeams, descendants });
-  const context = syncContext(record);
-  context.text({ agent: LEAD }); // 第一次求值触发一次异步快照刷新
-  await flush(); // 等 `listDescendants()` 的 Promise 结算
-  const text = context.text({ agent: LEAD });
-  assert.ok(text.includes('browser-ops inactive'), text);
-  assert.ok(text.includes('expert-knowledge running'), text);
-  assert.ok(!text.includes('lead running'), `不该把 Lead 自己算进团队状态：${text}`);
-});
-
-// ------------------------------------------------------------ specialist ---
 
 test('空名册不注册任何 specialist preset 或工具', async () => {
   const { record } = boot();
@@ -1301,8 +1127,14 @@ function postExecute(record) {
 function ledgerWithWork() {
   const ledger = memoryLedger();
   ledger.recordMandate({ sessionId: 'session-lead', planHash: 'h1', planSummary: '实现 X' });
-  const ticket = ledger.createTicket({ sessionId: 'session-lead', title: '实现 X' });
-  return { ledger, ticket };
+  const task = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '实现 X',
+    acceptance: ['实现完成并自测通过'],
+    scope: ['src/x.js'],
+  });
+  // 旧断言里的字段名是工单时代的；9.0.0 用登记册任务，保留 ticket 变量别名减少改动。
+  return { ledger, ticket: task, task };
 }
 
 /**
@@ -1361,9 +1193,10 @@ test('0.6.0 门禁：有授权 + 工单时放行，并记录 Assignment', async 
     spyNext({ kind: 'allow' }).next,
   );
   assert.equal(decision?.kind, 'allow', '合法派发不应被拦');
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.assignments.length, 1);
-  assert.equal(stored.assignments[0].channel, 'team');
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.assignment.attempts, 1);
+  assert.equal(stored.assignment.channel, 'team');
+  assert.equal(stored.state, 'working');
 });
 
 test('0.6.0 门禁：有授权但不带工单 → 拒绝并提示 commander_ticket_create', async () => {
@@ -1426,11 +1259,11 @@ test('0.6.0 回报：specialist 的 STATUS 行更新工单并补写 childId', as
     { isError: false, value: { childId: 'child-9', stopReason: 'completed', text: '改完了\nSTATUS: ready\n验证：单测通过' } },
     spyNext().next,
   );
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.status, 'review');
-  assert.equal(stored.lastReport.status, 'ready');
-  assert.equal(stored.assignments[0].ref, 'child-9');
-  assert.notEqual(stored.assignments[0].endedAt, null);
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.state, 'waiting_person', 'ready 回报进入等人验收态');
+  assert.equal(stored.assignment.report, 'ready');
+  assert.equal(stored.assignment.ref, 'child-9');
+  assert.notEqual(stored.assignment.lastReportAt, null);
 });
 
 test('0.6.0 回报：没有 STATUS 行按 progress 记录并点名格式缺失', async () => {
@@ -1446,23 +1279,22 @@ test('0.6.0 回报：没有 STATUS 行按 progress 记录并点名格式缺失',
     { isError: false, value: { childId: 'child-9', text: '做了一些事' } },
     spyNext().next,
   );
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.status, 'working');
-  assert.match(stored.lastReport.summary, /STATUS/u);
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.state, 'working');
+  assert.match(stored.assignment.reportSummary, /STATUS/u);
 });
 
 test('0.6.0 看板：每轮上下文给出工单与授权；无工单时安静', async () => {
   const empty = memoryLedger();
   const quiet = boot({ ledger: empty });
   await flush();
-  assert.equal(syncContext(quiet.record).text({ agent: LEAD }), '');
+  assert.equal(taskContext(quiet.record).text({ agent: LEAD }), '');
 
   const { ledger, ticket } = ledgerWithWork();
   const { record } = boot({ ledger });
   await flush();
-  const text = syncContext(record).text({ agent: LEAD });
-  assert.match(text, /指挥者·工单看板/u);
-  assert.match(text, /计划授权：已确认/u);
+  const text = taskContext(record).text({ agent: LEAD });
+  assert.match(text, /任务登记册/u);
   assert.ok(text.includes(ticket.id), text);
 });
 
@@ -1533,15 +1365,15 @@ test('0.7.0 异步：工具立即返回 started；完成后写账本并 steer �
   assert.equal(record.activations[0].delivery, 'caller');
   // 工具返回时不应有完成通知，也不应写完成状态。
   assert.equal(steers.length, 0);
-  assert.equal(ledger.getTicket(ticket.id, 'session-lead').status, 'working');
+  assert.equal(ledger.getTask(ticket.id, 'session-lead').state, 'working');
 
   settlement.resolve({ output: [{ type: 'text', text: '改完了\nSTATUS: ready\n验证：单测通过' }], stopReason: 'completed' });
   await flush();
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.status, 'review');
-  assert.equal(stored.lastReport.status, 'ready');
-  assert.equal(stored.assignments[0].ref, 'child-1');
-  assert.notEqual(stored.assignments[0].endedAt, null);
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.state, 'waiting_person');
+  assert.equal(stored.assignment.report, 'ready');
+  assert.equal(stored.assignment.ref, 'child-1');
+  assert.notEqual(stored.assignment.lastReportAt, null);
   assert.equal(steers.length, 1);
   const notice = steers[0].content[0].text;
   assert.match(notice, /【指挥者·派工完成】/u);
@@ -1565,9 +1397,10 @@ test('0.7.0 异步：结算失败记 failed 并 steer（带工单与错误）', 
   );
   settlement.reject(new Error('child 崩了'));
   await flush();
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.status, 'failed');
-  assert.match(stored.lastReport.summary, /child 崩了/u);
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.state, 'failed');
+  assert.equal(stored.assignment.report, 'failed');
+  assert.match(stored.assignment.reportSummary, /child 崩了/u);
   assert.equal(steers.length, 1);
   assert.match(steers[0].content[0].text, /失败/u);
   assert.match(steers[0].content[0].text, /child 崩了/u);
@@ -1601,18 +1434,18 @@ test('0.7.0 异步：受理结果不会被 post-execute 提前结算 Assignment'
     { name: 'subagent', agent: LEAD, arguments: { prompt: `实现 X [ticket:${ticket.id}]` } },
     spyNext({ kind: 'allow' }).next,
   );
-  const before = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(before.assignments.length, 1);
-  assert.equal(before.assignments[0].endedAt, null);
+  const before = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(before.assignment.attempts, 1);
+  assert.equal(before.assignment.lastReportAt, null, '刚派发、尚未结算');
 
   await postExecute(record)(
     { name: 'subagent_implementer', agent: LEAD, arguments: { task: '实现 X', ticket: ticket.id } },
     { isError: false, value: { childId: 'child-1', stopReason: 'started', text: '已启动', truncated: false, async: true } },
     spyNext().next,
   );
-  const after = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(after.assignments[0].endedAt, null, '异步受理不应结束 Assignment');
-  assert.equal(after.lastReport, null, '异步受理不应记录回报');
+  const after = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(after.assignment.lastReportAt, null, '异步受理不应结算 Assignment');
+  assert.equal(after.assignment.report, null, '异步受理不应记录回报');
 });
 
 // ------------------------------------------- 0.8.0 Worker（7.0.0 下线，7.0.1 实现删除） ---
@@ -1656,19 +1489,20 @@ test('0.8.1 派发报错：结算未完成的 Assignment 并记 failed（不留 
     { name: 'subagent', agent: LEAD, arguments: { prompt: `实现 X [ticket:${ticket.id}]` } },
     spyNext({ kind: 'allow' }).next,
   );
-  assert.equal(ledger.getTicket(ticket.id, 'session-lead').assignments[0].endedAt, null);
+  assert.equal(ledger.getTask(ticket.id, 'session-lead').assignment.lastReportAt, null);
 
   await postExecute(record)(
     { name: 'subagent', agent: LEAD, arguments: { prompt: `实现 X [ticket:${ticket.id}]` } },
     { isError: true, content: [{ type: 'text', text: 'Error: 缺少宿主服务：sessionController、workspaceRegistry' }] },
     spyNext().next,
   );
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.status, 'failed');
-  assert.match(stored.lastReport.summary, /派发失败/u);
-  assert.match(stored.lastReport.summary, /sessionController/u);
-  assert.notEqual(stored.assignments[0].endedAt, null, '失败的 Assignment 必须结算');
-  assert.match(stored.lastReport.question, /重试|换一个小组长/u);
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.state, 'failed');
+  assert.equal(stored.assignment.report, 'failed');
+  assert.match(stored.assignment.reportSummary, /派发失败/u);
+  assert.match(stored.assignment.reportSummary, /sessionController/u);
+  assert.notEqual(stored.assignment.lastReportAt, null, '失败的 Assignment 必须结算');
+  assert.match(stored.assignment.question, /重试|换一个小组长/u);
 });
 
 test('0.8.1 派发报错：已有更新回报时不覆盖', async () => {
@@ -1692,8 +1526,8 @@ test('0.8.1 派发报错：已有更新回报时不覆盖', async () => {
     { isError: true, content: [{ type: 'text', text: 'Error: late failure' }] },
     spyNext().next,
   );
-  const stored = ledger.getTicket(ticket.id, 'session-lead');
-  assert.equal(stored.lastReport.status, 'ready', '更新回报不应被迟到错误覆盖');
+  const stored = ledger.getTask(ticket.id, 'session-lead');
+  assert.equal(stored.assignment.report, 'ready', '更新回报不应被迟到错误覆盖');
 });
 
 test('7.20.0：peek 只看不吞 —— 看门狗靠它发现待投递通知，补投内容不能被吃掉', () => {
@@ -1730,24 +1564,32 @@ test('7.19.0：父级空闲时丢失的结算通知，会在它下次渲染上�
   const { record } = boot({ ledger });
   // 小组长（depth 1）渲染上下文 → 应该看到补投
   const lead = { id: sessionId, session: { id: sessionId, header: { id: sessionId, parentSession: 'session-root', delegationDepth: 1 } } };
-  const text = syncContext(record).text({ agent: lead });
+  const text = taskContext(record).text({ agent: lead });
   assert.ok(text.includes('补投'), `应出现补投提示：${text}`);
   assert.ok(text.includes('svg-verifier'), text);
   assert.ok(text.includes('impl-zero-direction'), text);
 
   // 取走后必须清空：第二次渲染不再重复提醒
-  const again = syncContext(record).text({ agent: lead });
+  const again = taskContext(record).text({ agent: lead });
   assert.ok(!again.includes('补投'), `不该重复补投：${again}`);
   assert.equal(ledger.state.pendingNotices.length, 0, '队列应已清空');
 });
 
-test('7.19.0：指挥者不会收到"补投"（它的通知路径可靠）', () => {
+test('9.0.0：待投递通知只出现在目标会话的上下文里（不串台）', () => {
   const ledger = memoryLedger();
-  ledger.queuePendingNotice('session-lead', { childId: 'c-1', name: 'x', stopReason: 'completed' });
+  ledger.queuePendingNotice('session-other', { childId: 'c-1', name: 'x', stopReason: 'completed' });
   const { record } = boot({ ledger });
-  // 指挥者 LEAD 的 session id 与那个队列无关 → 不该看到补投
-  const text = syncContext(record).text({ agent: LEAD });
+  const created = listenerOf(record, 'agent/created');
+  const agent = injectableLead();
+  created({ agent });
+  // 队列属于 session-other，指挥者 session-lead 不该看到。
+  const text = taskContext(record).text({ agent });
   assert.ok(!text.includes('补投'), text);
+  // 目标会话自己渲染时会拿到（并清空队列）。
+  const other = { id: 'session-other', session: { id: 'session-other', header: { id: 'session-other' } } };
+  const otherText = taskContext(record).text({ agent: other });
+  assert.ok(otherText.includes('补投'), otherText);
+  assert.equal(ledger.peekPendingNotices('session-other').length, 0);
 });
 
 // -------------------------------------- 7.17.1 看门狗的状态词 bug ---
@@ -1756,25 +1598,29 @@ test('7.17.1：工单"有活"的判据要用 isOpen（status 是 open/working，
   // 排查 2026-11-18 04:08 停顿时，看板显示 `t-456[queued]`。**`queued` 是 `ticketStage()`
   // 的输出（阶段），不是 `status`** —— 实测 status 的真实取值是
   // `open`（新建）/ `working`（派发后）/ `done` 等，`listTickets` 返回的是内部记录。
-  // 所以判"还有没有活"必须用 `isOpen()`，不要自己硬编码状态词（将来加状态就会漏）。
+  // 所以判"还有没有活"必须用 `isOpenTask()`，不要自己硬编码状态词（将来加状态就会漏）。
   const ledger = memoryLedger();
-  const ticket = ledger.createTicket({ sessionId: 'session-lead', title: '工作区清理' });
-  assert.equal(ticket.status, 'open', '新工单的真实 status 是 open');
-  assert.equal(ticket.stage, 'queued', '看板上的 queued 来自 stage');
+  const ticket = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '工作区清理',
+    acceptance: ['工作区干净'],
+    scope: ['workspace'],
+  });
+  assert.equal(ticket.state, 'queued', '新建任务处于 queued（已建未派）');
 
-  const openOnes = ledger.listTickets('session-lead').filter((row) => isOpen(row));
+  const openOnes = ledger.listTasks('session-lead').filter((row) => isOpenTask(row));
   assert.equal(openOnes.length, 1, 'open 工单必须被算成"有活"');
   assert.ok(openOnes.some((row) => row.id === ticket.id));
 
   // 派发后变 working，仍然算"有活"
   ledger.recordAssignment(ticket.id, 'session-lead', { channel: 'team', toolName: 'subagent', ref: 'lead-a' });
-  const afterDispatch = ledger.listTickets('session-lead').filter((row) => isOpen(row));
+  const afterDispatch = ledger.listTasks('session-lead').filter((row) => isOpenTask(row));
   assert.equal(afterDispatch.length, 1, 'working 工单也算"有活"');
-  assert.equal(afterDispatch[0].status, 'working');
+  assert.equal(afterDispatch[0].state, 'working');
 
   // 结算后就不该再算"有活"
-  ledger.setStatus(ticket.id, 'session-lead', 'done', { reason: '已交付' });
-  assert.equal(ledger.listTickets('session-lead').filter((row) => isOpen(row)).length, 0);
+  ledger.setState(ticket.id, 'session-lead', 'done', { reason: '已交付' });
+  assert.equal(ledger.listTasks('session-lead').filter((row) => isOpenTask(row)).length, 0);
 });
 
 // -------------------------------------- 7.17.0 不许重复建小组长 ---
@@ -1783,7 +1629,11 @@ test('7.17.0：已有同定位小组长时，真实 pre-execute 会拒绝新建�
   // 现场：01:24 建 feedback-1117-lead 做「11月17日客户反馈分析」→ 02:53 又建
   // feedback-doc-lead 做「补出 11/17 客户反馈清单」→ 用户纠正
   // 「不是应该安排 feedback-1117-lead 吗？」→ 94 秒后改成 send_message。
-  const record = boot().record;
+  // 9.0.0：小组长定位记在账本 sessionRuntime.leadRoles 里，所以必须有真实账本。
+  const ledger = memoryLedger();
+  // 本用例只验证「重复建人」这道门禁，所以显式关掉 Mandate/工单门禁来隔离被测对象。
+  const settings = makeSettings({ options: { requireMandate: false, requireTicket: false } });
+  const record = boot({ ledger, settings }).record;
   const listener = preExecute(record);
   const agent = { id: 'session-dup', session: { id: 'session-dup', header: { id: 'session-dup' } } };
 
@@ -1913,11 +1763,21 @@ test('7.2.0 接线：小组长子树里还有 running → 工单 done 被真实 
   // （`agent.js` 的 tools/pre-execute → await → 返回 deny），而不是只写在 guard.js 里。
   // 现场：session-062eb97a 的 `bm-model-lead/u3-field-diff` 仍在 running，工单却被结算了。
   const ledger = memoryLedger();
-  const ticket = ledger.createTicket({ sessionId: 'session-lead', title: '逆向汇总' });
+  const ticket = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '逆向汇总',
+    acceptance: ['汇总正确'],
+    scope: ['docs/summary.md'],
+  });
   ledger.recordAssignment(ticket.id, 'session-lead', {
     channel: 'team',
     toolName: 'subagent',
     ref: 'bm-model-lead',
+  });
+  // 验收已 pass + 证据齐全：这样"被拒"就只可能来自子树仍在跑（隔离被测判据）。
+  ledger.updateTask(ticket.id, 'session-lead', {
+    acceptanceResults: [{ id: 'ac-1', state: 'pass' }],
+    evidence: [{ kind: 'file', ref: 'docs/summary.md' }],
   });
 
   const { record } = boot({
@@ -1942,11 +1802,21 @@ test('7.2.0 接线：小组长子树里还有 running → 工单 done 被真实 
 
 test('7.2.0 接线：下级全部收尾 → 工单 done 放行（不误伤正常结算）', async () => {
   const ledger = memoryLedger();
-  const ticket = ledger.createTicket({ sessionId: 'session-lead', title: '逆向汇总' });
+  const ticket = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '逆向汇总',
+    acceptance: ['汇总正确'],
+    scope: ['docs/summary.md'],
+  });
   ledger.recordAssignment(ticket.id, 'session-lead', {
     channel: 'team',
     toolName: 'subagent',
     ref: 'bm-model-lead',
+  });
+  // 9.0.0：done 门禁要求验收全 pass + 至少一条可回查证据，这里先补齐再验子树判据。
+  ledger.updateTask(ticket.id, 'session-lead', {
+    acceptanceResults: [{ id: 'ac-1', state: 'pass' }],
+    evidence: [{ kind: 'file', ref: 'docs/summary.md' }],
   });
 
   const { record } = boot({
@@ -1969,9 +1839,18 @@ test('7.2.0 接线：下级全部收尾 → 工单 done 放行（不误伤正常
 });
 
 test('7.2.0 接线：没有下级的工单（自己干完的活）照常可以结算', async () => {
-  // 降级路径：这张工单没派过小组长（assignments 为空）→ 门禁不参与，不能卡住收尾。
+  // 降级路径：这张任务没派过小组长（assignment.ref 为空）→ 子树判据不参与，不能卡住收尾。
   const ledger = memoryLedger();
-  const ticket = ledger.createTicket({ sessionId: 'session-lead', title: '单人活' });
+  const ticket = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '单人活',
+    acceptance: ['活干完了'],
+    scope: ['docs/single.md'],
+  });
+  ledger.updateTask(ticket.id, 'session-lead', {
+    acceptanceResults: [{ id: 'ac-1', state: 'pass' }],
+    evidence: [{ kind: 'file', ref: 'docs/single.md' }],
+  });
   const { record } = boot({ ledger, descendants: [] });
   const listener = preExecute(record);
   const { next } = spyNext();

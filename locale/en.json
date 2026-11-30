@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Commander Mode",
-    "description": "DSH mode, three-tier chain (commander → team lead → subagent): the commander plans, delegates and verifies, and never executes. Hard gates on execution and waiting; board alerts, stall and degeneration watchdogs, tickets with plan mandates, on-demand six-stage workflow skill."
+    "description": "DSH mode with a three-tier chain (commander → team lead → subagent): the commander plans, delegates and verifies, never executes. A durable task register keeps state, acceptance criteria, evidence and next actions across turns, compaction and restarts; a supervisor nudges, resumes, digests waiting items and gates completion. Legacy ledgers migrate automatically at startup with a backup and write protection. Hard gates on execution and waiting, plus an on-demand six-stage workflow skill."
   },
   "settings": {
     "title": "Commander specialists",
