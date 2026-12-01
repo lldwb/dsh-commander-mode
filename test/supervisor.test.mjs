@@ -443,3 +443,28 @@ test('buildContext / buildTurnNotice：渲染异常时返回空串而不是抛',
   assert.equal(supervisor.buildContext(makeAgent('session-a')), '');
   assert.equal(supervisor.buildTurnNotice(makeAgent('session-a')), '');
 });
+
+// ------------------------------------------ 1.56.0：催办计数 ---
+
+test('1.56.0：send_message 被记录成催办（同一目标累计次数与最近时间）', async () => {
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]) });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  await supervisor.noteToolCall({ agent, name: 'send_message', args: { agent: 'export-lead', message: '进展？' } });
+  await supervisor.noteToolCall({ agent, name: 'send_message', args: { agent: 'export-lead', message: '再问一次' } });
+  await supervisor.noteToolCall({ agent, name: 'send_message', args: { agent: 'other-lead', message: '问别的' } });
+  const entry = supervisor.entries.get('session-a');
+  assert.equal(entry.runtime.chaseCounts['export-lead'], 2);
+  assert.equal(entry.runtime.chaseCounts['other-lead'], 1);
+  assert.ok(entry.runtime.chaseLastAt['export-lead'] > 0);
+});
+
+test('1.56.0：send_message 缺 agent 参数时不计入（避免脏计数）', async () => {
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]) });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  await supervisor.noteToolCall({ agent, name: 'send_message', args: { message: '没有目标' } });
+  await supervisor.noteToolCall({ agent, name: 'send_message', args: '{"agent":"  "}' });
+  const entry = supervisor.entries.get('session-a');
+  assert.deepEqual(entry.runtime.chaseCounts ?? {}, {});
+});

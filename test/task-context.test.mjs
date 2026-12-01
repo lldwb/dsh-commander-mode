@@ -155,3 +155,60 @@ test('renderResumeBriefText 从本模块也可导出（契约 §7.4）', () => {
   assert.equal(typeof renderResumeBriefText, 'function');
   assert.equal(renderResumeBriefText({ tasks: [] }), '');
 });
+
+// ------------------------------------------ 1.56.0：催办可见性 ---
+
+test('1.56.0：任务行显示「已催 N 次（Xm 前）」', () => {
+  const now = 10_000_000;
+  const task = {
+    id: 't-1',
+    state: 'working',
+    title: '实现导出',
+    owner: { name: 'export-lead' },
+    assignment: { dispatchedAt: now - 30 * 60_000, lastActivityAt: now - 20 * 60_000, report: 'progress' },
+    acceptance: [],
+    evidence: [],
+  };
+  const text = renderTaskLine({ task, now, chases: { 'export-lead': 2 }, chaseLastAt: { 'export-lead': now - 5 * 60_000 } });
+  assert.ok(text.includes('已催 2 次'), text);
+  assert.ok(text.includes('5m 前'), text);
+});
+
+test('1.56.0：催了 ≥3 次仍未回报 → 登记册给出「换人或上报」的确定性建议', () => {
+  const now = 10_000_000;
+  const task = {
+    id: 't-1',
+    state: 'working',
+    title: '实现导出',
+    owner: { name: 'export-lead' },
+    assignment: { dispatchedAt: now - 60 * 60_000, lastActivityAt: now - 40 * 60_000, report: 'progress' },
+    acceptance: [],
+    evidence: [],
+  };
+  const text = renderTaskRegisterContext({
+    tasks: [task],
+    now,
+    chases: { 'export-lead': 4 },
+    chaseLastAt: { 'export-lead': now - 2 * 60_000 },
+  });
+  assert.ok(text.includes('重复催办无效'), text);
+  assert.ok(text.includes('export-lead（4 次）'), text);
+  assert.ok(text.includes('supersedes'), text);
+  assert.ok(text.includes('blocked'), text);
+});
+
+test('1.56.0：没催过或不处于 working 时不显示催办信息', () => {
+  const now = 10_000_000;
+  const base = {
+    id: 't-1',
+    state: 'working',
+    title: '实现导出',
+    owner: { name: 'export-lead' },
+    assignment: { dispatchedAt: now - 30 * 60_000, lastActivityAt: now - 5 * 60_000, report: 'progress' },
+    acceptance: [],
+    evidence: [],
+  };
+  assert.ok(!renderTaskLine({ task: base, now }).includes('已催'), '没催过不该显示');
+  const done = { ...base, state: 'done' };
+  assert.ok(!renderTaskLine({ task: done, now, chases: { 'export-lead': 3 } }).includes('已催'), '终态不显示');
+});

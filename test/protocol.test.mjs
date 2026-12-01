@@ -767,3 +767,11 @@ test('协议里有「远程任务三段式」规则：先探平台 / 长任务�
   assert.ok(SECTION.includes('ssh_job'), '必须点名 ssh_job（长任务）');
   assert.ok(SECTION.includes('远端'), '必须要求远端取证');
 });
+
+// ------------------------------------------ 1.56.0：禁止重复催办 ---
+
+test('1.56.0：协议里有「催办不是推进」规则，且点名已催次数与换人/上报出路', () => {
+  assert.ok(SECTION.includes('催办不是推进'), 'section 必须提示重复催办无效');
+  assert.ok(SECTION.includes('已催'), '必须让模型看到「已催 N 次」');
+  assert.ok(SECTION.includes('supersedes'), '必须给出换人接管的确定做法');
+});
