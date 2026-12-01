@@ -721,7 +721,9 @@ test('紧凑版长度受控：每轮注入，必须短于长文', () => {
   // 取代——七态、六态映射、证据种类、完成门禁、12 条规则都要每轮在场，所以预算从 14,000 提到 16,000。
   // 9.2.0：「完成三段式（改完 ≠ 完成 = 改动 + 验证 + 交付物）」必须每轮在场（现场反复出现
   // 「改完就停」），再放宽 500 字符到 16,500；超出就说明该把细节搬进长文。
-  const CHAR_BUDGET = 16_500;
+  // 9.3.0（commander 1.55.0）：新增「远程任务三段式」（先探平台 / 长任务用 ssh_job / 远端取证），
+  // 远程执行是本工作区的高频场景（单会话 800+ 次 ssh 调用），必须每轮在场，放宽到 17,800。
+  const CHAR_BUDGET = 17_800;
   const LINE_BUDGET = 190;
   for (const [label, text] of [
     ['默认 section', SECTION],
@@ -756,4 +758,12 @@ test('CC 变体：section 改写下级通道，brief 说明这是 Claude Code �
   const warned = renderCcLeadBrief({ hasCcDelegate: false });
   assert.ok(warned.includes('没有检测到'), '缺工具时要告警');
   assert.ok(warned.length > brief.length, '告警是追加的');
+});
+
+// ------------------------------------ 远程任务三段式（0.4.0 / commander 1.55.0） ---
+
+test('协议里有「远程任务三段式」规则：先探平台 / 长任务用 ssh_job / 远端取证', () => {
+  assert.ok(SECTION.includes('远程任务三段式'), 'section 必须每轮提示远程工作契约');
+  assert.ok(SECTION.includes('ssh_job'), '必须点名 ssh_job（长任务）');
+  assert.ok(SECTION.includes('远端'), '必须要求远端取证');
 });

@@ -571,3 +571,52 @@ test('9.1.0：本会话活跃任务达到上限 → 拒绝派发（先收敛再�
   assert.equal(decision.kind, 'deny');
   assert.ok(decision.reason.includes('上限 2'), decision.reason);
 });
+
+// ------------------------------------------ 0.4.0：远程任务必须写远端验收 ---
+
+test('远程任务缺「远端可验证」判据 → 拒绝，并给出可抄的判据写法', async () => {
+  const target = task({
+    id: 't-9',
+    title: '远程 GPU 机器上重训分割模型',
+    objective: 'ssh 到 gpu 机器跑训练',
+    acceptance: [{ id: 'ac-1', text: '改好了', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['remote/train.py'],
+  });
+  const decision = await gate({
+    args: { task: '重训分割模型', ticket: target.id },
+    ledger: makeLedger({ mandate: MANDATE, tasks: [target] }),
+  });
+  assert.ok(decision !== undefined, '远程任务缺远端验收应被拒绝');
+  assert.equal(decision.kind, 'deny');
+  assert.ok(decision.reason.includes('远端'), decision.reason);
+  assert.ok(decision.reason.includes('ssh_job'), decision.reason);
+});
+
+test('远程任务写了远端命令/产物判据 → 放行；非远程任务不受影响', async () => {
+  const remoteOk = task({
+    id: 't-10',
+    title: '远程 GPU 机器上重训分割模型',
+    acceptance: [
+      { id: 'ac-1', text: '在远端跑 ssh_exec 执行 nvidia-smi，退出码 0', state: 'pending', evidenceRefs: [] },
+      { id: 'ac-2', text: '远端产物 /data/runs/model.pt 存在且大小大于 0', state: 'pending', evidenceRefs: [] },
+    ],
+    writeScopes: ['remote/train.py'],
+  });
+  assert.equal(
+    await gate({ args: { task: '重训分割模型', ticket: remoteOk.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [remoteOk] }) }),
+    undefined,
+    '有远端可验证判据应放行',
+  );
+
+  const local = task({
+    id: 't-11',
+    title: '本地修一个解析函数',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['lib/parse.js'],
+  });
+  assert.equal(
+    await gate({ args: { task: '本地修解析', ticket: local.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [local] }) }),
+    undefined,
+    '本地任务不触发',
+  );
+});
