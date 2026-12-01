@@ -595,7 +595,7 @@ test('远程任务缺「远端可验证」判据 → 拒绝，并给出可抄的
 test('远程任务写了远端命令/产物判据 → 放行；非远程任务不受影响', async () => {
   const remoteOk = task({
     id: 't-10',
-    title: '远程 GPU 机器上重训分割模型',
+    title: '远程 GPU 机器上重训分割模型（自己干，单点作业）',
     acceptance: [
       { id: 'ac-1', text: '在远端跑 ssh_exec 执行 nvidia-smi，退出码 0', state: 'pending', evidenceRefs: [] },
       { id: 'ac-2', text: '远端产物 /data/runs/model.pt 存在且大小大于 0', state: 'pending', evidenceRefs: [] },
@@ -619,4 +619,56 @@ test('远程任务写了远端命令/产物判据 → 放行；非远程任务�
     undefined,
     '本地任务不触发',
   );
+});
+
+// ------------------------------------------ 1.58.0：分工计划 ---
+
+test('1.58.0：大任务（多写作用域）没写分工计划 → 拒绝，并给出决策判据', async () => {
+  const big = task({
+    id: 't-20',
+    title: '重构采集与桥接两层',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/batch.js', 'app/bridge.js', 'test/batch.test.js'],
+  });
+  const decision = await gate({ args: { task: '重构采集与桥接', ticket: big.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [big] }) });
+  assert.ok(decision !== undefined, '大任务缺分工计划应被拒绝');
+  assert.equal(decision.kind, 'deny');
+  assert.ok(decision.reason.includes('分工计划'), decision.reason);
+  assert.ok(decision.reason.includes('扇出'), decision.reason);
+});
+
+test('1.58.0：写了扇出数量 → 放行；超过上限 → 拒绝；写「自己干」→ 放行', async () => {
+  const withPlan = task({
+    id: 't-21',
+    title: '重构采集与桥接两层（扇出 2 个，各自负责采集/桥接）',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/batch.js', 'app/bridge.js'],
+  });
+  assert.equal(await gate({ args: { task: withPlan.title, ticket: withPlan.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [withPlan] }) }), undefined, '扇出 2 个应放行');
+
+  const tooMany = task({
+    id: 't-22',
+    title: '重构（扇出 9 个）',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/a.js', 'app/b.js'],
+  });
+  const decision = await gate({ args: { task: tooMany.title, ticket: tooMany.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [tooMany] }) });
+  assert.ok(decision !== undefined, '超过上限应被拒绝');
+  assert.ok(decision.reason.includes('上限'), decision.reason);
+
+  const selfDo = task({
+    id: 't-23',
+    title: '清一个配置项（自己干）',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/config.js', 'app/defaults.js'],
+  });
+  assert.equal(await gate({ args: { task: selfDo.title, ticket: selfDo.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [selfDo] }) }), undefined, '写明自己干应放行');
+
+  const small = task({
+    id: 't-24',
+    title: '改一个默认值',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/config.js'],
+  });
+  assert.equal(await gate({ args: { task: small.title, ticket: small.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [small] }) }), undefined, '小任务不必写分工');
 });
