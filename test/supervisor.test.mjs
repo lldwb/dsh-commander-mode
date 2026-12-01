@@ -468,3 +468,33 @@ test('1.56.0：send_message 缺 agent 参数时不计入（避免脏计数）', 
   const entry = supervisor.entries.get('session-a');
   assert.deepEqual(entry.runtime.chaseCounts ?? {}, {});
 });
+
+// ------------------------------------------ 1.57.0：回合吞吐 ---
+
+test('1.57.0：本回合推进不足（活跃任务 ≥2）→ 收尾提醒点名并行推进', async () => {
+  const ledger = makeLedger([makeTask({ id: 't-1' }), makeTask({ id: 't-2', title: '第二件事' })]);
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  // 只做了一次催办（催办不算推进）。
+  await supervisor.noteToolCall({ agent, name: 'send_message', args: { agent: 'export-lead', message: '进展？' } });
+  const text = supervisor.noteTurnStopping({ agent, turn: 7 });
+  assert.ok(text.includes('并行推进'), text);
+  assert.ok(text.includes('t-1') === false, '不点名具体任务，只给判据');
+  assert.ok(text.includes('2 条互不依赖'), text);
+});
+
+test('1.57.0：推进够 2 件 → 不提醒；只有 1 条活跃任务时也不提醒', async () => {
+  const ledger = makeLedger([makeTask({ id: 't-1' }), makeTask({ id: 't-2', title: '第二件事' })]);
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  await supervisor.noteToolCall({ agent, name: 'commander_ticket_update', args: { ticket: 't-1', state: 'done' } });
+  await supervisor.noteToolCall({ agent, name: 'commander_ticket_create', args: { task: '新任务' } });
+  assert.equal(supervisor.noteTurnStopping({ agent, turn: 8 }), '');
+
+  const single = makeSupervisor({ ledger: makeLedger([makeTask({ id: 't-1' })]) });
+  const agent2 = makeAgent('session-b');
+  single.supervisor.track(agent2);
+  assert.equal(single.supervisor.noteTurnStopping({ agent: agent2, turn: 1 }), '', '只有一条任务时不要求并行');
+});

@@ -1672,7 +1672,10 @@ export function apply(ctx) {
       // 不注入（留给下一步的运行时上下文承载，不打断回合）。
       if (typeof agent.inject !== 'function') return;
       const text = supervisor.buildTurnNotice(agent);
-      if (text === '') return;
+      // 1.57.0：吞吐不足提醒——指挥官默认并行推进多条任务，整回合只做一件（或只催办）要点名。
+      const throughput = supervisor.noteTurnStopping({ agent, turn: payload?.turn });
+      const notice = [text, throughput].filter((part) => typeof part === 'string' && part !== '').join('\n\n');
+      if (notice === '') return;
 
       const turn = payload?.turn;
       const key = `${String(agent.session?.id ?? agent.id)}:${String(turn)}`;
@@ -1683,7 +1686,7 @@ export function apply(ctx) {
       agent.inject({
         id: randomUUID(),
         role: 'user',
-        content: [{ type: 'text', text }],
+        content: [{ type: 'text', text: notice }],
         // 不是 `kind: 'user'`：这是插件提醒，不是用户发言（技能手势扫描只读真正的用户输入）。
         source: { kind: 'dsh-commander-mode', form: 'notice', summary: '任务登记册提醒' },
       });

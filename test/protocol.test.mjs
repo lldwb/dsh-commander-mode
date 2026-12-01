@@ -775,3 +775,18 @@ test('1.56.0：协议里有「催办不是推进」规则，且点名已催次�
   assert.ok(SECTION.includes('已催'), '必须让模型看到「已催 N 次」');
   assert.ok(SECTION.includes('supersedes'), '必须给出换人接管的确定做法');
 });
+
+// ------------------------------------------ 1.57.0：回合吞吐 ---
+
+test('1.57.0：协议里有「一回合推进多条」规则（指挥官默认并行）', () => {
+  // 该规则属于「任务登记册与监督器」段：只有 taskRegister 开启时才渲染进 section，
+  // 所以既断言规则常量在场，也断言"开启登记册后的渲染文本"里能看到。
+  const rule = TASK_REGISTER_RULES.find((item) => item.id === 'parallel-advance');
+  assert.ok(rule !== undefined, 'TASK_REGISTER_RULES 必须含 parallel-advance');
+  assert.ok(rule.detail.includes('至少同时推进 2 件'), rule.detail);
+  assert.ok(rule.detail.includes('只催办不算推进'), rule.detail);
+
+  const rendered = protocol.renderCommanderSection({ taskRegister: true });
+  assert.ok(rendered.includes('并行'), '开启登记册时渲染文本必须提到并行推进');
+  assert.ok(rendered.includes('至少同时推进 2 件'), rendered.slice(0, 200));
+});
