@@ -3,6 +3,36 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.31.0 — 2026-12-01
+
+### 新增：并发门禁——同区域串行、换人显式接管、单会话活跃上限
+
+**背景（真实事故）**：一个长会话里，P3 的同一条链上先后派了 4 个小组长
+（`p3-decode-lead` → `p3-clean-lead` → `cnn-head-lead` → `cnn-train-lead`），
+其中两张任务（`p3_decode/` 与 `p3_compare/`）同时 `working`，写作用域落在同一个
+运行目录下、共享 `p3lib.py` 等文件，于是**文件被反复覆盖**（会话里自己都记到
+「`p3_decode/` 文件在被反复覆盖」）。换人时旧 lead 没有被停手，只是又新建了一个。
+
+**新增确定性门禁**（`lib/dispatch-gate.js`，只在能读到登记册时生效，读不到仍 fail-open）：
+
+1. **同区域并行拒绝**：新任务的写作用域与另一张 `working` 任务有足够深的公共目录前缀
+   （默认 ≥2 段，如 `应用/runs/seg7_dl_20261201`）→ 拒绝派发；理由给出三条出路：
+   先收口旧任务 / 用 `supersedes` 显式接管 / 把 scope 收窄到独立子目录。
+   判据在 `lib/task-register.js` 的 `sharedWriteArea()`（纯函数，可单测）。
+2. **换人显式接管**：`commander_ticket_create` 新增 `supersedes: "t-旧"` —— 新任务创建后把旧任务
+   标 `cancelled`（`reason: superseded`），返回里带 `superseded` / `superseded_note`，
+   并提醒"先 send_message 让旧 owner 停手"。
+3. **单会话活跃上限**：`maxActiveTasks`（默认 4）——同时 `working` 达上限时拒绝派发，
+   提示先收敛；确实要并行可调大。
+4. 配置新增 `maxActiveTasks` / `sameAreaParallel`（默认 false）；`cordis.patch.yml` 已写入。
+5. 协议与纪律各加一条同名规则（`same-area-serial`），让模型在派发前就看到这条约束。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 911 tests / 911 pass / 0 fail / 0 skipped；
+- 新增用例：同区域拒绝（理由含 owner 与 supersedes）、不同区域放行、`sameAreaParallel` 放行、
+  活跃上限拒绝、`supersedes` 取消旧单、`supersedes` 指向不存在任务的报错。
+
 ## 1.30.1 — 2026-12-01
 
 ### 修复：`commander_ticket_update`（done）会堵塞会话几十秒

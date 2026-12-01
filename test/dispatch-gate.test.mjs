@@ -521,3 +521,53 @@ test('自愈补建后，marker 要与新 taskId 一致', async () => {
   const mismatched = await gate({ ...base, args: { name: 'reviewer', prompt: '[ticket:t-1] [task:task-1] 实现' } });
   assert.match(denyReason(mismatched), /不一致/u);
 });
+
+// ---------------------------------------- 9.1.0：并发控制（同区域 / 活跃上限） ---
+
+test('9.1.0：同一工作区域已有任务在跑 → 拒绝派发，并给出「接管 / 收口 / 收窄 scope」三条出路', async () => {
+  const target = task({ id: 't-1', writeScopes: ['应用/runs/seg7_dl_20261201/p3_decode/'] });
+  const running = task({
+    id: 't-2',
+    state: 'working',
+    writeScopes: ['应用/runs/seg7_dl_20261201/p3_compare/'],
+    owner: { sessionId: 's-9', name: 'cnn-train-lead', alive: null },
+    assignment: { ...task().assignment, ref: 'cnn-train-lead', dispatchedAt: 1 },
+  });
+  const decision = await gate({
+    ledger: makeLedger({ mandate: MANDATE, tasks: [target, running] }),
+  });
+  assert.ok(decision !== undefined, '同区域并行应被拒绝');
+  assert.equal(decision.kind, 'deny');
+  assert.ok(decision.reason.includes('同一工作区域'), decision.reason);
+  assert.ok(decision.reason.includes('cnn-train-lead'), decision.reason);
+  assert.ok(decision.reason.includes('supersedes'), '要给出显式换人的做法');
+});
+
+test('9.1.0：different areas still allowed；sameAreaParallel: true 时放行同区域并行', async () => {
+  const target = task({ id: 't-1', writeScopes: ['lib/auth.js'] });
+  const running = task({ id: 't-2', state: 'working', objective: '另一件事', writeScopes: ['应用/runs/other'], owner: { sessionId: null, name: 'x', alive: null } });
+  assert.equal(await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [target, running] }) }), undefined, '不同区域应放行');
+
+  const sameArea = task({ id: 't-1', writeScopes: ['应用/runs/x/p3_decode/'] });
+  const runningSameArea = task({ id: 't-2', state: 'working', objective: '另一件事', writeScopes: ['应用/runs/x/p3_compare/'], owner: { sessionId: null, name: 'y', alive: null } });
+  assert.equal(
+    await gate({ ledger: makeLedger({ mandate: MANDATE, tasks: [sameArea, runningSameArea] }), options: { sameAreaParallel: true } }),
+    undefined,
+    '显式允许同区域并行时应放行',
+  );
+});
+
+test('9.1.0：本会话活跃任务达到上限 → 拒绝派发（先收敛再派）', async () => {
+  const target = task({ id: 't-1', writeScopes: ['lib/auth.js'] });
+  const running = [
+    task({ id: 't-2', state: 'working', writeScopes: ['a/one'], owner: { sessionId: null, name: 'a', alive: null } }),
+    task({ id: 't-3', state: 'working', writeScopes: ['b/two'], owner: { sessionId: null, name: 'b', alive: null } }),
+  ];
+  const decision = await gate({
+    ledger: makeLedger({ mandate: MANDATE, tasks: [target, ...running] }),
+    options: { maxActiveTasks: 2 },
+  });
+  assert.ok(decision !== undefined, '超过活跃上限应被拒绝');
+  assert.equal(decision.kind, 'deny');
+  assert.ok(decision.reason.includes('上限 2'), decision.reason);
+});

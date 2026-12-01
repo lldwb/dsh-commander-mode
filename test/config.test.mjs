@@ -322,6 +322,8 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       },
       autoMigrate: true,
       maxTasks: 200,
+      maxActiveTasks: 4,
+      sameAreaParallel: false,
       // 6.0.0：schema 默认是 8；这里的 8 是 `readMaxTeammates()` 对"完全没给
       // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
       maxTeammates: 8,
@@ -423,6 +425,8 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     },
     autoMigrate: false,
     maxTasks: 200,
+    maxActiveTasks: 4,
+    sameAreaParallel: false,
     maxTeammates: 9,
     delegationHierarchy: false,
     blockedTools: ['read'],
@@ -703,13 +707,14 @@ test('3.1.0 禁止等待：配置里不存在 maxWaitMs（不设开关）', () =
   assert.ok(warnings.some((line) => line.includes('maxWaitMs')), '旧配置键应被报成未知键');
 });
 
-test('3.1.0 / 7.0.1：resolveConfig 恰好输出 21 个键，且等待/Worker 读取器已删除', () => {
+test('3.1.0 / 7.0.1：resolveConfig 恰好输出 23 个键，且等待/Worker 读取器已删除', () => {
   // 21 = 3.0.0 的 27 个加载期键去掉 maxWaitMs（specialists 本来就不进 options），
   // 7.0.1 再去掉 5 个 Worker 键（workerSessions / workRoot / maxWorkers /
   // prepareCommand / workerPermission —— 实现已删除，schema 保留仅为兼容旧配置）。
   // 这个数字是"键集合没被悄悄改"的廉价护栏；键名逐项由上面的 deepEqual 钉住。
   const { options } = resolveConfig({});
-  assert.equal(Object.keys(options).length, 21);
+  // 9.1.0：并发控制新增 maxActiveTasks / sameAreaParallel（21 → 23）。
+  assert.equal(Object.keys(options).length, 23);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');

@@ -275,3 +275,34 @@ test('工具返回的每个字段都能 JSON 往返（JSON-lossless）', async (
     assert.deepEqual(JSON.parse(JSON.stringify(value)), value);
   }
 });
+
+// ------------------------------------------------ 9.1.0：supersedes（显式换人） ---
+
+test('9.1.0：supersedes 会把旧任务标 cancelled 并返回被接管的 id', async () => {
+  const ledger = memoryLedger();
+  const old = seed(ledger, { title: 'P3 解码（第一棒）', scope: ['应用/runs/x/p3_decode/'] });
+  const { create } = tools(() => ledger);
+  const value = await create.execute({
+    title: 'P3 解码（第二棒）',
+    acceptance: ['段区域与数字都正确'],
+    scope: ['应用/runs/x/p3_decode/'],
+    supersedes: old.id,
+  }, EXEC);
+
+  assert.equal(value.task.id !== old.id, true, '应当新建了一张任务');
+  assert.equal(value.superseded.id, old.id);
+  assert.equal(value.superseded.previousState, 'queued');
+  assert.ok(value.superseded_note.includes(old.id), value.superseded_note);
+  // 旧任务确实被取消（终态），不会再有两个人并行写同一批文件。
+  assert.equal(ledger.getTask(old.id, 's-1').state, 'cancelled');
+  assert.equal(ledger.getTask(old.id, 's-1').endReason, 'superseded');
+});
+
+test('9.1.0：supersedes 指向不存在的任务 → 报可执行错误（不静默新建）', async () => {
+  const ledger = memoryLedger();
+  const { create } = tools(() => ledger);
+  await assert.rejects(
+    create.execute({ title: 'X', acceptance: ['y'], scope: ['lib/'], supersedes: 't-999' }, EXEC),
+    /接管失败：找不到任务/,
+  );
+});

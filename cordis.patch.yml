@@ -286,6 +286,10 @@
         # 五个字段**仍保留在 `lib/config.js` 的 schema 里**（按 id 定向的 patch 会整块替换
         # config，删键会让已有 profile patch 报未知键），但 `resolveConfig()` 不再输出它们。
         # 新装用户不需要写这五个键；老用户 profile 里已有的值会被 schema 接受并忽略。
+        # 同一会话同时在跑的任务上限（派发门禁拒绝超出；默认 4）。
+        maxActiveTasks: 4
+        # 是否允许同一工作区域并行派发（默认 false：同区域并行会互相覆盖）。
+        sameAreaParallel: false
         # 账本最多保留多少个任务（超出后裁剪最老的已结束任务；未结束任务永远保留）。
         # 9.0.0 起取代旧的 `maxTickets`（旧键仍被 schema 接受并忽略，只 warning）。
         maxTasks: 200

@@ -1942,6 +1942,11 @@ export function apply(ctx) {
           // 1.2.0 D：Team 通道必须落在共享任务板上；没有 Agent Teams 时适配器为 undefined → 整段跳过。
           requireTeamTask: options.requireTeamTask !== false,
           requireTeamTaskMarker: options.requireTeamTaskMarker === true,
+          // 9.1.0：并发控制（同区域并行 / 单会话活跃上限）——门禁需要读到这两个开关。
+          options: {
+            maxActiveTasks: options.maxActiveTasks,
+            sameAreaParallel: options.sameAreaParallel,
+          },
           teamBoard: teamBoardFor(exec?.agent),
           // 3.4.0 降级：没有 `ask_user_question` 的部署永远无法记录计划授权，
           // 门禁据此跳过授权检查（否则整个模式派不出活）。工具视图读不到时按"有"处理。
