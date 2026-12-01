@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { evaluateTicketSettle, evaluateTaskWrite } from '../lib/guard.js';
+import { resetSlowSessions } from '../lib/with-timeout.js';
 import { LEAD, TEAMMATE } from './helpers.mjs';
 
 const SESSION = 'session-lead';
@@ -266,4 +267,28 @@ test('evaluateTaskWrite：done 缺验收/证据/依赖时逐项列出，全齐�
   assert.equal(evaluateTaskWrite({ task: ok, targetState: 'done', tasks: [ok], options: {} }), undefined);
   // 读不到任务记录 → 放行（谓词没有事实可判）。
   assert.equal(evaluateTaskWrite({ task: null, targetState: 'done', tasks: [], options: {} }), undefined);
+});
+
+// ------------------------------------------------ 9.0.1：子树读取超时保护 ---
+
+test('9.0.1：子树读取超时 → 该项按「读不到不拦」处理，且冷却期内不再重试', async () => {
+  // 现场：大工程的会话树有 840+ 会话 / 760MB 日志，listDescendants 对冷子会话整读日志，
+  // 实测一次 commander_ticket_update(done) 花了 67 秒——表现就是「会话被堵住」。
+  // 门禁是辅助判定：超时按读不到处理（本项不拦），并记住该会话很慢，冷却期内直接跳过。
+  resetSlowSessions();
+  try {
+    const never = { listDescendants: () => new Promise(() => {}) };
+    const started = Date.now();
+    allows(await settle({ ledger: makeLedger([makeTask()]), subagents: never }), '子树读取超时');
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 5000, `不应被 listDescendants 卡住（实际 ${elapsed}ms）`);
+
+    // 第二次调用：冷却期内应立刻返回（不再付超时）。
+    const startedAgain = Date.now();
+    allows(await settle({ ledger: makeLedger([makeTask()]), subagents: never }), '冷却期内跳过');
+    const secondElapsed = Date.now() - startedAgain;
+    assert.ok(secondElapsed < 500, `冷却期内应立刻返回（实际 ${secondElapsed}ms）`);
+  } finally {
+    resetSlowSessions();
+  }
 });

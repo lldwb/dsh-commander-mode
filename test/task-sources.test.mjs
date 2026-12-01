@@ -22,6 +22,7 @@ import {
   reconcileWithBoard,
 } from '../lib/task-sources.js';
 import { createTaskRecord } from '../lib/task-register.js';
+import { resetSlowSessions } from '../lib/with-timeout.js';
 
 /** 仓库根（测试进程的 cwd 是仓库根，这里显式算一遍，避免被测试运行器改 cwd 影响）。 */
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -328,4 +329,41 @@ test('checkEvidence：file 证据支持嵌套相对路径', (t) => {
   mkdirSync(join(dir, 'lib'), { recursive: true });
   writeFileSync(join(dir, 'lib', 'a.js'), 'x', 'utf8');
   assert.equal(checkEvidence({ evidence: { kind: 'file', ref: 'lib/a.js' }, cwd: dir }).ok, true);
+});
+
+// ------------------------------------------------ 9.0.1：成员读取超时降级 ---
+
+test('9.0.1：成员读取超时 → 降级为缺失来源，冷却期内直接跳过', async () => {
+  resetSlowSessions();
+  try {
+    const never = { listDescendants: () => new Promise(() => {}) };
+    const started = Date.now();
+    const result = await collectSources({
+      services: { subagents: never },
+      agent: { session: { id: 's-1' } },
+      sessionId: 's-1',
+      cache: createSourceCache(),
+      now: T0,
+    });
+    const elapsed = Date.now() - started;
+    assert.equal(result.members, undefined, '超时后成员应记为缺失');
+    assert.ok(result.missing.includes('members'), `missing 应包含 members：${JSON.stringify(result.missing)}`);
+    assert.ok(elapsed < 5000, `不应被 listDescendants 卡住（实际 ${elapsed}ms）`);
+
+    // 冷却期内：立刻返回缺失，不再付超时。
+    const startedAgain = Date.now();
+    const again = await collectSources({
+      services: { subagents: never },
+      agent: { session: { id: 's-1' } },
+      sessionId: 's-1',
+      cache: createSourceCache(),
+      now: T0,
+    });
+    const secondElapsed = Date.now() - startedAgain;
+    assert.equal(again.members, undefined);
+    assert.ok(again.missing.includes('members'));
+    assert.ok(secondElapsed < 500, `冷却期内应立刻返回（实际 ${secondElapsed}ms）`);
+  } finally {
+    resetSlowSessions();
+  }
 });
