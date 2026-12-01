@@ -500,3 +500,36 @@ test('1.57.0：推进够 2 件 → 不提醒；只有 1 条活跃任务时也不
   single.supervisor.track(agent2);
   assert.equal(single.supervisor.noteTurnStopping({ agent: agent2, turn: 1 }), '', '只有一条任务时不要求并行');
 });
+
+// ------------------------------------------ 1.60.0：巡检纳入观测 ---
+
+test('1.60.0：本回合自查/巡检次数多但没推进 → 提醒里点名"替执行者干活"', async () => {
+  const ledger = makeLedger([makeTask({ id: 't-1' }), makeTask({ id: 't-2', title: '第二件事' })]);
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  // 连查 8 次（pwsh/read/grep），一次都没推进。
+  for (let index = 0; index < 5; index += 1) {
+    await supervisor.noteToolCall({ agent, name: 'pwsh', args: { command: 'Get-Process' } });
+  }
+  for (let index = 0; index < 3; index += 1) {
+    await supervisor.noteToolCall({ agent, name: 'read', args: { file_path: 'x.js' } });
+  }
+  const notice = supervisor.noteTurnStopping({ agent, turn: 3 });
+  assert.ok(notice.includes('自查'), notice);
+  assert.ok(notice.includes('8 次'), notice);
+  assert.ok(notice.includes('替执行者干活'), notice);
+});
+
+test('1.60.0：巡检计数每回合清零，不会跨回合累计', async () => {
+  const ledger = makeLedger([makeTask({ id: 't-1' }), makeTask({ id: 't-2', title: '第二件事' })]);
+  const { supervisor } = makeSupervisor({ ledger });
+  const agent = makeAgent('session-a');
+  supervisor.track(agent);
+  for (let index = 0; index < 8; index += 1) await supervisor.noteToolCall({ agent, name: 'pwsh', args: {} });
+  assert.ok(supervisor.noteTurnStopping({ agent, turn: 1 }).includes('8 次'));
+  // 第二回合只查了 1 次：不该再出现"检查次数多"的指责。
+  await supervisor.noteToolCall({ agent, name: 'pwsh', args: {} });
+  const second = supervisor.noteTurnStopping({ agent, turn: 2 });
+  assert.ok(!second.includes('替执行者干活'), second);
+});
