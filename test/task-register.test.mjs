@@ -407,3 +407,49 @@ test('历史有界：连续状态变化后最多 MAX_HISTORY 条', () => {
   assert.equal(record.history.length, TASK_LIMITS.MAX_HISTORY);
   assert.ok(record.history.at(-1).at > record.history[0].at, '保留最近的历史');
 });
+
+// ---------------------------------------- 9.2.0：停滞以「最近回报」为判据 ---
+
+test('9.2.0：一直有零碎活动、但没有新回报 → 仍算停滞（抓「改完就停」）', () => {
+  // 现场（Boardmate t-978）：改完代码后仍有零碎工具调用（lastActivityAt 刚刷新），
+  // 但 8 分钟没有新产物/验证。按旧判据（只看 lastActivityAt）永远不算停滞。
+  const now = 10_000_000;
+  const stale = 12 * 60 * 1000;
+  const task = createTaskRecord({
+    id: 't-1',
+    sessionId: 's-1',
+    title: '改完就停',
+    acceptance: ['验证通过'],
+    scope: ['lib/'],
+    at: now - 60 * 60 * 1000,
+  });
+  task.state = 'working';
+  task.assignment = {
+    ...task.assignment,
+    dispatchedAt: now - 30 * 60 * 1000,
+    lastReportAt: now - 20 * 60 * 1000, // 20 分钟没回报
+    lastActivityAt: now - 10 * 1000, // 但 10 秒前刚有活动
+  };
+  assert.equal(isStalled(task, now, stale), true, '没有新回报就该算停滞');
+});
+
+test('9.2.0：刚回报过 → 不算停滞（避免误催正在正常推进的人）', () => {
+  const now = 10_000_000;
+  const stale = 12 * 60 * 1000;
+  const task = createTaskRecord({
+    id: 't-2',
+    sessionId: 's-1',
+    title: '正常推进',
+    acceptance: ['验证通过'],
+    scope: ['lib/'],
+    at: now - 60 * 60 * 1000,
+  });
+  task.state = 'working';
+  task.assignment = {
+    ...task.assignment,
+    dispatchedAt: now - 30 * 60 * 1000,
+    lastReportAt: now - 2 * 60 * 1000,
+    lastActivityAt: now - 30 * 60 * 1000,
+  };
+  assert.equal(isStalled(task, now, stale), false);
+});

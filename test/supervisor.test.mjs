@@ -306,21 +306,20 @@ test('buildContext：Resume Brief 在新建跟踪时注入一次；压缩后再�
 });
 
 test('buildContext：上次规则产出的 context 动作会出现在上下文里', async () => {
+  // 9.2.0：`task-ready-unverified` 已升为 wake（空闲时直接叫醒 owner 补最后一段），
+  // 所以这里改用仍是 context 类的 `goal-progress-stalled` 验证"context 动作会被渲染"。
   const clock = { now: 30 * MIN };
-  const ledger = makeLedger([
-    makeTask({
-      state: 'waiting_person',
-      assignment: { ...makeTask().assignment, report: 'ready' },
-      acceptance: [{ id: 'ac-2', text: '中文不串码', state: 'pending', evidenceRefs: [] }],
-    }),
-  ]);
+  const ledger = makeLedger([makeTask()]);
+  const goals = { get: () => ({ id: 'g-1', phase: 'active', objective: '交付 1.9.11（杀毒软件误报修复）' }) };
   const agent = makeAgent('session-a');
-  const { supervisor } = makeSupervisor({ ledger, clock });
+  const { supervisor } = makeSupervisor({ ledger, clock, services: { goals } });
   supervisor.track(agent);
+  // 直接给「连续 3 轮无进展」的信号（tick 才会产出 goal-progress-stalled）。
+  supervisor.entries.get('session-a').runtime.goalMonitor = { unchangedRounds: 3, signature: 'sig', rounds: 3 };
   await flushTick(supervisor);
   const text = supervisor.buildContext(agent);
-  assert.ok(text.includes('报 ready 但未验证'), text);
-  assert.ok(text.includes('ac-2'), text);
+  assert.ok(text.includes('目标连续 3 轮没进展'), text);
+  assert.ok(text.includes('update_goal'), text);
 });
 
 // -------------------------------------------------------------- 回合提醒 ---

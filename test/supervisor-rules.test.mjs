@@ -176,7 +176,7 @@ test('规则 2：有 running 下级 / 成员快照读不到 / owner 不在快照
 
 // ------------------------------------------------------------ 规则 3 ---
 
-test('规则 3 task-ready-unverified：报 ready 但验收未过 → context，点名缺的判据', () => {
+test('规则 3 task-ready-unverified：报 ready 但验收未过 → wake（空闲时真的叫醒它补最后一段）', () => {
   const result = evaluateSupervisorRules(makeInput({
     tasks: [makeTask({
       state: 'waiting_person',
@@ -189,7 +189,7 @@ test('规则 3 task-ready-unverified：报 ready 但验收未过 → context，�
   }));
   const [action] = actionsOf(result, 'task-ready-unverified');
   assert.ok(action !== undefined);
-  assert.equal(action.kind, 'context');
+  assert.equal(action.kind, 'wake');
   assert.ok(action.text.includes('ac-2'), action.text);
   assert.ok(action.text.includes('独立验证者'), action.text);
 });
