@@ -30,7 +30,9 @@ function makeTask(overrides = {}) {
     assignment: {
       dispatchedAt: 1000,
       lastActivityAt: 1000,
-      report: null,
+      // 1.59.0：默认标记"有进展"，否则会先命中「单回合静默」（notify）分支，
+      // 而这里的用例断言的是普通停滞（wake → steer）。
+      report: 'progress',
       reportSummary: '',
       question: '',
       attempts: 1,

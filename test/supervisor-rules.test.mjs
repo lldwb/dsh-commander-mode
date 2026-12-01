@@ -37,7 +37,9 @@ function makeTask(overrides = {}) {
     assignment: {
       dispatchedAt: NOW - 30 * MIN,
       lastActivityAt: NOW - 30 * MIN,
-      report: null,
+      // 1.59.0：默认标记为"有进展"，否则会先命中「单回合静默」分支；
+      // 专门测单回合静默的用例会显式把它改回 null/attempts=1。
+      report: 'progress',
       reportSummary: '',
       question: '',
       attempts: 1,
@@ -535,4 +537,37 @@ test('isValidTransition：非终态互转与进入终态合法，终态不可再
   assert.equal(isValidTransition('done', 'working'), false);
   assert.equal(isValidTransition('cancelled', 'cancelled'), false);
   assert.equal(isValidTransition('nope', 'working'), false);
+});
+
+// ------------------------------------------ 1.59.0：单回合静默 ---
+
+test('1.59.0：只派过一次、没有任何回报、静默超过 leadSilentMs → 判「单回合静默」，要求换人接管', () => {
+  const task = makeTask({
+    assignment: {
+      ...makeTask().assignment,
+      report: null,
+      attempts: 1,
+      lastActivityAt: NOW - 20 * MIN,
+      dispatchedAt: NOW - 20 * MIN,
+    },
+  });
+  const result = evaluateSupervisorRules(makeInput({ tasks: [task] }));
+  const [action] = actionsOf(result, 'task-stale');
+  assert.ok(action !== undefined, '应当命中 task-stale');
+  assert.equal(action.kind, 'notify');
+  assert.equal(action.severity, 'critical');
+  assert.ok(action.text.includes('单回合静默'), action.text);
+  assert.ok(action.text.includes('supersedes'), action.text);
+  assert.ok(!action.text.includes('定向催办'), '单回合静默不该再让人去催');
+});
+
+test('1.59.0：有 progress 回报的线即使静默也只按普通停滞处理（继续催办语义）', () => {
+  const task = makeTask({
+    assignment: { ...makeTask().assignment, report: 'progress', attempts: 1, lastActivityAt: NOW - 20 * MIN },
+  });
+  const result = evaluateSupervisorRules(makeInput({ tasks: [task] }));
+  const [action] = actionsOf(result, 'task-stale');
+  assert.ok(action !== undefined);
+  assert.ok(!action.text.includes('单回合静默'), action.text);
+  assert.ok(action.text.includes('催办'), action.text);
 });
