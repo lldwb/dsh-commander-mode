@@ -2251,6 +2251,43 @@ export function apply(ctx) {
       // 用户 2026-11-11 补充要求：禁止等待、不设开关；随后追加「不要等」→ 整条链都不许等
       // （指挥官、小组长、子智能体一视同仁）。所以这里不读任何配置项
       // （`delegationHierarchy` / `blockedTools` / 已移除的 `maxWaitMs` 都不影响它）。
+      // 1.72.0：**禁止指挥官用 `team_task_update reassign`**。
+      //
+      // 现场（session-8ec2b056，用户截图）：最后那次 `team_task_update`（reassign task-259
+      // → scale7-app-lead2）**卡了 6 分 48 秒**才返回 `Error: subagent listing was cancelled`；
+      // 期间用户问「进度如何？」完全进不来（回合没结束），最后被用户中止。
+      //
+      // 根因（读运行时源码确认）：该动作要把 **owner 名字解析成 session id** ——
+      // `subagent.resolveAgentPath()` → `listChildren()` → `sessionQuery.observeSession(父会话)`。
+      // 父会话 4.7 万事件、100+ 子会话时这一步要几十秒到几分钟；实测该工具
+      // **p50 就有 35 秒、max 464 秒**（21 次调用）。
+      //
+      // 而指挥者根本不需要它：改负责人用 `commander_ticket_update`（插件任务登记册，O(1)
+      // 写入，不解析子会话树）+ `send_message` 通知新 owner 即可。
+      if (toolName === 'team_task_update' && !isDelegatedAgent(exec?.agent)) {
+        let action = '';
+        try {
+          const args = typeof exec?.arguments === 'string' ? JSON.parse(exec.arguments) : (exec?.arguments ?? {});
+          action = typeof args?.action === 'string' ? args.action : '';
+        } catch { /* 解析失败按非 reassign 处理 */ }
+        if (action === 'reassign') {
+          ctx.logger?.info?.('commander-mode: 拒绝指挥者的 team_task_update reassign（会解析子会话树，已知要几十秒到几分钟）');
+          return {
+            kind: 'deny',
+            reason: [
+              '**不要用 `team_task_update reassign` 改负责人**：它要把 owner 名字解析成 session id，',
+              '需要遍历整棵子会话树——父会话大时**几十秒到几分钟**（实测 p50 35 秒、最长 464 秒），',
+              '期间你的回合发不出任何东西，用户看到的只是「卡住」。',
+              '',
+              '改用这条（写入是 O(1)，不解析子会话树）：',
+              '1）`commander_ticket_update` 把新 owner 记到任务上（插件的任务登记册）；',
+              '2）`send_message` 通知新 owner 接手（任务书首行带 `[ticket:<id>]`）。',
+              '共享任务板的 owner 由订阅方按需读取，**不需要你在这里同步改名**。',
+            ].join('\n'),
+          };
+        }
+      }
+
       const waitDecision = evaluateWaitForbidden({ name: toolName });
       if (waitDecision !== undefined) {
         ctx.logger?.info?.('commander-mode: 拒绝 wait_agent（禁止等待，无开关，整条链生效）');

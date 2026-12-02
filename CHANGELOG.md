@@ -3,6 +3,58 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.42.1 — 2026-12-02
+
+### 修：指挥官"卡住"——`team_task_update reassign` 会解析整棵子会话树，慢到分钟级
+
+**用户报告**：`session-8ec2b056` 最后卡住了（截图：`team_task_update` →
+`Error: subagent listing was cancelled`）。
+
+**时间线（会话日志 + 截图互证）**：
+
+| 时间 | 事件 |
+|---|---|
+| 10:59:47 | 发出 `team_task_update { action:"reassign", task_id:"task-259", owner:"scale7-app-lead2" }` |
+| 11:05:17 | 用户问「进度如何？」——**进不来**，回合还没结束 |
+| 11:06:35 | 该工具才返回 `Error: subagent listing was cancelled`（**耗时 6 分 48 秒**） |
+| 11:06:35 | `turn/end reason {aborted, user}` —— 用户中止 |
+
+同会话还有 3 次 `pi-ai stream idle timeout after 300000ms`（10:23 / 10:45 / 10:52），但这些是模型侧，
+与这次"卡住"不是同一件事：真正让回合发不出东西的是那个 reassign。
+
+**根因（读运行时源码确认）**：`team_task_update` 的 `reassign` 要把 **owner 名字解析成 session id**：
+
+```
+subagent.resolveAgentPath(ctx, rootSessionId, name, signal)
+  → listChildren(ctx, current, signal)
+    → sessionQuery.observeSession(父会话, { signal })
+    → assertListingNotCancelled(signal)   // "subagent listing was cancelled" 来自这里
+```
+
+父会话 4.7 万事件、100+ 子会话时，`observeSession` 这一步是**几十秒到几分钟**。
+实测该工具在本会话 **p50 = 35 秒、max = 464 秒**（21 次调用）——不是个别慢，是结构性慢。
+
+**改动**：在 `tools/pre-execute` 里**拒绝指挥者的 `team_task_update reassign`**，
+并给出替代路径（写入是 O(1)、不解析子会话树）：
+
+1. `commander_ticket_update` 把新 owner 记到任务上（插件任务登记册）；
+2. `send_message` 通知新 owner 接手（任务书首行带 `[ticket:<id>]`）。
+
+`claim`/`release`/`complete`/`reopen`/`set_dependencies` 原本就被拒（进度只能由小组长回报），
+`edit`/`delete` 仍然放行。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 981 tests / 981 pass / 0 fail；
+- 更新 `test/hierarchy-wiring.test.mjs`：reassign 由"放行"改为"拒绝"，并断言拒因里给出
+  `commander_ticket_update` + `send_message` 两条替代动作；edit/delete 仍放行。
+
+### 影响与边界
+
+- 指挥官改负责人不再需要等分钟级：登记册写入是本地账本操作。
+- **共享任务板的 owner 字段不再由指挥官同步**：由订阅方（UI / team 服务）按需读取；
+  如果确实需要板面一致，让新 owner 自己在 claim 时改（那是 O(1) 的本地动作）。
+
 ## 1.42.0 — 2026-12-02
 
 ### 新能力：历史任务的 owner 会话**自动回填**（让 1.41.1 的恢复收益覆盖老账本）
@@ -782,5 +834,7 @@ session-enhance 侧同批改动 **333/333**；真实沙箱（commander 1.26.5 + 
 - 补齐旧 README 漏写的当前能力：13 类看板告警、默认拦截的 55 项 `blockedTools`（旧文档写 48）、
   3 个工单工具、2 个 preset（`commander` / `commander-cc`）、`stallWatchdog` 与
   `degenerationGuard` 两个配置键、重启后续做、通知补投与冷唤醒、任务板投影细节。
+- 该次提交同时把版本升到 1.26.2；`package.json` 的 `repository` / `homepage` / `bugs` 当时已正确
+  指向本仓库，未改动。首次建立 `v1.26.2` 发版 tag。
 - 该次提交同时把版本升到 1.26.2；`package.json` 的 `repository` / `homepage` / `bugs` 当时已正确
   指向本仓库，未改动。首次建立 `v1.26.2` 发版 tag。

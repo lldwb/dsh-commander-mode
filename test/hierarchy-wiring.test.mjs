@@ -63,7 +63,7 @@ function assertAllowed(result, label) {
 
 // ------------------------------------------------ 指挥者模式行（agent.js） ---
 
-test('指挥者模式：Lead 改任务板进展被拒、reassign/edit/delete 放行', async () => {
+test('指挥者模式：Lead 改任务板进展被拒、reassign 也被拒、edit/delete 放行', async () => {
   const { listener } = boot(applyCommander);
 
   for (const action of ['claim', 'release', 'complete', 'reopen', 'set_dependencies']) {
@@ -75,7 +75,16 @@ test('指挥者模式：Lead 改任务板进展被拒、reassign/edit/delete 放
     assert.ok(reason.includes('reassign'), `${action} 的拒因应给出 reassign 出路：${reason}`);
   }
 
-  for (const action of ['reassign', 'edit', 'delete']) {
+  // 1.72.0：reassign 改为**拒绝** —— 它要把 owner 名字解析成 session id（遍历子会话树），
+  // 实测 p50 35 秒 / 最长 464 秒，回合期间用户什么都发不进来（session-8ec2b056 就是这么"卡住"的）。
+  const reassignReason = assertDenied(
+    await decide(listener, 'team_task_update', LEAD, { action: 'reassign', task_id: 'task-1' }),
+    'Lead 的 team_task_update reassign',
+  );
+  assert.ok(reassignReason.includes('commander_ticket_update'), reassignReason);
+  assert.ok(reassignReason.includes('send_message'), reassignReason);
+
+  for (const action of ['edit', 'delete']) {
     assertAllowed(
       await decide(listener, 'team_task_update', LEAD, { action }),
       `Lead 的 team_task_update ${action}`,
