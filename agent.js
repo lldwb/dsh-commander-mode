@@ -1566,6 +1566,8 @@ export function apply(ctx) {
       rememberSessionTree(agent);
       // 1.68.1：只给**指挥者本人**屏蔽执行类工具（小组长/子智能体必须保留执行能力）。
       restrictExecutorToolsFor(agent);
+      // 1.70.0：把新建小组长的 sessionId 写进工单 owner——重启后才有"谁是活的"的确定性依据。
+      bindOwnerSession(agent);
       // 9.0.0：把**指挥者本人**登记进监督器（被委派 agent 只走执行者看板，不参与任务规则）。
       if (!isDelegatedAgent(agent)) supervisor.track(agent);
       // 修2：会话开场（含被冷唤醒后 resume）主动补投积压的结算通知。
@@ -1820,6 +1822,49 @@ export function apply(ctx) {
     } catch (error) {
       // 评审绝不能拖垮主循环。
       ctx.logger?.debug?.('commander-mode: 监督者审查失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 1.70.0：把新建小组长的 **sessionId** 回写进工单的 owner（重启恢复的前提）。
+   *
+   * 现场（2026-12-02，用户问「为什么指挥官重启后重新分配任务要这么久」）：
+   * 账本里 201 张任务的 `owner.sessionId` **全部是 null**，只有 `owner.name`（还常常是
+   * "lead" 这种泛名）与 `assignment.ref`（小组长名字）。于是重启后：
+   *
+   * - 工单在（87 张），但**无法判定哪个 owner 还活着**——名字指向的 agent 已随重启消失；
+   * - 指挥官只能自己 `list_agents` / `grep` / `read` 去摸现场，再重新建单派人；
+   * - 实测恢复后前 3 个回合就要 **25-37 次工具调用**（大量是 grep/read/glob 重摸现场）。
+   *
+   * 修法：小组长一被创建就把它的 sessionId 写进对应任务（按名字匹配 `assignment.ref` /
+   * `owner.name`）。重启后插件即可**确定性**判断「这个 owner 的会话已不在」。
+   *
+   * @param {object} agent - 新建的 agent（被委派的小组长 / 子智能体）。
+   * @returns {void}
+   */
+  function bindOwnerSession(agent) {
+    try {
+      if (agent === undefined || agent === null) return;
+      if (!isDelegatedAgent(agent)) return;
+      const ledger = getService('commanderLedger');
+      if (ledger === null || ledger === undefined || typeof ledger.setOwner !== 'function') return;
+      const name = typeof agent?.name === 'string' ? agent.name.trim() : '';
+      const childSessionId = String(agent?.session?.id ?? '');
+      const parentSessionId = String(agent?.session?.requestHeader?.()?.parentSession ?? '');
+      if (name === '' || childSessionId === '' || parentSessionId === '') return;
+      const tasks = typeof ledger.listTasks === 'function' ? ledger.listTasks(parentSessionId, { includeEnded: false }) : [];
+      for (const task of tasks) {
+        if (task === null || typeof task !== 'object') continue;
+        const ref = typeof task.assignment?.ref === 'string' ? task.assignment.ref.trim() : '';
+        const ownerName = typeof task.owner?.name === 'string' ? task.owner.name.trim() : '';
+        if (ref !== name && ownerName !== name) continue;
+        if (typeof task.owner?.sessionId === 'string' && task.owner.sessionId === childSessionId) return;
+        ledger.setOwner(task.id, parentSessionId, { sessionId: childSessionId, name, alive: true });
+        ctx.logger?.debug?.('commander-mode: 已把小组长 %s 的会话绑定到 %s', name, task.id);
+        return;
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 绑定 owner 会话失败（忽略）：%o', error);
     }
   }
 
