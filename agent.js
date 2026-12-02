@@ -139,6 +139,7 @@ import {
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
+import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { DEGENERATION_FIRE_LIMIT, DEGENERATION_FIRE_WINDOW_MS, DegenerationTracker, buildDegenerationNotice } from './lib/degeneration-guard.js';
 import { renderPendingNotices, shouldQueueNotice, takePendingForRedelivery } from './lib/pending-notices.js';
 import { createColdWaker, handleSettlement, parseSettlement, steerParent } from './lib/wake-chain.js';
@@ -335,7 +336,16 @@ export function apply(ctx) {
   // 所以必须用 `isDelegatedAgent` 区分，否则会给执行者注入"你该去推进任务"的噪声。
 
   /** 监督器：任务登记册的执行器（9.0.0）。 */
-  const supervisor = new TaskSupervisor({ getService, logger: ctx.logger });
+  // 1.62.0：用户主动停止的记录表。用户点了停止，看门狗与提醒就**不许**再动作
+  // （用户原话：用户触发的停止不能调用指挥官的看门狗）。判据见 lib/user-stop.js。
+  const userStops = createUserStopRegistry();
+
+  const supervisor = new TaskSupervisor({
+    getService,
+    logger: ctx.logger,
+    // 用户刚停手 → 监督器本轮不评估、不唤醒、不发提醒。
+    isUserQuiet: (sessionId) => userStops.isQuiet(sessionId),
+  });
 
   /**
    * 被跟踪的会话（只用于**被委派 agent** 的通知补投；指挥官由监督器负责）。
@@ -1526,6 +1536,11 @@ export function apply(ctx) {
     try {
       const sessionId = session?.id;
       if (sessionId === undefined) return;
+      // 1.62.0：先记「用户停手」——看门狗与收尾提醒在静默窗口内一律不动作。
+      if (event?.type === 'turn/end' && isUserStop(event?.data?.reason)) {
+        userStops.mark(sessionId, Number(event?.time) || Date.now());
+        ctx.logger?.info?.('commander-mode: 用户主动停止（会话 %s）——看门狗已静默', sessionId);
+      }
       const agentsService = getService('agents');
       const agent = agentsService !== undefined && typeof agentsService.get === 'function'
         ? agentsService.get(sessionId)
@@ -1555,6 +1570,12 @@ export function apply(ctx) {
       if (agent === undefined || readOptions().degenerationGuard === false) return;
       const sessionId = sessionIdOf(agent);
       if (sessionId === undefined) return;
+      // 1.62.0：用户刚点停止 → 看门狗不动作（不 cancel、不 followup）。
+      // 这时候的"重复输出"往往是用户中断造成的半截流，掐它只会让用户更困惑。
+      if (userStops.isQuiet(sessionId)) {
+        ctx.logger?.debug?.('commander-mode: 用户刚停止（会话 %s），跳过退化看门狗', sessionId);
+        return;
+      }
       let tracker = degenerationTrackers.get(sessionId);
       if (tracker === undefined) {
         tracker = new DegenerationTracker();
@@ -1644,6 +1665,13 @@ export function apply(ctx) {
       const agent = payload?.agent;
       if (agent === undefined) return;
       if (payload?.signal?.aborted === true) return;
+      // 1.62.0：用户主动停止的回合，收尾提醒（监督器摘要 / 吞吐点名 / 在飞下级 advisory）
+      // 一律不注入——用户已经明确要它停，插件再补一句就是"我停了它又动"。
+      const stoppingSessionId = sessionIdOf(agent);
+      if (stoppingSessionId !== undefined && userStops.isQuiet(stoppingSessionId)) {
+        ctx.logger?.debug?.('commander-mode: 用户刚停止（会话 %s），跳过回合收尾提醒', stoppingSessionId);
+        return;
+      }
       // 7.24.0 修3：小组长 / 子智能体收尾前，若台账仍有在飞下级 → 注入一次 advisory
       // （不硬拦、同一回合只注一次；读不到成员快照时按"未知"不注入）。
       if (isDelegatedAgent(agent)) {
