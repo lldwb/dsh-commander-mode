@@ -140,6 +140,17 @@ import {
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
+import {
+  DEFAULT_TASK_ADVISOR,
+  adviceGate,
+  callFingerprint,
+  detectFalseResult,
+  detectRepeatFailure,
+  detectScopeCreep,
+  detectWaitCompleted,
+  renderCorrection,
+  shouldReview,
+} from './lib/task-advisor.js';
 import { DEGENERATION_FIRE_LIMIT, DEGENERATION_FIRE_WINDOW_MS, DegenerationTracker, buildDegenerationNotice } from './lib/degeneration-guard.js';
 import { renderPendingNotices, shouldQueueNotice, takePendingForRedelivery } from './lib/pending-notices.js';
 import { createColdWaker, handleSettlement, parseSettlement, steerParent } from './lib/wake-chain.js';
@@ -1625,6 +1636,139 @@ export function apply(ctx) {
     }
   });
 
+  // 1.66.0 任务监督者（参考 OpenClaw 的 Advisor）：按时间/工具调用次数审查指挥者是否跑偏，
+  // 命中就注入**一句**纠正；在正轨上不干预。默认关闭（与 Advisor 一致：每次审查多一次判断成本）。
+  const taskAdvisorState = new Map(); // sessionId → { calls, lastReviewAt, recent, written, adviceTimes, lastAdviceTurn }
+
+  /** 取（或补建）某会话的监督者状态。 */
+  function advisorStateOf(sessionId) {
+    let state = taskAdvisorState.get(sessionId);
+    if (state === undefined) {
+      state = { calls: 0, lastReviewAt: 0, recent: [], written: [], adviceTimes: [], lastAdviceTurn: 0 };
+      taskAdvisorState.set(sessionId, state);
+    }
+    return state;
+  }
+
+  /** 读任务监督者配置（缺省即关闭）。 */
+  function taskAdvisorOptions() {
+    try {
+      const options = readOptions();
+      const raw = options?.taskAdvisor;
+      if (raw === null || typeof raw !== 'object') return { ...DEFAULT_TASK_ADVISOR };
+      return { ...DEFAULT_TASK_ADVISOR, ...raw };
+    } catch {
+      return { ...DEFAULT_TASK_ADVISOR };
+    }
+  }
+
+  /**
+   * 观测一次工具调用（喂给监督者：指纹、成败、写入路径）。
+   *
+   * @param {object} agent - 调用者。
+   * @param {string} name - 工具名。
+   * @param {unknown} args - 参数。
+   * @param {unknown} result - 结果（含 isError / ok）。
+   * @returns {void}
+   */
+  function observeForAdvisor(agent, name, args, result) {
+    try {
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined) return;
+      const state = advisorStateOf(sessionId);
+      state.calls += 1;
+      const failed = result?.isError === true || result?.ok === false;
+      state.recent.push({ fingerprint: callFingerprint({ name, args }), failed });
+      if (state.recent.length > 12) state.recent.shift();
+      // 写入路径：write / edit 记录 file_path，供「范围外改动」判定。
+      if ((name === 'write' || name === 'edit') && typeof args?.file_path === 'string') {
+        state.written.push(args.file_path);
+        if (state.written.length > 20) state.written.shift();
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 监督者观测失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 审查一次：命中跑偏就注入一句纠正（advisory only，不改任何状态）。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @param {number} turn - 当前回合号（冷却判定用）。
+   * @returns {void}
+   */
+  function reviewForDrift(agent, turn) {
+    try {
+      const options = taskAdvisorOptions();
+      if (options.enabled !== true) return;
+      if (agent === undefined || agent === null) return;
+      if (isDelegatedAgent(agent)) return; // 只审查指挥者本身，永不递归
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined) return;
+      const now = Date.now();
+      const state = advisorStateOf(sessionId);
+      if (!shouldReview({
+        now,
+        lastReviewAt: state.lastReviewAt,
+        callsSinceReview: state.calls,
+        everyMinutes: options.everyMinutes,
+        everyToolCalls: options.everyToolCalls,
+      })) return;
+      state.lastReviewAt = now;
+      state.calls = 0;
+
+      const ledger = getService('commanderLedger');
+      const tasks = ledger !== null && ledger !== undefined && typeof ledger.listTasks === 'function'
+        ? ledger.listTasks(sessionId, { includeEnded: false })
+        : [];
+
+      // 依次尝试各类确定性判据（一次只报最靠前的一条，避免堆叠刷屏）。
+      const findings = [];
+      const repeat = detectRepeatFailure({ recent: state.recent, threshold: options.repeatFailureThreshold });
+      if (repeat !== null) findings.push(repeat);
+      for (const hit of detectWaitCompleted({ tasks, members: readExecutorMembers(agent) })) findings.push(hit);
+      for (const task of tasks) {
+        const creep = detectScopeCreep({ task, written: state.written });
+        if (creep !== null) { findings.push(creep); break; }
+      }
+      for (const task of tasks) {
+        const fake = detectFalseResult({ task });
+        if (fake !== null) { findings.push(fake); break; }
+      }
+      if (findings.length === 0) {
+        ctx.logger?.debug?.('commander-mode: 监督者审查通过（会话 %s）', sessionId);
+        return;
+      }
+      const gate = adviceGate({
+        now,
+        adviceTimes: state.adviceTimes,
+        lastAdviceTurn: state.lastAdviceTurn,
+        turn: Number(turn) || 0,
+        immuneTurns: options.immuneTurns,
+        maxAdvicePerHour: options.maxAdvicePerHour,
+      });
+      if (!gate.allowed) {
+        ctx.logger?.debug?.('commander-mode: 监督者命中但被抑制（%s，会话 %s）', gate.reason, sessionId);
+        return;
+      }
+      const text = renderCorrection(findings[0]);
+      if (text === '') return;
+      if (typeof agent.inject !== 'function') return;
+      agent.inject({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text }],
+        source: { kind: 'dsh-commander-mode', form: 'notice', summary: '任务监督者纠正' },
+      });
+      state.lastAdviceTurn = Number(turn) || 0;
+      state.adviceTimes.push(now);
+      ctx.logger?.warn?.('commander-mode: 监督者注入纠正（会话 %s，%s）', sessionId, findings[0].kind);
+    } catch (error) {
+      // 评审绝不能拖垮主循环。
+      ctx.logger?.debug?.('commander-mode: 监督者审查失败（忽略）：%o', error);
+    }
+  }
+
   /**
    * 1.65.0：把小组长的一次「发消息」当作一次进度回报落进父会话登记册。
    *
@@ -1698,6 +1842,10 @@ export function apply(ctx) {
       if (exec?.name === 'send_message' && agent !== undefined && isDelegatedAgent(agent)) {
         noteLeadHeartbeat(agent);
       }
+      // 1.66.0 任务监督者：只观测指挥者自己的工具调用。
+      if (agent !== undefined && !isDelegatedAgent(agent)) {
+        observeForAdvisor(agent, typeof exec?.name === 'string' ? exec.name : '', exec?.arguments, _result);
+      }
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录计划清单失败：%o', error);
     }
@@ -1713,6 +1861,8 @@ export function apply(ctx) {
       if (payload?.signal?.aborted === true) return;
       // 1.62.0：用户主动停止的回合，收尾提醒（监督器摘要 / 吞吐点名 / 在飞下级 advisory）
       // 一律不注入——用户已经明确要它停，插件再补一句就是"我停了它又动"。
+      // 1.66.0 任务监督者：回合收尾时按触发条件审查一次（命中只注入一句纠正）。
+      reviewForDrift(agent, payload?.turn);
       const stoppingSessionId = sessionIdOf(agent);
       if (stoppingSessionId !== undefined && userStops.isQuiet(stoppingSessionId)) {
         ctx.logger?.debug?.('commander-mode: 用户刚停止（会话 %s），跳过回合收尾提醒', stoppingSessionId);

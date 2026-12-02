@@ -311,7 +311,15 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       escalateOnConflict: true,
       registerSkill: true,
       // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
-      supervisor: {
+      taskAdvisor: {
+      enabled: false,
+      everyMinutes: 20,
+      everyToolCalls: 0,
+      immuneTurns: 3,
+      maxAdvicePerHour: 4,
+      repeatFailureThreshold: 3,
+    },
+    supervisor: {
         enabled: true,
         intervalMs: 30000,
         taskStaleMs: 720000,
@@ -407,6 +415,14 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     confirmPlan: { get: () => false },
     escalateOnConflict: { get: () => false },
     registerSkill: { get: () => false },
+    taskAdvisor: {
+      enabled: false,
+      everyMinutes: 20,
+      everyToolCalls: 0,
+      immuneTurns: 3,
+      maxAdvicePerHour: 4,
+      repeatFailureThreshold: 3,
+    },
     supervisor: { get: () => ({ enabled: false }) },
     autoMigrate: { get: () => false },
     maxTeammates: { get: () => 9 },
@@ -418,6 +434,14 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     confirmPlan: false,
     escalateOnConflict: false,
     registerSkill: false,
+    taskAdvisor: {
+      enabled: false,
+      everyMinutes: 20,
+      everyToolCalls: 0,
+      immuneTurns: 3,
+      maxAdvicePerHour: 4,
+      repeatFailureThreshold: 3,
+    },
     supervisor: {
       enabled: false,
       intervalMs: 30000,
@@ -582,6 +606,14 @@ test('9.0.0 读取器：ledger 可关、stateDir 去空白、阈值有下限', (
     requireMandate: false,
     requireTicket: false,
     stateDir: '  my-ledger.json  ',
+    taskAdvisor: {
+      enabled: false,
+      everyMinutes: 20,
+      everyToolCalls: 0,
+      immuneTurns: 3,
+      maxAdvicePerHour: 4,
+      repeatFailureThreshold: 3,
+    },
     supervisor: { taskStaleMs: 1 },
     maxTasks: 0,
   });
@@ -723,7 +755,7 @@ test('3.1.0 / 7.0.1：resolveConfig 恰好输出 23 个键，且等待/Worker �
   const { options } = resolveConfig({});
   // 9.1.0：并发控制新增 maxActiveTasks / sameAreaParallel（21 → 23）。
   // 1.57.0：回合吞吐新增 minTurnAdvances（23 → 24）；1.58.0：分工新增 maxFanoutPerLead（24 → 25）。
-  assert.equal(Object.keys(options).length, 25);
+  assert.equal(Object.keys(options).length, 26);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');

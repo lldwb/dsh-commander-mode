@@ -427,6 +427,23 @@ attention 摘要里，等用户确认。
 配置：`maxActiveTasks`（默认 4）、`sameAreaParallel`（默认 false；`true` 时允许同区域并行）。
 判据只读登记册，不读文件系统；读不到状态时放行（沿用「宁可漏拦，不可拦死」）。
 
+## 任务监督者（防止任务跑偏）
+
+参考 OpenClaw 的 **Advisor**：一个独立评审层，按**时间**（默认 20 分钟）或**工具调用次数**（默认关）
+审查指挥者是否跑偏，命中就注入**一句**纠正，在正轨上不干预。**advisory only**：不改任务状态、不建单、不取消任何东西。
+
+| 判据（确定性，零模型成本） | 触发条件 |
+|---|---|
+| **重复失败步骤** | 同一「工具 + 关键参数」连续失败 ≥ 3 次 |
+| **等待已完成的工作** | 任务 owner 及其子树全部 inactive，任务仍是 working |
+| **偏离声明范围** | 写入路径落在任务 `writeScopes` 之外 |
+| **虚报工具结果** | 报 `ready` 但没有任何可回查证据 |
+
+有界（与 Advisor 同款约束）：注入后 `immuneTurns`（默认 3）轮冷却、每小时最多 `maxAdvicePerHour`（默认 4）条、
+失败一律静默、只审查指挥者本身（子智能体直接跳过，不递归）。
+**默认关闭**（每次审查多一次判断成本），配置：
+`taskAdvisor: { enabled, everyMinutes, everyToolCalls, immuneTurns, maxAdvicePerHour, repeatFailureThreshold }`。
+
 ## 任务工具与计划授权
 
 把"派活"从一段文本变成**有状态、可审计、可恢复**的任务。三个工具：

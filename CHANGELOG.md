@@ -3,6 +3,37 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.40.0 — 2026-12-02
+
+### 新增组件：任务监督者（参考 OpenClaw 的 Advisor，防跑偏）
+
+**参考对象**：OpenClaw 的 Advisor 插件（用户口中的「小龙虾」）——独立评审员，按时间（默认 20 分钟）
+或工具调用次数（默认关）审查主会话，命中五类跑偏迹象时注入**一句**简短纠正，在正轨上不干预；
+有 immuneTurns 冷却与发射上限，advisory only，不接管工作。
+
+**本实现的取舍：确定性优先（零模型成本）**。把五类里能确定性判定的四类先做掉：
+
+| 判据 | 触发条件 |
+|---|---|
+| 重复失败步骤 | 同一「工具 + 关键参数」连续失败 ≥ `repeatFailureThreshold`（默认 3） |
+| 等待已完成的工作 | 任务 owner 及其子树全 inactive，任务仍 working |
+| 偏离声明范围 | 写入路径落在任务 `writeScopes` 之外 |
+| 虚报工具结果 | 报 `ready` 但没有任何可回查证据 |
+
+**有界**（与 Advisor 同款）：注入后 `immuneTurns`（默认 3）轮冷却、每小时最多 `maxAdvicePerHour`（默认 4）条、
+任何异常静默、只审查指挥者本身（`isDelegatedAgent` 直接跳过，不递归）、不改任务状态。
+
+**配置**（新增顶层键 `taskAdvisor`，默认关闭）：
+`enabled` / `everyMinutes`(20) / `everyToolCalls`(0) / `immuneTurns`(3) / `maxAdvicePerHour`(4) / `repeatFailureThreshold`(3)。
+
+协议新增 `task-advisor` 规则：告知模型「收到纠正就照做，不要反问」，避免把纠正当成噪声。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 957 tests / 957 pass / 0 fail；
+- 新增 `test/task-advisor.test.mjs`（9 条）：四类判据正反例、纠正只有一句且 < 200 字符、
+  触发条件（时间/调用次数）、冷却与每小时配额、工具指纹、默认关闭。
+
 ## 1.39.1 — 2026-12-02
 
 ### 修：小组长发消息不算回报 → 停滞误报刷屏（会话「卡住」的真因）
