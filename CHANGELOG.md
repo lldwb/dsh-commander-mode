@@ -3,6 +3,41 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.74.0 — 2026-12-02
+
+### 修：工单工具被任务板投影**阻塞**——两个调用 10 分钟不返回（这次堵的是我们自己的工具）
+
+**现场**（session-6b630cba，用户问「为什么又堵塞了」）：
+
+| 时间 | 事件 |
+|---|---|
+| 13:34:04 | 同一 step 发出 `commander_ticket_update`（结算 t-1058）+ `commander_ticket_create`（建 t-1059） |
+| 13:34:04 → 13:40:21 | **两个调用都没返回**；回合 584 一直没收尾，用户消息进不来 |
+| 13:40:21 | 用户发来截图（inbox 注入）——这是 6 分钟内唯一的动静 |
+
+**根因**：`lib/ticket-tools.js` 的 `projectTask()` 用 `await bridge.syncProjection(...)`，
+也就是**工单工具在返回前必须等官方共享任务板**（`ensureTask` / `applyStatus` / `applyContent`）。
+而官方 team 服务在大会话上每次操作几十秒到几分钟（上一版实测 `team_task_update` p50 408 秒、max 698 秒）。
+
+这次的慢**不是**官方工具——是插件自己的工具把外部慢操作放在了关键路径上。
+
+**改动**：`projectTask()` 改为**后台异步**（`void ...then(...).catch(...)`），工单工具只做本地账本操作
+（毫秒级）立即返回；投影完成后再回写 `boardTaskId`。取舍理由：
+
+- 登记册是**权威**（本地账本），任务板只是**投影**——晚几秒不影响正确性；
+- 与 `agent.js` 里已有的 `void teamBridge.syncProjection(...)` 保持同一种模式。
+
+两个调用点（`create` / `update`）都去掉了 `await`。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 984 tests / 984 pass / 0 fail；
+- 更新 `test/ticket-tools.test.mjs`：断言"建单**立刻**返回（此时还没投影）"→ 等一拍后台回写
+  `sources.boardTaskId`；投影抛错时建单仍成功；
+- 手工验证（真实 `CommanderLedger` + 假 bridge）：返回时 `board_task_id: null`，100ms 后
+  `sources = {"boardTaskId":"task-5","boardRevision":0,"goalRev":0}`——投影确实在后面完成。
+
+
 ## 1.73.0 — 2026-12-02
 
 ### 修：`reassign` 之外还有两个"遍历子会话树"的慢工具——`session_resume_subagents` 最长 21 分钟

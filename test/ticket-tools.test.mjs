@@ -147,13 +147,19 @@ test('create：写保护时返回 write_protected: true', async () => {
   assert.equal(result.write_protected, true);
 });
 
-test('create：投影成功时任务带上 board_task_id; 投影失败不影响建单', async () => {
+test('create：投影在后台完成（不再阻塞返回）；投影失败不影响建单', async () => {
   const ledger = memoryLedger();
   const working = tools(() => ledger, {
     getTeamBridge: () => ({ syncProjection: async () => ({ taskId: 'task-5', task: { id: 'task-5' } }) }),
   });
   const projected = await working.create.execute({ title: 'T', acceptance: ['a'], scope: ['b'] }, EXEC);
-  assert.equal(projected.task.sources.board_task_id, 'task-5');
+  // 1.74.0：建单**不等投影**（官方 team 服务在大会话上要几十秒到几分钟），
+  // 所以这里先断言"立刻返回了"，再等一拍看后台把 board_task_id 写回来。
+  assert.equal(projected.task.sources.board_task_id, null);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const after = ledger.getTask(projected.task.id, 's-1', { allowMissing: true });
+  // 账本内部字段是驼峰 `boardTaskId`（`taskViews` 才转成 snake_case 给模型看）。
+  assert.equal(after?.sources?.boardTaskId, 'task-5', '后台投影应回写 boardTaskId');
 
   const broken = tools(() => ledger, {
     getTeamBridge: () => ({ syncProjection: async () => { throw new Error('板坏了'); } }),
