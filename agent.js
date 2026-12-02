@@ -358,33 +358,51 @@ export function apply(ctx) {
     isUserQuiet: (sessionId) => userStops.isQuiet(sessionId),
   });
 
-  // 1.67.0：**把执行类工具从指挥者的工具表里摘掉**，而不是只在调用时拒绝。
+  // 1.68.1：执行类工具的**工具表屏蔽**改在「指挥者自己的 agent scope」上做。
+  //
+  // 1.67.0 的第一版把 `ctx.tools.restrict()` 放在本插件（preset 子行）的 ctx 上，那是**整个模式
+  // 共享的 scope**——小组长与子智能体走同一个 preset scope，会被一起摘掉执行工具。
+  // 而小组长/子智能体**必须**能执行（会话 8aa0c69b 里多个 subagent 会话就在调 `ssh_exec`），
+  // 摘掉它们等于把执行通道整个掐死。
+  //
+  // 正确层次：`restrict` 要作用在**单个 agent 的 scope**（运行时报错文案也写明
+  // 「requires a scoped context (agent.ctx)」）。所以改成在 `agent/created` 里对
+  // **非委派 agent（指挥者本人）**调用 `agent.ctx.tools.restrict({ deny })`。
   //
   // 现场（会话 8ec2b056，用户原话）：「我已经确认：我（根会话）有 ssh_* 工具，可以代跑探测。
   // 但按指挥者纪律我不能自己执行——那属于『执行操作』，必须派给小组长。这就形成一个真实矛盾。」
-  //
-  // 根因：`blockedTools` 只在 `tools/pre-execute` 里**拒绝调用**，工具照旧出现在工具表里。
-  // 模型先看到"我有 ssh_*"，再去回忆"我不能用"，于是产生自我矛盾；纪律判断一旦失手就真跑起来了。
-  //
-  // 运行时提供 `ctx.tools.restrict({ deny })`：在 **agent scope** 上屏蔽全局工具，
-  // 工具表里直接看不见（scoped 注册不受影响）。这才是正确的层次。
-  //
-  // 失败时降级到原有 `blockedTools` 执行期拒绝（不裸奔）：restrict 需要 scoped ctx，
-  // 若本行被挂成非 preset 的顶层行就拿不到 scope。
-  try {
-    const deny = Array.isArray(readOptions().blockedTools) ? [...readOptions().blockedTools] : [];
-    const restrict = typeof ctx.tools?.restrict === 'function' ? ctx.tools.restrict.bind(ctx.tools) : undefined;
-    if (deny.length === 0) {
-      ctx.logger?.debug?.('commander-mode: blockedTools 为空，跳过工具表屏蔽');
-    } else if (restrict === undefined) {
-      // 旧运行时没有这个 API，属正常情况（不是错误）：走原有执行期拒绝即可。
-      ctx.logger?.debug?.('commander-mode: 运行时没有 tools.restrict，执行类工具仍会出现在工具表（仅执行期拒绝）');
-    } else {
-      ctx.effect(() => restrict({ deny }), 'commander-mode: 屏蔽执行类工具');
-      ctx.logger?.info?.('commander-mode: 已从工具表屏蔽 %d 个执行类工具（ssh_*/desktop_*/browser_*/写文件等）', deny.length);
+  // 根因是 `blockedTools` 只在 `tools/pre-execute` 拒绝调用、工具照旧出现在工具表里；
+  // 屏蔽到"看不见"才能消掉这个矛盾，但**只能屏蔽指挥者自己**。
+
+  /** 已经屏蔽过的 agent（避免重复 restrict；一个 agent 只挂一次）。 */
+  const restrictedAgents = new WeakSet();
+
+  /**
+   * 把执行类工具从**这一个 agent** 的工具表里摘掉（只对指挥者调用）。
+   *
+   * @param {object} agent - agent 实例（必须带 `ctx`，否则跳过）。
+   * @returns {void}
+   */
+  function restrictExecutorToolsFor(agent) {
+    try {
+      if (agent === undefined || agent === null) return;
+      if (restrictedAgents.has(agent)) return;
+      // 小组长 / 子智能体必须保留执行工具：它们就是干活的。
+      if (isDelegatedAgent(agent)) return;
+      const deny = Array.isArray(readOptions().blockedTools) ? [...readOptions().blockedTools] : [];
+      if (deny.length === 0) return;
+      const scopedTools = agent.ctx?.tools;
+      if (typeof scopedTools?.restrict !== 'function') {
+        // 旧运行时没有这个 API，属正常情况：退回执行期拒绝（blockedTools 仍生效）。
+        ctx.logger?.debug?.('commander-mode: agent.ctx.tools.restrict 不可用，仅执行期拒绝');
+        return;
+      }
+      scopedTools.restrict({ deny });
+      restrictedAgents.add(agent);
+      ctx.logger?.info?.('commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个执行类工具（小组长/子智能体不受影响）', deny.length);
+    } catch (error) {
+      ctx.logger?.warn?.('commander-mode: 工具表屏蔽失败，退回执行期拒绝：%o', error);
     }
-  } catch (error) {
-    ctx.logger?.warn?.('commander-mode: 工具表屏蔽失败，退回执行期拒绝：%o', error);
   }
 
   /**
@@ -1525,7 +1543,12 @@ export function apply(ctx) {
   try {
     const agentsService = getService('agents');
     const liveAgents = agentsService !== undefined && typeof agentsService.list === 'function' ? agentsService.list() : [];
-    for (const live of Array.isArray(liveAgents) ? liveAgents : []) rememberSessionTree(live);
+    for (const live of Array.isArray(liveAgents) ? liveAgents : []) {
+      rememberSessionTree(live);
+      // 1.68.1：插件在会话已存在时才加载（热挂载/重启恢复）时，这些 agent 不会再触发
+      // `agent/created`，所以要在这里补一次同样只对指挥者生效的工具表屏蔽。
+      restrictExecutorToolsFor(live);
+    }
   } catch {
     // fail-open：读不到活 agent 列表时，后续 agent/created 会补上。
   }
@@ -1541,6 +1564,8 @@ export function apply(ctx) {
     try {
       if (agent === undefined || agent === null) return;
       rememberSessionTree(agent);
+      // 1.68.1：只给**指挥者本人**屏蔽执行类工具（小组长/子智能体必须保留执行能力）。
+      restrictExecutorToolsFor(agent);
       // 9.0.0：把**指挥者本人**登记进监督器（被委派 agent 只走执行者看板，不参与任务规则）。
       if (!isDelegatedAgent(agent)) supervisor.track(agent);
       // 修2：会话开场（含被冷唤醒后 resume）主动补投积压的结算通知。

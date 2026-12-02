@@ -3,6 +3,39 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.40.3 — 2026-12-02
+
+### 修：1.40.1 的工具表屏蔽作用域错了——会把小组长的执行能力一起摘掉
+
+**用户提出的问题**：「小组长和小组长的子智能体能不能执行 ssh 工具？不然就不会出现这句话。」
+
+回答是：**必须能**，而且它们确实一直在执行。跨工作区实测（60 个工作区取样）：
+
+| 谁在调 SSH 执行类工具 | 次数 |
+|---|---|
+| 子会话（小组长 / 子智能体） | **3746 次**（分布在 74 个子会话） |
+| 根会话 | 1151 次（多为 standard 模式的根会话，不是指挥者） |
+
+按工具：`ssh_exec=4262` / `ssh_upload=273` / `ssh_download=230` / `ssh_job=131` / `ssh_fetch=1`。
+
+**1.40.1 的错误**：把 `ctx.tools.restrict({ deny })` 放在本插件（preset 子行）的 ctx 上。
+那是**整个模式共享的 scope**——小组长与子智能体走同一个 preset scope（`composeFrom`），
+会被一起摘掉 `ssh_*` / `pwsh` / `write`，等于把整条执行通道掐死。
+
+**证据**：运行时 `tools.restrict()` 的报错文案本身就写明了正确层次——
+「requires a scoped context (agent.ctx): a context-global restriction would mask every agent」。
+
+**修法**：改在 `agent/created`（以及启动时对已存在的 agent 补做）里，对**非委派 agent**
+（指挥者本人）调用 `agent.ctx.tools.restrict({ deny })`；被委派 agent 直接跳过。
+这样指挥者看不见执行工具（矛盾消失），小组长与子智能体照常执行。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 964 tests / 964 pass / 0 fail；
+- 新增 `test/tool-scope.test.mjs`（4 条）：根会话要屏蔽、**小组长与子智能体不屏蔽**、
+  屏蔽清单含 `ssh_deps` 且放行 `ssh_host`、清单非空（空清单会让 restrict 变 no-op）；
+- 跨工作区实测统计（见上表）确认小组长/子智能体是 SSH 执行的主力。
+
 ## 1.40.2 — 2026-12-02
 
 ### 修：并行名额上限 4 → 8（消掉「嘴上说不限、手上压到 4」的自相矛盾）
