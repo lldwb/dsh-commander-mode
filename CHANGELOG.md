@@ -3,6 +3,53 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.73.0 — 2026-12-02
+
+### 修：`reassign` 之外还有两个"遍历子会话树"的慢工具——`session_resume_subagents` 最长 21 分钟
+
+用户反馈「现在还是慢」。按最近 4 小时窗口重测两条会话（**只统计窗口内**，排除跨空闲的假耗时）：
+
+**8ec2b056**（16 回合 / 1229 事件）：
+
+| 工具 | 次数 | p50 | max |
+|---|---|---|---|
+| `team_task_update`（reassign） | 11 | **408s** | 698s |
+| `commander_ticket_update` | 31 | 0.1s | 458s |
+| `list_agents` | 3 | 165s | 314s |
+| `session_resume_subagents` | 3 | 162s | 212s |
+
+**6b630cba**（11 回合 / 920 事件）：
+
+| 工具 | 次数 | p50 | max |
+|---|---|---|---|
+| `session_resume_subagents` | 9 | **530s** | **1279s（21 分钟）** |
+| `list_agents` | 3 | 518s | 694s |
+| `team_task_update` | 10 | 63s | 505s |
+
+**共同病根**：这些工具都要遍历子会话目录 / 观察父会话（`sessionQuery.observeSession`）。
+父会话 4.7 万事件、100+ 子会话时就是分钟级；跑的时候用户的「进度如何？」完全进不来。
+1.72.0 只拦了 `team_task_update reassign`，`session_resume_subagents` 与 `list_agents` 仍在慢路径上。
+
+**改动**：
+
+1. **拒绝指挥者的 `session_resume_subagents`**（小组长/子智能体仍放行）：改走
+   「看 Resume Brief 的失联点名 → `subagent` 建人 + `send_message` 派活 → `commander_ticket_update` 记 owner」。
+   重启后的恢复本来就走这条，不需要先把旧会话「捞回来」。
+2. **协议收紧 `no-idle-polling`**：明确「成员状态先看运行时上下文的成员快照与任务行」，
+   并写明 `list_agents` 在大会话上的实测代价（p50 三分多钟到八分半、最长 11 分钟）。
+
+### 另一个「慢」源（本版未改，如实记录）
+
+同一窗口里还有大量**模型侧**空等：8ec2b056 有 **20 次** `pi-ai stream idle timeout after 300000ms`，
+6b630cba 有 **14 次**——每次是 300 秒纯等待。这不是插件能修的：它发生在 provider 侧不吐 token 时。
+按 300 秒 × 34 次算，两条会话在这 4 小时里有**约 170 分钟**耗在这种空等上。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 984 tests / 984 pass / 0 fail；
+- 新增 `test/slow-tree-walk-tools.test.mjs`（3 条）：指挥者被拒、小组长放行、其它工具不受影响。
+
+
 ## 1.42.1 — 2026-12-02
 
 ### 修：指挥官"卡住"——`team_task_update reassign` 会解析整棵子会话树，慢到分钟级

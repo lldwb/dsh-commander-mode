@@ -2288,6 +2288,35 @@ export function apply(ctx) {
         }
       }
 
+      // 1.73.0：**禁止指挥者用 `session_resume_subagents`**（与 1.72.0 的 reassign 同一个病根）。
+      //
+      // 实测（2026-12-02，两个会话最近 4 小时窗口）：
+      // - 8ec2b056：`team_task_update`（reassign）p50 **408 秒**、max 698 秒；
+      // - 6b630cba：`session_resume_subagents` p50 **530 秒**、max **1279 秒**（21 分钟），
+      //   `list_agents` p50 518 秒。
+      //
+      // 这几个工具的共同点：都要**遍历子会话目录 / 观察父会话**（`observeSession`）。
+      // 父会话 4.7 万事件、100+ 子会话时就是分钟级，而它跑的时候用户什么都发不进来。
+      //
+      // 指挥者不需要它：冷掉的小组长应由 `subagent` 重新建人 + `send_message` 派活
+      // （1.70.0 起登记册记了 owner 的 sessionId，重启后 Resume Brief 能确定性点名失联）。
+      if (toolName === 'session_resume_subagents' && !isDelegatedAgent(exec?.agent)) {
+        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 session_resume_subagents（遍历子会话树，实测最长 21 分钟）');
+        return {
+          kind: 'deny',
+          reason: [
+            '**不要用 `session_resume_subagents`**：它要遍历整棵子会话树（`observeSession`），',
+            '大会话上一次 **530 秒中位、最长 1279 秒**——跑的时候你的回合发不出任何东西。',
+            '',
+            '改用这条：',
+            '1）看登记册的 Resume Brief 与任务行——owner 若标了「已失联」，说明那个会话确实没了；',
+            '2）`subagent` 建一个新小组长（或复用已 alive 的），`send_message` 派活，任务书首行带 `[ticket:<id>]`；',
+            '3）`commander_ticket_update` 把新 owner 记上。',
+            '重启后的恢复本来就走这条，不需要先把旧会话「捞回来」。',
+          ].join('\n'),
+        };
+      }
+
       const waitDecision = evaluateWaitForbidden({ name: toolName });
       if (waitDecision !== undefined) {
         ctx.logger?.info?.('commander-mode: 拒绝 wait_agent（禁止等待，无开关，整条链生效）');
