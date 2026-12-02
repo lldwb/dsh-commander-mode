@@ -1625,6 +1625,39 @@ export function apply(ctx) {
     }
   });
 
+  /**
+   * 1.65.0：把小组长的一次「发消息」当作一次进度回报落进父会话登记册。
+   *
+   * 只更新 `assignment.lastReportAt` 与 `report='progress'`（若原本为空），
+   * **不动状态**：什么时候 done 仍由小组长自己用 `commander_ticket_update` 决定。
+   *
+   * @param {object} agent - 发出消息的 agent（小组长 / 子智能体）。
+   * @returns {void}
+   */
+  function noteLeadHeartbeat(agent) {
+    try {
+      const ledger = getService('commanderLedger');
+      if (ledger === null || ledger === undefined || typeof ledger.recordReport !== 'function') return;
+      const name = typeof agent?.name === 'string' ? agent.name : '';
+      const parentSession = String(agent?.session?.requestHeader?.()?.parentSession ?? '');
+      if (name === '' || parentSession === '') return;
+      const tasks = typeof ledger.listTasks === 'function' ? ledger.listTasks(parentSession, { includeEnded: false }) : [];
+      for (const task of tasks) {
+        if (task?.state !== 'working') continue;
+        if (task?.owner?.name !== name) continue;
+        if (task?.assignment?.report === 'ready') continue;
+        ledger.recordReport(task.id, parentSession, {
+          report: 'progress',
+          summary: '（小组长发来消息，自动记为一次进度回报）',
+        });
+        ctx.logger?.debug?.('commander-mode: 已把 %s 的消息记为一次进度回报（%s）', name, task.id);
+        return;
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 记录小组长心跳失败（忽略）：%o', error);
+    }
+  }
+
   // 计划清单只在 `todo_write` 成功之后才算更新（整表替换语义）。记它的作用有两个：
   // ① 判断"任务结算之后计划清单有没有更新过"；② 看板里给出清单的完成进度。
   ctx.on('tools/post-execute', (exec, _result, next) => {
@@ -1651,6 +1684,19 @@ export function apply(ctx) {
       }
       if (exec?.name === 'todo_write' && agent !== undefined && !isDelegatedAgent(agent)) {
         supervisor.noteTodoWrite({ agent, args: exec.arguments });
+      }
+      // 1.65.0：**把「小组长发消息」也算一次进度回报**。
+      //
+      // 现场（Boardmate 会话）：小组长 round6-run 每 10 分钟发一次心跳消息给指挥官，
+      // 但登记册里 t-1012 的 `last_report_at` 一直是 null —— 因为心跳走的是 `send_message`，
+      // 没调 `commander_ticket_update`。于是停滞规则每轮都判它停滞，
+      // 一次会话注入了 **1708 条**「已派发但超过 N 分钟没有新动静」，刷屏、污染上下文、
+      // 把指挥官反复推向同一张单（最后甚至卡在模型请求超时上）。
+      //
+      // 修法：小组长成功发出消息 = 它确实产生了新进展，替它落一次 progress 回报。
+      // 不要求它多调一个工具，也不改变状态机（仍由它自己决定何时 ready/done）。
+      if (exec?.name === 'send_message' && agent !== undefined && isDelegatedAgent(agent)) {
+        noteLeadHeartbeat(agent);
       }
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录计划清单失败：%o', error);

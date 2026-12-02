@@ -3,6 +3,36 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.39.1 — 2026-12-02
+
+### 修：小组长发消息不算回报 → 停滞误报刷屏（会话「卡住」的真因）
+
+**排查结论**（会话 `6b630cba`，28,226 事件）：**不是 `commander_ticket_update` 卡住**——
+263 次调用全部有结果、零悬挂。真正的链条是：
+
+1. 小组长 `round6-run` 每 10 分钟发心跳消息给指挥官，但走的是 `send_message`，
+   **没有调 `commander_ticket_update`**；
+2. 于是登记册里 `t-1012` 的 `last_report_at` **一直是 null**（`report: null`、`attempts: 10`）；
+3. 停滞判定每轮都成立，`ledger.attention()` 每轮都重新算出这条「已派发但超过 12 分钟没有新动静」——
+   整段会话共出现 **1708 次**，持续污染上下文；
+4. 指挥官被反复推向同一张单（reasoning 里写着 "attention keeps firing about t-1012"），
+   而同期模型请求在超时（`pi-ai stream idle timeout after 300000ms`，全库 64 次），
+   最后的 turn 545 发完请求就没有返回 → 表面上像"卡在某个工具上"。
+
+**改动**：
+
+- **小组长发消息即视为一次进度回报**：在 `tools/post-execute` 里，被委派 agent 成功调用
+  `send_message` 后，自动把它名下 `working` 任务的 `assignment.lastReportAt` 更新为当前时间、
+  `report` 从 null 变 `progress`（**不动状态**：什么时候 ready/done 仍由它自己决定；
+  已 `ready` 的不降级、终态不动）。这样心跳不必强迫小组长多调一个工具。
+- **attention 文案区分两种停滞**：「已派发但从未回报过」vs「上次回报在 N 分钟前」，
+  前者先确认任务是否真的派出去了，后者才是催办/换人——两者的下一步动作本来就不同。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 948 tests / 948 pass / 0 fail；
+- 新增 3 条用例：心跳命中名下 working 任务、终态与已 ready 不被降级、owner 不匹配不猜。
+
 ## 1.39.0 — 2026-12-02
 
 ### 新增：进度心跳——指挥官不再靠读文件/查 git 猜进度
