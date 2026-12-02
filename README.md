@@ -422,9 +422,9 @@ attention 摘要里，等用户确认。
 |---|---|
 | **同区域并行** | 新任务的写作用域与一张 `working` 任务有足够深的公共目录前缀（默认 ≥2 段）→ 拒绝；给出三条出路：先收口旧任务 / 用 `supersedes` 显式接管 / 把 scope 收窄到独立子目录 |
 | **换人** | `commander_ticket_create` 传 `supersedes: "t-旧"`：新任务创建后旧任务标 `cancelled`（`reason=superseded`）；仍要先 `send_message` 让旧 owner 停手 |
-| **活跃上限** | 本会话 `working` 任务数达 `maxActiveTasks`（默认 4）→ 拒绝派发，先收敛再派 |
+| **活跃上限** | 本会话 `working` 任务数达 `maxActiveTasks`（默认 **8**，与宿主 `subagent.maxActiveSubagents` 默认一致）→ 拒绝派发，先收敛再派；`0` = 不限 |
 
-配置：`maxActiveTasks`（默认 4）、`sameAreaParallel`（默认 false；`true` 时允许同区域并行）。
+配置：`maxActiveTasks`（默认 **8**、`0` = 不限）、`sameAreaParallel`（默认 false；`true` 时允许同区域并行）。
 判据只读登记册，不读文件系统；读不到状态时放行（沿用「宁可漏拦，不可拦死」）。
 
 ## 任务监督者（防止任务跑偏）
