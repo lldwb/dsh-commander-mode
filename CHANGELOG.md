@@ -3,6 +3,35 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.40.1 — 2026-12-02
+
+### 修：执行类工具从指挥者**工具表里摘掉**（不再只在对调用时拒绝）
+
+**现场**（会话 `8ec2b056`，用户原话）：
+
+> 「我已经确认：我（根会话）有 ssh_* 工具，可以代跑探测。但按指挥者纪律我不能自己执行
+> —— 那属于『执行操作』，必须派给小组长。这就形成一个真实矛盾。」
+
+**根因**：`blockedTools` 只在 `tools/pre-execute` 里**拒绝调用**，工具照旧出现在指挥者的工具表里。
+于是模型先看到「我有 `ssh_*` / `pwsh` / `write`」，再去回忆「我不能用」——自我矛盾由此产生；
+而纪律判断一旦失手（长会话里很常见），它就真的自己跑起来了。
+
+**修法**：改用运行时提供的 `ctx.tools.restrict({ deny })`——在 **agent scope** 上屏蔽全局工具，
+工具表里直接看不见（scoped 注册不受影响）。已确认当前安装的运行时确实暴露该方法
+（`dsh-tools/lib/index.js` 的 `restrict(filter)`，且要求 scoped context）。
+
+- 屏蔽清单 = `blockedTools`（默认含 `write`/`edit`/`pwsh`/`bash`/`ssh_*`/`desktop_*`/`browser_*` 等）；
+- **补上漏掉的 `ssh_deps`**（`dsh-ssh` 0.6.0 新增的依赖安装工具，会下载 + 上传 + 远端装包）；
+- 降级：运行时没有 `restrict`（旧版）或本行被挂成非 preset 顶层行时，退回原有执行期拒绝并记 debug；
+- `ssh_host` 仍放行（只读侦察：看连通性/平台），但 `ssh_exec`/`ssh_job`/`ssh_upload`/`ssh_download`/`ssh_fetch`/`ssh_deps` 全部摘掉。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 956 tests / 956 pass / 0 fail；
+- 新增 `test/execution-boundary.test.mjs`：默认清单覆盖全部 SSH 执行类工具（含 `ssh_deps`）、
+  `ssh_host` 不拦、写/本机执行/桌面/浏览器同样在清单里、`taskAdvisor` 默认关闭且非布尔值不会开启；
+- 运行时能力核对：`dsh-tools` 里 `restrict(filter)` 存在且要求 scoped context（读 app.asar 确认）。
+
 ## 1.40.0 — 2026-12-02
 
 ### 新增组件：任务监督者（参考 OpenClaw 的 Advisor，防跑偏）

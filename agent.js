@@ -358,6 +358,35 @@ export function apply(ctx) {
     isUserQuiet: (sessionId) => userStops.isQuiet(sessionId),
   });
 
+  // 1.67.0：**把执行类工具从指挥者的工具表里摘掉**，而不是只在调用时拒绝。
+  //
+  // 现场（会话 8ec2b056，用户原话）：「我已经确认：我（根会话）有 ssh_* 工具，可以代跑探测。
+  // 但按指挥者纪律我不能自己执行——那属于『执行操作』，必须派给小组长。这就形成一个真实矛盾。」
+  //
+  // 根因：`blockedTools` 只在 `tools/pre-execute` 里**拒绝调用**，工具照旧出现在工具表里。
+  // 模型先看到"我有 ssh_*"，再去回忆"我不能用"，于是产生自我矛盾；纪律判断一旦失手就真跑起来了。
+  //
+  // 运行时提供 `ctx.tools.restrict({ deny })`：在 **agent scope** 上屏蔽全局工具，
+  // 工具表里直接看不见（scoped 注册不受影响）。这才是正确的层次。
+  //
+  // 失败时降级到原有 `blockedTools` 执行期拒绝（不裸奔）：restrict 需要 scoped ctx，
+  // 若本行被挂成非 preset 的顶层行就拿不到 scope。
+  try {
+    const deny = Array.isArray(readOptions().blockedTools) ? [...readOptions().blockedTools] : [];
+    const restrict = typeof ctx.tools?.restrict === 'function' ? ctx.tools.restrict.bind(ctx.tools) : undefined;
+    if (deny.length === 0) {
+      ctx.logger?.debug?.('commander-mode: blockedTools 为空，跳过工具表屏蔽');
+    } else if (restrict === undefined) {
+      // 旧运行时没有这个 API，属正常情况（不是错误）：走原有执行期拒绝即可。
+      ctx.logger?.debug?.('commander-mode: 运行时没有 tools.restrict，执行类工具仍会出现在工具表（仅执行期拒绝）');
+    } else {
+      ctx.effect(() => restrict({ deny }), 'commander-mode: 屏蔽执行类工具');
+      ctx.logger?.info?.('commander-mode: 已从工具表屏蔽 %d 个执行类工具（ssh_*/desktop_*/browser_*/写文件等）', deny.length);
+    }
+  } catch (error) {
+    ctx.logger?.warn?.('commander-mode: 工具表屏蔽失败，退回执行期拒绝：%o', error);
+  }
+
   /**
    * 被跟踪的会话（只用于**被委派 agent** 的通知补投；指挥官由监督器负责）。
    *
