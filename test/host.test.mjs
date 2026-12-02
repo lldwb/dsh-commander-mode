@@ -189,7 +189,7 @@ test('配置行不注册任何工具（能力泄漏会污染别的模式）', ()
   assert.doesNotThrow(() => apply(ctx, configWith()));
   // 7.0.0：Worker Session 通道下线（用户硬要求「连 Worker Session 一起禁」），
   // 配置行不再提供 commanderWorkers 服务（workerSessions 恒 false）。
-  assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderLedger']);
+  assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderCompaction', 'commanderLedger']);
   // 9.0.0：账本服务暴露任务登记册 API（旧的 createTicket 已删除）。
   assert.equal(typeof record.services.commanderLedger.createTask, 'function');
   assert.equal(typeof record.services.commanderLedger.listTasks, 'function');
@@ -212,7 +212,7 @@ test('0.6.0 账本服务：默认载入，文件跟随配置的 stateDir', () =>
 test('0.6.0 ledger:false 时不提供账本服务（降级到 0.5.0）', () => {
   const { ctx, record } = makeCtx();
   assert.doesNotThrow(() => apply(ctx, configWith([], { ledger: false })));
-  assert.deepEqual(Object.keys(record.services), ['commanderSettings']);
+  assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderCompaction']);
 });
 
 test('7.0.1：workerSessions:true 不再提供 commanderWorkers（实现已删除）', () => {

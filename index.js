@@ -41,6 +41,7 @@ import { CommanderEventInbox, EVENTS_SERVICE_NAME } from './lib/event-inbox.js';
 import { autoMigrateLedger } from './lib/ledger-migrate.js';
 import { resolveLedgerFile } from './lib/ledger.js';
 import { CommanderLedger, LEDGER_SERVICE_NAME } from './lib/ledger-service.js';
+import { COMMANDER_COMPACTION_SERVICE, createCompactionPolicyService } from './lib/compaction-policy.js';
 import { hidePresetsFromCatalog, isSpecialistPresetId } from './lib/preset-catalog.js';
 import { provideSettings } from './lib/settings-service.js';
 import { installForcedTeamMode } from './lib/team-mode.js';
@@ -72,6 +73,18 @@ export const inject = [];
 export function apply(ctx, config) {
   // ① 发布配置服务：模式行靠它读 option / 名册，并订阅 volatile 变化。
   provideSettings(ctx, config);
+
+  // ①.0 指挥链分层压缩策略（1.61.0）：给 `dsh-session-enhance` 用。
+  //
+  // 三层在同一时刻关心的上下文完全不同——指挥官要留任务清单与待决问题、小组长要留任务书与
+  // 文件路径、子智能体要留最近工作现场；用一套阈值与摘要口径会让两头都吃亏。
+  // 这是一个**可选**的跨插件服务：会话增强拿不到时用自己的默认值，两边互不依赖也能工作。
+  try {
+    ctx.provide(COMMANDER_COMPACTION_SERVICE, createCompactionPolicyService());
+    ctx.logger?.info?.('commander-mode: 分层压缩策略服务已提供（commanderCompaction）');
+  } catch (error) {
+    ctx.logger?.warn?.('commander-mode: 分层压缩策略服务注册失败（不影响模式本身）：%o', error);
+  }
 
   // 加载期选项（名册之外的字段；名册随设置页实时变化，由 settings 服务提供）。
   const options = resolveConfig(config).options;
