@@ -140,6 +140,7 @@ import {
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
+import { liveSessionsByName, planOwnerBackfill } from './lib/owner-backfill.js';
 import {
   DEFAULT_TASK_ADVISOR,
   adviceGate,
@@ -1568,6 +1569,8 @@ export function apply(ctx) {
       restrictExecutorToolsFor(agent);
       // 1.70.0：把新建小组长的 sessionId 写进工单 owner——重启后才有"谁是活的"的确定性依据。
       bindOwnerSession(agent);
+      // 1.71.0：指挥者一就绪就回填历史任务的 owner 会话（老账本 owner.sessionId 全是 null）。
+      if (!isDelegatedAgent(agent)) backfillOwnerSessions(agent);
       // 9.0.0：把**指挥者本人**登记进监督器（被委派 agent 只走执行者看板，不参与任务规则）。
       if (!isDelegatedAgent(agent)) supervisor.track(agent);
       // 修2：会话开场（含被冷唤醒后 resume）主动补投积压的结算通知。
@@ -1822,6 +1825,58 @@ export function apply(ctx) {
     } catch (error) {
       // 评审绝不能拖垮主循环。
       ctx.logger?.debug?.('commander-mode: 监督者审查失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 1.71.0：**自动回填**历史任务的 owner 会话（升级前的老账本 owner.sessionId 全是 null）。
+   *
+   * 规则见 `lib/owner-backfill.js`：能对上活 agent 就绑 sessionId（acting: 新单立刻受益），
+   * 观察过现场但对不上就标 `alive: false`（让 Resume Brief 能点名失联）；
+   * 读不到活 agent 列表时**什么都不做**（不猜）。
+   *
+   * 每个会话只跑一次（`backfilledSessions`），避免每轮重复落盘。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @returns {void}
+   */
+  function backfillOwnerSessions(agent) {
+    try {
+      if (agent === undefined || agent === null) return;
+      if (isDelegatedAgent(agent)) return;
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined || sessionId === '') return;
+      const ledger = getService('commanderLedger');
+      if (ledger === null || ledger === undefined || typeof ledger.listTasks !== 'function') return;
+      const agentsService = getService('agents');
+      const liveAgents = agentsService !== undefined && typeof agentsService.list === 'function' ? agentsService.list() : undefined;
+      if (!Array.isArray(liveAgents)) return; // 看不到现场 → 不猜
+      const tasks = ledger.listTasks(sessionId, { includeEnded: false });
+      const liveSessions = new Set();
+      for (const live of liveAgents) {
+        const id = String(live?.session?.id ?? '');
+        if (id !== '') liveSessions.add(id);
+      }
+      const plan = planOwnerBackfill({
+        tasks,
+        liveByName: liveSessionsByName(liveAgents),
+        liveSessions,
+        observed: true,
+      });
+      if (plan.patches.length === 0) return;
+      for (const patch of plan.patches) {
+        try {
+          ledger.setOwner(patch.taskId, sessionId, patch.owner);
+        } catch { /* 单条失败不影响其它 */ }
+      }
+      ctx.logger?.info?.(
+        'commander-mode: owner 会话回填完成（绑定 %d / 标失联 %d / 跳过 %d）',
+        plan.bound,
+        plan.markedLost,
+        plan.skipped,
+      );
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: owner 会话回填失败（忽略）：%o', error);
     }
   }
 
