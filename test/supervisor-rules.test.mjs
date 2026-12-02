@@ -111,7 +111,9 @@ test('规则 1 task-stale：working 超过阈值 → wake，点名 owner 与空�
   assert.deepEqual(actions[0].taskIds, ['t-1']);
   assert.ok(actions[0].text.includes('30 分钟'), actions[0].text);
   assert.ok(actions[0].text.includes('export-lead'), actions[0].text);
-  assert.ok(actions[0].text.includes('send_message'), actions[0].text);
+  // 1.64.0：夹具已回报过（report='progress'）→ 走心跳文案：要求它回报，而不是让指挥官催办/自查。
+  assert.ok(actions[0].text.includes('commander_ticket_update'), actions[0].text);
+  assert.ok(actions[0].text.includes('心跳'), actions[0].text);
 });
 
 test('规则 1：没到阈值 / level 不对 / legacy 任务都不触发', () => {
@@ -561,7 +563,7 @@ test('1.59.0：只派过一次、没有任何回报、静默超过 leadSilentMs 
   assert.ok(!action.text.includes('定向催办'), '单回合静默不该再让人去催');
 });
 
-test('1.59.0：有 progress 回报的线即使静默也只按普通停滞处理（继续催办语义）', () => {
+test('1.64.0：有 progress 回报的线静默 → 按心跳超时处理（要求回报，不再是催办）', () => {
   const task = makeTask({
     assignment: { ...makeTask().assignment, report: 'progress', attempts: 1, lastActivityAt: NOW - 20 * MIN },
   });
@@ -569,5 +571,6 @@ test('1.59.0：有 progress 回报的线即使静默也只按普通停滞处理�
   const [action] = actionsOf(result, 'task-stale');
   assert.ok(action !== undefined);
   assert.ok(!action.text.includes('单回合静默'), action.text);
-  assert.ok(action.text.includes('催办'), action.text);
+  assert.ok(action.text.includes('心跳'), action.text);
+  assert.ok(action.text.includes('commander_ticket_update'), action.text);
 });
