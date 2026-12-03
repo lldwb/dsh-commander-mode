@@ -1665,6 +1665,46 @@ export function apply(ctx) {
   }
 
   /**
+   * 1.81.0：把**缓存的小组长清单**渲染成一段可读文本（毫秒级，不遍历树）。
+   *
+   * 用户 2026-12-03 的要求：「能不能只看小组长」——这是对的：指挥者真正要的是
+   * **直接下级（L1 小组长）**，不是 325 个后代节点；而 `list_agents` 慢就因为它是全树遍历。
+   *
+   * 数据来源：`teamMembers` 快照（`refreshTeamMembers` 后台刷新，15 秒 TTL）。它内部虽然调
+   * `listDescendants`，但**刷新在后台、不阻塞本轮**；这里只读已有快照。快照没就绪时如实
+   * 说「正在刷新」，而不是假装没有下级。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @param {{ limit?: number }} [options] - 最多列几条（默认 40）。
+   * @returns {string} 渲染文本。
+   */
+  const renderLeadSnapshot = (agent, { limit = 40 } = {}) => {
+    try {
+      const snapshot = teamMembers.get(agent);
+      const members = Array.isArray(snapshot?.members) ? snapshot.members : [];
+      if (snapshot === undefined || members.length === 0) {
+        return '（小组长快照还在后台刷新，下一次调用就能看到；先按登记册推进。）';
+      }
+      const leads = members.filter((row) => row !== null && typeof row === 'object' && (row.depth ?? 1) === 1);
+      if (leads.length === 0) return '（当前没有直接下级小组长。）';
+      const running = leads.filter((row) => row.status === 'running');
+      const lines = [
+        `直接下级小组长 **${leads.length} 个**（running ${running.length} / inactive ${leads.length - running.length}）`,
+      ];
+      for (const row of leads.slice(0, limit)) {
+        lines.push(`- \`${row.name}\` — ${row.status === 'running' ? 'running' : 'inactive'}`);
+      }
+      if (leads.length > limit) lines.push(`- …还有 ${leads.length - limit} 个`);
+      const ageSeconds = typeof snapshot.at === 'number' ? Math.round((Date.now() - snapshot.at) / 1000) : null;
+      if (ageSeconds !== null) lines.push(`（快照 ${ageSeconds} 秒前刷新；后台每 15 秒更新）`);
+      return lines.join('\n');
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 渲染小组长快照失败：%o', error);
+      return '（小组长快照读不到；用 `commander_tickets` 看任务 owner 状态。）';
+    }
+  };
+
+  /**
    * 1.77.0：收集用户原话 → 检测「反复提醒」→ 提示归纳成规范文件。
    *
    * 用户要求：「规范、要求、规则之类的也需要落盘，并且自己总结归纳一些规范，尤其是出现用户
@@ -2461,19 +2501,22 @@ export function apply(ctx) {
       // - Resume Brief 会点名失联 owner；
       // - `send_message` 本身就是投递（成功即说明那个小组长可达）。
       if (toolName === 'list_agents' && !isDelegatedAgent(exec?.agent)) {
-        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 list_agents（遍历整棵子代理树，实测 p50 518 秒）');
+        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 list_agents（遍历整棵子代理树，实测 p50 518 秒）；改为附上小组长快照');
         return {
           kind: 'deny',
           reason: [
             '**不要用 `list_agents`**：它要遍历整棵子代理树，大会话上 **p50 518 秒**、',
             '而且子代理越多越慢（本会话建过 325 个）——跑的时候你的回合发不出任何东西。',
             '',
-            '改用这三条（都在毫秒级）：',
-            '1）`commander_tickets {}` —— 每张单的 owner / 状态 / 是否失联，这就是你要的名册视图；',
+            '### 你要的信息在这里（缓存快照，毫秒级）',
+            renderLeadSnapshot(exec?.agent),
+            '',
+            '### 需要更多时用这三条',
+            '1）`commander_tickets {}` —— 每张单的 owner / 状态 / 是否失联，这是权威视图；',
             '2）`send_message` 直接派活或问一句 —— 投递成功本身就证明那个小组长可达；',
             '3）`subagent` 建新小组长（缺人时），任务书首行带 `[ticket:<id>]`。',
             '',
-            '判断「谁在跑」不要靠枚举：任务状态是权威，agent 状态只是它的投影。',
+            '判断「谁在跑」不要靠枚举：**任务状态是权威，agent 状态只是它的投影**。',
           ].join('\n'),
         };
       }
