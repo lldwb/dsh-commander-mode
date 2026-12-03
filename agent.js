@@ -1631,7 +1631,22 @@ export function apply(ctx) {
   async function ensureTeamMode(agent) {
     try {
       if (agent === undefined || agent === null) return;
-      if (isDelegatedAgent(agent)) return;
+      // 1.78.1：**这里不能用 isDelegatedAgent**——它在「拿不到 header」时返回 true（当作子级放行），
+      // 而 agent/created 那一刻 agent.session.header 可能还没就绪，于是指挥者被判成子级、
+      // Team 永远不被开启。这正是 1.78.0 在真实会话里没生效的根因（重启后 subagent 仍报
+      // 「还没有共享任务板投影（插件已尝试自动补建，未成功）」）。
+      // 改用运行时方法 requestHeader()；**读不到时按指挥者处理**（宁可多开一次，也不要漏开）。
+      let delegated = false;
+      try {
+        const header = typeof agent.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined;
+        const parent = header?.parentSession;
+        delegated = (parent !== undefined && parent !== null && parent !== '')
+          || header?.origin === 'subagent'
+          || (typeof header?.delegationDepth === 'number' && header.delegationDepth > 0);
+      } catch {
+        delegated = false;
+      }
+      if (delegated) return;
       const teams = getService('agentTeams');
       if (teams === null || teams === undefined || typeof teams.setEnabled !== 'function') return;
       let enabled;
@@ -1644,7 +1659,8 @@ export function apply(ctx) {
       await teams.setEnabled(agent, true);
       ctx.logger?.info?.('commander-mode: 已为指挥者开启 Team 模式（共享任务板投影需要它）');
     } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 开启 Team 模式失败（忽略）：%o', error);
+      // 投影补建完全依赖 Team 开启，这里不能再静默。
+      ctx.logger?.warn?.('commander-mode: 开启 Team 模式失败（共享任务板投影将不可用）：%o', error);
     }
   }
 
@@ -2516,8 +2532,20 @@ export function apply(ctx) {
           ensureTeamTask: async (gateAgent, gateTicket) => {
             try {
               const projected = await teamBridge.createProjection(gateAgent, gateTicket);
-              return projected?.taskId;
-            } catch {
+              if (projected?.taskId !== undefined) return projected.taskId;
+              // 1.78.1 自愈：**补建失败时先补开 Team 模式，再重试一次**。
+              //
+              // 为什么需要：`agent/created` 只对**新建** agent 触发，已有的长会话（如 8ec2b056）
+              // 不会重放它——所以修好判据后，老会话仍然开不了 Team、投影仍然建不出来。
+              // 这里在真正需要投影的那一刻懒修复：开 Team → 立刻重试补建。
+              await ensureTeamMode(gateAgent);
+              const retried = await teamBridge.createProjection(gateAgent, gateTicket);
+              if (retried?.taskId !== undefined) {
+                ctx.logger?.info?.('commander-mode: 补开 Team 模式后投影补建成功（%s）', gateTicket?.id ?? '?');
+              }
+              return retried?.taskId;
+            } catch (error) {
+              ctx.logger?.warn?.('commander-mode: 任务板投影补建失败：%o', error);
               return undefined;
             }
           },
