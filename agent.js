@@ -138,6 +138,7 @@ import {
 // 7.26.0：同一个模式行被两个 preset 复用（指挥者 / 指挥者 · CC 模式），
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
+import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
@@ -1265,6 +1266,31 @@ export function apply(ctx) {
         ? 'specialist'
         : classifyDelegation(toolName) === 'team' ? 'team' : 'one-shot';
       ledger.recordAssignment(ticketId, sessionId, { channel, toolName });
+      // 1.83.0：**派发即认主**——把 owner 记到这次派发的目标执行者名下。
+      //
+      // 现场（session-3ddd97d9）：「登记册的 stalled 根因是 owner 一直是 lead（我），
+      // 而指挥官不能报进度、小组长又没有记账工具」。真实链路是：
+      // - 用 `subagent` 新建小组长 → `bindOwnerSession` 会补 sessionId，但那是**子 agent 创建后**
+      //   按名字匹配，任务上若没有对应的 ref/owner 名就匹配不上；
+      // - 用 `send_message` 续做已有小组长 → **完全不会绑 owner**，owner 停在默认的 `lead`；
+      // 于是 owner 永远是"lead"，而 lead 按协议不报进度 → 停滞判据 100% 成立 → 每回合误报。
+      //
+      // 这里在**派发那一刻**就把目标名字写进 owner（`dispatchTargetOf` 取 `agent` / `name` 参数）。
+      // sessionId 仍交给 `bindOwnerSession` 在小组长真正创建后补，避免把不存在的会话写进账本。
+      try {
+        const target = dispatchTargetOf(exec);
+        if (target !== '' && !GENERIC_OWNER_NAMES.has(target.toLowerCase())) {
+          const record = typeof ledger.getTask === 'function' ? ledger.getTask(ticketId, sessionId, { allowMissing: true }) : null;
+          const currentOwner = typeof record?.owner?.name === 'string' ? record.owner.name.trim() : '';
+          if (currentOwner !== target) {
+            ledger.setOwner(ticketId, sessionId, { sessionId: null, name: target, alive: null });
+            ctx.logger?.debug?.('commander-mode: 派发即认主：%s → owner=%s', ticketId, target);
+          }
+        }
+      } catch (error) {
+        // 认主失败不影响派发本身（门禁已单独校验过）。
+        ctx.logger?.debug?.('commander-mode: 派发时写 owner 失败（忽略）：%o', error);
+      }
       // 1.2.0 B：工单进入"已派发"状态后同步投影（板上能看到它在跑）。
       syncTaskMirror(agent, ticketId);
     } catch (error) {
@@ -2516,8 +2542,12 @@ export function apply(ctx) {
               '期间你的回合发不出任何东西，用户看到的只是「卡住」。',
               '',
               '改用这条（写入是 O(1)，不解析子会话树）：',
-              '1）`commander_ticket_update` 把新 owner 记到任务上（插件的任务登记册）；',
-              '2）`send_message` 通知新 owner 接手（任务书首行带 `[ticket:<id>]`）。',
+              '1）**通常什么都不用做**：1.83.0 起 `subagent` / `send_message` 派发时**自动把 owner',
+              '   记到目标小组长名下**（"派发即认主"），不会再停在 `lead`；',
+              '2）只有当 owner 已经错了（例如历史任务停在 `lead`）才需要显式改：',
+              '   `commander_ticket_update {"ticket":"t-1","owner":"git-nas-lead"}`'
+              + '（泛名如 `lead` 会被拒绝，传空串表示清空）；',
+              '3）`send_message` 通知新 owner 接手（任务书首行带 `[ticket:<id>]`）。',
               '共享任务板的 owner 由订阅方按需读取，**不需要你在这里同步改名**。',
             ].join('\n'),
           };

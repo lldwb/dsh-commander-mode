@@ -3,6 +3,63 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.83.0 — 2026-12-03
+
+### 修：owner 一直停在 `lead` → 登记册全程误报「stalled」
+
+**用户现场**（session-3ddd97d9）：
+
+> Let me try the owner param. 登记册的「stalled」根因是 owner 一直是 lead（我），
+> 而指挥官不能报进度、小组长又没有记账工具。我试一下插件提示的正规做法：把 owner 记到实际执行者名下。
+
+随后模型真的发了 `commander_ticket_update {"owner":"git-nas-lead","ticket":"t-1178"}`，
+**被静默忽略**（那个字段当时不存在）——返回的任务 owner 没变，看起来却像成功。
+
+**三个缺陷叠加**：
+
+1. **派发不认主**：`subagent` 新建靠 `bindOwnerSession` 在子 agent 创建后按名字匹配；
+   而 `send_message` 续做**完全不绑 owner** → owner 停在默认的 `lead`；
+2. **没有改 owner 的通道**：`commander_ticket_update` 没有 `owner` 字段；
+   `team_task_update reassign` 又已被 1.72.0 禁用（p50 408 秒）——模型无路可走；
+3. **提示与能力不符**：拒因里写着「用 commander_ticket_update 把新 owner 记到任务上」，
+   而那个字段根本不存在。
+
+于是「owner 是 lead 却不报进度」**完美符合停滞判据**（指挥官按协议不报六态进度），
+登记册每回合误报 `task-stale`，模型反复被催又修不了。
+
+**改动**：
+
+1. **派发即认主**（`observeAssignment`）：`subagent` / `send_message` 派发时，把
+   `dispatchTargetOf()` 取到的目标名写进任务 owner。这是治本——owner 从此不会停在 `lead`。
+   sessionId 仍留给 `bindOwnerSession` 在小组长创建后补（不写不存在的会话 id）。
+2. **`commander_ticket_update` 新增 `owner` 字段**：可显式改/清空 owner；
+   **泛名（`lead` / `root` / `commander` / `我` / `me` / `?` …）直接拒绝**并给出可执行提示，
+   因为泛名正是这次误报的形态。
+3. **新增 `lib/owner-names.js`**：`GENERIC_OWNER_NAMES` + `isGenericOwnerName()`，
+   两处共用一份判据（避免 agent.js 与 ticket-tools.js 各写一套）。
+4. **修正拒因文案**：说明「通常什么都不用做（派发即认主）」，需要时再显式改 owner，
+   不再指向一个不存在的字段能力。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 1049 tests / 1049 pass / 0 fail；
+- 新增 `test/owner-binding.test.mjs`（7 条）：泛名识别（含中文/符号）、真实小组长名放行、
+  空值视为泛名、派发即认主（目标非泛名且与当前不同才写）、owner 已是同一人不重复写、
+  目标是泛名时不写；
+
+### 边界（如实说明）
+
+- `owner` 只写**名字**，不写 sessionId——sessionId 要等小组长真正创建后才存在；
+  所以"谁活着"仍由 `bindOwnerSession` 在创建时补，两者分工不同；
+- 历史积压任务的 owner 不会自动修（插件不猜谁该负责），需要时用
+  `commander_ticket_update {"owner":"<名字>"}` 显式改一次；
+- 泛名拒绝是刻意的：宁可报错也不要把 `lead` 又写回去。
+
+### 生效方式
+
+**完全退出 DSH 再重开**。重启前用 `devkit_restart_check` 确认没有会话在跑回合。
+
+
 ## 1.82.0 — 2026-12-03
 
 ### 修：重启后仍然弹「子智能体结算通知（补投）」并触发本轮回复
