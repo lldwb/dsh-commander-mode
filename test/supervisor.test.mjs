@@ -124,6 +124,8 @@ function makeAgent(sessionId = 'session-a', { status = 'idle' } = {}) {
 function makeSupervisor({ ledger, services = {}, clock = { now: 10 * MIN }, logger } = {}) {
   const clockRef = typeof clock === 'object' ? clock : { now: clock };
   const supervisor = new TaskSupervisor({
+    // 1.79.0：启动静默窗口默认开启；这些用例测的是巡检规则本身，显式关掉。
+    bootGraceMs: 0,
     getService: (name) => {
       if (name === 'commanderLedger') return ledger;
       if (name === 'commanderSettings') return { options: () => ({ supervisor: {} }) };

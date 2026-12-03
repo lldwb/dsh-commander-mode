@@ -1693,6 +1693,9 @@ export function apply(ctx) {
       const content = Array.isArray(event?.data?.content) ? event.data.content : [];
       const text = content.map((part) => (typeof part === 'string' ? part : part?.text ?? '')).join(' ').trim();
       if (text === '' || text.startsWith('<system-reminder>')) return;
+      // 1.79.0：**用户重新开口 = 解除「用户停止」的静默**。
+      // 语义：用户点停止后就一直静默，直到他自己再说一句话（而不是固定 60 秒后自动恢复催办）。
+      userStops.resume(sessionId);
       let state = reminderStates.get(sessionId);
       if (state === undefined) {
         state = { messages: [], digests: 0 };
