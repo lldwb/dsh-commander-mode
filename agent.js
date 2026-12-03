@@ -140,6 +140,7 @@ import {
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
+import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
 import { liveSessionsByName, planOwnerBackfill } from './lib/owner-backfill.js';
 import {
   DEFAULT_TASK_ADVISOR,
@@ -1602,6 +1603,71 @@ export function apply(ctx) {
       ctx.logger?.debug?.('commander-mode: 监督器 untrack 失败：%o', error);
     }
   });
+  /**
+   * 1.77.0：收集用户原话 → 检测「反复提醒」→ 提示归纳成规范文件。
+   *
+   * 用户要求：「规范、要求、规则之类的也需要落盘，并且自己总结归纳一些规范，尤其是出现用户
+   * 反复提醒的。」
+   *
+   * 现场（本工作区反复发生）：同一句要求（「要落盘」「不要并行等」「每回合只推进一件」）
+   * 在不同会话里被用户说了很多遍——因为它只留在对话里，**下一个会话读不到**。
+   *
+   * 实现取舍：
+   * - 只统计**真用户消息**（排除插件注入的 notice / system-reminder）；
+   * - 归一化后**完全相同**才算同一句（保守，不做模糊匹配）；
+   * - 每个会话**最多提示 2 次**（且两次之间要求新出现至少 1 次重复），避免变成新的刷屏源；
+   * - 提示走 `agent.inject`（advisory），不建单、不改状态。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @param {string} sessionId - 会话 id。
+   * @param {object} event - 会话事件。
+   * @returns {void}
+   */
+  function observeUserReminder(agent, sessionId, event) {
+    try {
+      if (event?.type !== 'user/message') return;
+      if (isDelegatedAgent(agent)) return;
+      const source = event?.data?.source;
+      if (source !== undefined && source !== null && source.kind !== undefined && source.kind !== 'user') return;
+      const content = Array.isArray(event?.data?.content) ? event.data.content : [];
+      const text = content.map((part) => (typeof part === 'string' ? part : part?.text ?? '')).join(' ').trim();
+      if (text === '' || text.startsWith('<system-reminder>')) return;
+      let state = reminderStates.get(sessionId);
+      if (state === undefined) {
+        state = { messages: [], digests: 0 };
+        reminderStates.set(sessionId, state);
+      }
+      state.messages.push({ text, at: Number(event?.time) || Date.now() });
+      if (state.messages.length > 60) state.messages.shift();
+      if (state.digests >= 2) return;
+      const repeated = detectRepeatedReminders(state.messages);
+      if (repeated.length === 0) return;
+      // 两次提示之间必须又出现了新的重复（用最高次数当水位线）。
+      const top = repeated[0].count;
+      if (state.lastTop !== undefined && top <= state.lastTop) return;
+      const digest = renderNormsDigest(repeated);
+      if (digest === '' || typeof agent.inject !== 'function') return;
+      state.lastTop = top;
+      state.digests += 1;
+      agent.inject({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text: digest }],
+        source: { kind: 'dsh-commander-mode', form: 'notice', summary: '规范沉淀提示' },
+      });
+      ctx.logger?.warn?.('commander-mode: 检测到用户反复提醒（%d 条），已提示归纳成规范文件（会话 %s）', repeated.length, sessionId);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 反复提醒检测失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 1.77.0：每个会话的「用户原话」缓冲与规范沉淀提示计数。
+   *
+   * 形状：`sessionId → { messages: Array<{text, at}>, digests: number, lastTop?: number }`。
+   */
+  const reminderStates = new Map();
+
   ctx.on('session/event', (session, event) => {
     try {
       const sessionId = session?.id;
@@ -1617,6 +1683,8 @@ export function apply(ctx) {
         : undefined;
       if (agent === undefined) return;
       supervisor.noteSessionEvent({ agent, event });
+      // 1.77.0：收集用户原话，检测「反复提醒」→ 提示归纳成规范文件。
+      observeUserReminder(agent, sessionId, event);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 监督器会话事件观察失败：%o', error);
     }
