@@ -127,7 +127,13 @@ test('update：六态 / 终态 / 证据 / 验收结果的返回都可无损 JSON
       acceptance_results: [{ id: 'ac-1', state: 'pass' }],
       next_action: '等验收',
     }, EXEC),
-    await set.update.execute({ ticket: id, status: 'done', reason: '验收通过' }, EXEC),
+    // 1.75.0：done 现在要求磁盘产物证据（kind=file/commit），补一条。
+    await set.update.execute({
+      ticket: id,
+      status: 'done',
+      reason: '验收通过',
+      evidence: [{ kind: 'file', ref: 'docs/demo/结论.md:1-20' }],
+    }, EXEC),
     await set.update.execute({ ticket: id, status: 'progress' }, EXEC), // 终态 → note 分支
   ];
   for (const result of results) assertRendered(set.update, result);

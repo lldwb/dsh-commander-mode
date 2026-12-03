@@ -196,7 +196,13 @@ test('update：done 时若验收未全过，返回 acceptance_pending（门禁�
   const ledger = memoryLedger();
   const task = seed(ledger);
   const set = tools(() => ledger);
-  const result = await set.update.execute({ ticket: task.id, status: 'done', reason: '验收通过' }, EXEC);
+  // 1.75.0：done 现在要求磁盘产物证据（kind=file/commit），先补一条再验证验收检查。
+  const result = await set.update.execute({
+    ticket: task.id,
+    status: 'done',
+    reason: '验收通过',
+    evidence: [{ kind: 'file', ref: 'docs/demo/结论.md:1-20' }],
+  }, EXEC);
   assert.equal(result.task.state, 'done');
   assert.deepEqual(result.acceptance_pending, ['ac-1']);
 });
