@@ -1572,6 +1572,9 @@ export function apply(ctx) {
       bindOwnerSession(agent);
       // 1.71.0：指挥者一就绪就回填历史任务的 owner 会话（老账本 owner.sessionId 全是 null）。
       if (!isDelegatedAgent(agent)) backfillOwnerSessions(agent);
+      // 1.78.0：指挥者一就绪就打开 Team 模式——关着它时共享任务板投影会被静默跳过
+      // （`isEnabled !== true` → `available()` 返回 undefined），派发门禁随即拒绝所有派活。
+      if (!isDelegatedAgent(agent)) void ensureTeamMode(agent);
       // 9.0.0：把**指挥者本人**登记进监督器（被委派 agent 只走执行者看板，不参与任务规则）。
       if (!isDelegatedAgent(agent)) supervisor.track(agent);
       // 修2：会话开场（含被冷唤醒后 resume）主动补投积压的结算通知。
@@ -1603,6 +1606,48 @@ export function apply(ctx) {
       ctx.logger?.debug?.('commander-mode: 监督器 untrack 失败：%o', error);
     }
   });
+  /**
+   * 1.78.0：**指挥者一就绪就打开 Team 模式**——否则共享任务板投影建不出来。
+   *
+   * 现场（session-8ec2b056，用户报「任务板投影有问题」）：`t-1152` 重启后投影仍然建不出来，
+   * `subagent` 与 `subagent_fork` 两条 Team 通道都被挡住；对比 `t-1129` 有投影（`task-279`）。
+   *
+   * 根因（读运行时源码确认）：
+   * - 官方 `agentTeams.isEnabled(caller)` 的判据是
+   *   `projection.stateOf(root.session).enabled === true`，而 `defaultEnabled` 默认 **false**；
+   * - 本插件的 `team-board-bridge.available()` 在 `isEnabled(agent) !== true` 时
+   *   **直接返回 undefined**（不报错、不告警）——于是投影补建被静默跳过；
+   * - 而派发门禁 `requireTeamTask` 要求"必须已有投影"，两边一夹：**投影建不出来 → 派发被拒**。
+   *
+   * 为什么本插件应该主动开：指挥者模式的核心就是"派活给小组长 + 用共享板协同"，
+   * Team 板是**投影**的落点（登记册才是权威）。关着它等于让整个派发链路依赖用户手动开开关。
+   *
+   * 边界：只对**指挥者本人**（非委派 agent）调用；`setEnabled` 只在 root 上生效，
+   * 失败只记 debug（旧运行时没有这个方法时不影响其它能力）。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @returns {Promise<void>} 完成。
+   */
+  async function ensureTeamMode(agent) {
+    try {
+      if (agent === undefined || agent === null) return;
+      if (isDelegatedAgent(agent)) return;
+      const teams = getService('agentTeams');
+      if (teams === null || teams === undefined || typeof teams.setEnabled !== 'function') return;
+      let enabled;
+      try {
+        enabled = typeof teams.isEnabled === 'function' ? teams.isEnabled(agent) : undefined;
+      } catch {
+        enabled = undefined;
+      }
+      if (enabled === true) return;
+      await teams.setEnabled(agent, true);
+      ctx.logger?.info?.('commander-mode: 已为指挥者开启 Team 模式（共享任务板投影需要它）');
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 开启 Team 模式失败（忽略）：%o', error);
+    }
+  }
+
   /**
    * 1.77.0：收集用户原话 → 检测「反复提醒」→ 提示归纳成规范文件。
    *
