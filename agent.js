@@ -358,6 +358,11 @@ export function apply(ctx) {
     logger: ctx.logger,
     // 用户刚停手 → 监督器本轮不评估、不唤醒、不发提醒。
     isUserQuiet: (sessionId) => userStops.isQuiet(sessionId),
+    // 1.82.0：**本次启动以来用户还没说过话 → 同样静默**。
+    // 用户硬要求「重启后除非用户唤醒否则不要出现看门狗」：3 分钟的启动窗口不够——
+    // 用户可能重启后很久才回来看会话，那时窗口早过了，监督器又会自己催办。
+    // 判据换成"用户说过话没有"，重启后内存态为空 = 一直静默，直到用户开口。
+    isSessionDormant: (sessionId) => typeof sessionId === 'string' && !userActivated.has(sessionId),
   });
 
   // 1.68.1：执行类工具的**工具表屏蔽**改在「指挥者自己的 agent scope」上做。
@@ -1579,7 +1584,21 @@ export function apply(ctx) {
       if (!isDelegatedAgent(agent)) supervisor.track(agent);
       // 修2：会话开场（含被冷唤醒后 resume）主动补投积压的结算通知。
       // `drain` 是破坏性的 → 同一批通知只会交付一次；冷唤醒正文不含清单，不重复。
+      //
+      // 1.82.0：**重启后不主动投递**（用户硬要求：「重启后除非用户唤醒否则就不要出现看门狗」）。
+      //
+      // 现场：重启后第一轮就被这条 `followup()` 唤醒，内容正是
+      // 「【子智能体结算通知（补投）】… 监督器：task-stale 已完成 …」，用户看到的是
+      // "我什么都没说，它自己开始回复了"。1.79.0 的启动静默窗口只挡了 `supervisor.execute()`
+      // 的 wake/notify，**没挡这条直接的 `agent.followup()`**——所以照旧触发。
+      //
+      // 新判据：本会话自本次启动以来**还没收到过任何用户消息**时，一律不投递
+      // （队列保留、不 drain），等用户开口后再补投一次。这样"谁先动"永远是用户。
       const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined || !userActivated.has(sessionId)) {
+        ctx.logger?.info?.('commander-mode: 启动后尚无用户消息，跳过开场补投（会话 %s）', sessionId ?? '?');
+        return;
+      }
       const pending = takePendingForRedelivery({ service: getLedger(), sessionId });
       if (pending.count === 0 || typeof agent.followup !== 'function') return;
       agent.followup({
@@ -1665,6 +1684,34 @@ export function apply(ctx) {
   }
 
   /**
+   * 1.82.0：**用户首次开口时**补投一次积压的结算通知。
+   *
+   * 重启后开场补投被刻意跳过（用户硬要求：除非用户唤醒，否则不出现看门狗）。
+   * 但那些通知不能丢——用户一说话，就把它作为**对本轮消息的补充信息**交出去一次。
+   * 用 `agent.inject` 而不是 `followup`：后者会再起一个回合，而这里本就在用户的回合里。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @param {string} sessionId - 会话 id。
+   * @returns {void}
+   */
+  function redeliverPendingOnce(agent, sessionId) {
+    try {
+      if (typeof agent?.inject !== 'function') return;
+      const pending = takePendingForRedelivery({ service: getLedger(), sessionId });
+      if (pending.count === 0) return;
+      agent.inject({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text: pending.text }],
+        source: { kind: 'dsh-commander-mode', form: 'notice', summary: '补投子智能体结算通知' },
+      });
+      ctx.logger?.info?.('commander-mode: 用户开口后补投 %d 条结算通知（%s）', pending.count, sessionId);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 用户开口后补投失败（忽略）：%o', error);
+    }
+  }
+
+  /**
    * 1.81.0：把**缓存的小组长清单**渲染成一段可读文本（毫秒级，不遍历树）。
    *
    * 用户 2026-12-03 的要求：「能不能只看小组长」——这是对的：指挥者真正要的是
@@ -1736,6 +1783,12 @@ export function apply(ctx) {
       // 1.79.0：**用户重新开口 = 解除「用户停止」的静默**。
       // 语义：用户点停止后就一直静默，直到他自己再说一句话（而不是固定 60 秒后自动恢复催办）。
       userStops.resume(sessionId);
+      // 1.82.0：用户开口 = 本会话被"唤醒"。
+      // 首次激活时补投一次积压的结算通知（重启后它们是刻意压住的，不是丢了）。
+      if (!userActivated.has(sessionId)) {
+        userActivated.add(sessionId);
+        redeliverPendingOnce(agent, sessionId);
+      }
       let state = reminderStates.get(sessionId);
       if (state === undefined) {
         state = { messages: [], digests: 0 };
@@ -1764,6 +1817,17 @@ export function apply(ctx) {
       ctx.logger?.debug?.('commander-mode: 反复提醒检测失败（忽略）：%o', error);
     }
   }
+
+  /**
+   * 1.82.0：**本次进程启动以来，哪些会话已经被用户"唤醒"过**（收到过真实用户消息）。
+   *
+   * 用户硬要求：「重启后除非用户唤醒否则就不要出现看门狗」。
+   * 内存态是有意的：进程重启后这个 Set 自然清空 = "没有任何会话被唤醒过"，
+   * 于是所有主动投递（开场补投、监督器 wake/notify）在用户说话前一律静默。
+   *
+   * @type {Set<string>}
+   */
+  const userActivated = new Set();
 
   /**
    * 1.77.0：每个会话的「用户原话」缓冲与规范沉淀提示计数。
