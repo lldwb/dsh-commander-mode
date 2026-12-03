@@ -3,6 +3,49 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.80.0 — 2026-12-03
+
+### 修：指挥者调 `list_agents` 把回合卡死 4 分钟（撞名同病根的第三个工具）
+
+**现场**（session-6b630cba，2026-12-03 13:56:57）：「为什么又卡住了」——
+`list_agents` 发出后 **4 分钟仍未返回**，整个回合（turn 672 step 9）卡住，用户消息进不来。
+该会话累计调过 **325 次 `subagent`**，子代理树规模巨大；`list_agents` 要遍历整棵树，
+代价随规模线性上升。
+
+**这是同一个病根的第三次**：
+
+| 版本 | 拦掉的工具 | 代价 |
+|---|---|---|
+| 1.72.0 | `team_task_update`（reassign） | p50 408 秒 |
+| 1.73.0 | `session_resume_subagents` | p50 530 秒、max 1279 秒 |
+| **1.80.0** | **`list_agents`** | **p50 518 秒，现场 4 分钟不返回** |
+
+1.73.0 的注释里其实**已经量到 `list_agents` p50 518 秒**，但当时只拦了
+`session_resume_subagents`——同一个数字摆在眼前却没顺手拦掉，这是这次的教训。
+
+**改动**：
+
+1. 指挥官侧硬拒绝 `list_agents`，拒因给出三条**毫秒级**替代：`commander_tickets`（每张单的
+   owner/状态/是否失联，就是名册视图）、`send_message`（投递成功即证明可达）、`subagent`（缺人时建）；
+   并说明判据：「任务状态是权威，agent 状态只是它的投影」；
+2. 从 `STATE_POLL_TOOLS`（轮询门禁的"查状态工具"清单）里移除 `list_agents`——
+   留着会在轮询计数里占位，而模型照调不误会被外层拒绝，**两套门禁互相矛盾**会让人看不懂该用哪个。
+   现在查状态只剩 `commander_tickets` / `team_task_list` / `team_task_get`。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 1030 tests / 1030 pass / 0 fail；
+- 新增 `test/list-agents-block.test.mjs`（3 条）：`list_agents` 不在查状态清单、三件套精确、
+  拒因推荐的出口都是真实工具名；
+- 同步更新 6 个把 `list_agents` 当"放行样本"的旧用例（`hierarchy-wiring` / `commander-channels` /
+  `guard-polling` / `plugin` / `dispatch-gate` / `cc-mode-726`）——它们断言的是**旧契约**，
+  按新契约改成拒绝或换成可用工具。
+
+### 生效方式
+
+**完全退出 DSH 再重开**。重启前可用 `devkit_restart_check` 确认没有会话在跑回合。
+
+
 ## 1.79.0 — 2026-12-03
 
 ### 新能力：**应用重启 / 用户停止 → 看门狗一律不发通知**

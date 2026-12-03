@@ -143,7 +143,8 @@ test('指挥者模式：Lead 直接派一次性专家被拒，workflow 也被拒
   }
 
   // Team 通道（建小组长 / 续做 / 建板 / 读板 / 纠偏）本来就是指挥官该用的。
-  for (const name of ['subagent', 'subagent_fork', 'send_message', 'team_task_create', 'team_task_list', 'list_agents', 'interrupt_agent']) {
+  // 1.80.0：`list_agents` 已移出（遍历整棵子代理树，p50 518 秒，对指挥者硬禁用）。
+  for (const name of ['subagent', 'subagent_fork', 'send_message', 'team_task_create', 'team_task_list', 'interrupt_agent']) {
     assertAllowed(await decide(listener, name, LEAD, {}), `Lead 调 ${name}`);
   }
 });
@@ -246,7 +247,8 @@ test('指挥者模式：执行边界拒因不再随 delegationHierarchy 切换�
 
 test('指挥者模式：不相关的工具不受门禁影响（wait_agent 例外，见下一条）', async () => {
   const { listener } = boot(applyCommander);
-  for (const name of ['read', 'glob', 'grep', 'todo_write', 'ask_user_question', 'list_agents']) {
+  // 1.80.0：list_agents 已对指挥者硬禁用（遍历整棵子代理树，p50 518 秒），从放行样本里移除。
+  for (const name of ['read', 'glob', 'grep', 'todo_write', 'ask_user_question']) {
     assertAllowed(await decide(listener, name, LEAD, { timeout_ms: 30000 }), name);
   }
 });

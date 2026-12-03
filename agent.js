@@ -2449,6 +2449,35 @@ export function apply(ctx) {
         };
       }
 
+      // 1.80.0：**同样禁止指挥者用 `list_agents`**（1.73.0 的注释里已经量到它 p50 518 秒，
+      // 但当时只拦了 `session_resume_subagents`，把这个漏了）。
+      //
+      // 现场（2026-12-03 13:56:57，session-6b630cba）：`list_agents` 调用发出后 **4 分钟仍未返回**，
+      // 整个回合（turn 672 step 9）卡在那里，用户消息进不来。该会话累计调过 **325 次 `subagent`**，
+      // 子代理树规模巨大——而 `list_agents` 要遍历整棵树，代价随规模线性上升。
+      //
+      // 指挥者真正需要的是「谁在跑、谁空闲、谁失联」，这三样登记册都有：
+      // - `commander_tickets` 给出每张单的 owner / 状态 / alive；
+      // - Resume Brief 会点名失联 owner；
+      // - `send_message` 本身就是投递（成功即说明那个小组长可达）。
+      if (toolName === 'list_agents' && !isDelegatedAgent(exec?.agent)) {
+        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 list_agents（遍历整棵子代理树，实测 p50 518 秒）');
+        return {
+          kind: 'deny',
+          reason: [
+            '**不要用 `list_agents`**：它要遍历整棵子代理树，大会话上 **p50 518 秒**、',
+            '而且子代理越多越慢（本会话建过 325 个）——跑的时候你的回合发不出任何东西。',
+            '',
+            '改用这三条（都在毫秒级）：',
+            '1）`commander_tickets {}` —— 每张单的 owner / 状态 / 是否失联，这就是你要的名册视图；',
+            '2）`send_message` 直接派活或问一句 —— 投递成功本身就证明那个小组长可达；',
+            '3）`subagent` 建新小组长（缺人时），任务书首行带 `[ticket:<id>]`。',
+            '',
+            '判断「谁在跑」不要靠枚举：任务状态是权威，agent 状态只是它的投影。',
+          ].join('\n'),
+        };
+      }
+
       const waitDecision = evaluateWaitForbidden({ name: toolName });
       if (waitDecision !== undefined) {
         ctx.logger?.info?.('commander-mode: 拒绝 wait_agent（禁止等待，无开关，整条链生效）');

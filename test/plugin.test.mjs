@@ -1677,11 +1677,11 @@ test('7.13.0：连续查状态超阈值会被真实 pre-execute 拒绝（接线�
 
   // 前 STATE_POLL_LIMIT 次放行
   for (let i = 1; i <= 4; i += 1) {
-    const decision = await listener({ name: 'list_agents', agent }, spyNext().next);
+    const decision = await listener({ name: 'team_task_get', agent }, spyNext().next);
     assert.notEqual(decision?.kind, 'deny', `第 ${i} 次查状态不该被拒：${decision?.reason ?? ''}`);
   }
   // 第 5 次拒
-  const denied = await listener({ name: 'list_agents', agent }, spyNext().next);
+  const denied = await listener({ name: 'team_task_get', agent }, spyNext().next);
   assert.equal(denied?.kind, 'deny', '连续第 5 次查状态应被拒');
   assert.ok(denied.reason.includes('轮询'), denied.reason);
   assert.ok(denied.reason.includes('结束回合'), denied.reason);
@@ -1690,7 +1690,7 @@ test('7.13.0：连续查状态超阈值会被真实 pre-execute 拒绝（接线�
   // ⚠️ 这里用 `read`（只读侦察，执行边界放行），不能用 `pwsh`：后者会被**执行边界门禁**
   // 抢先拒绝（指挥者不许自己执行），那样就绕过了本门禁的重置分支——那是另一条门禁的事。
   await listener({ name: 'read', agent, arguments: { file_path: 'x' } }, spyNext().next);
-  const afterWork = await listener({ name: 'list_agents', agent }, spyNext().next);
+  const afterWork = await listener({ name: 'team_task_get', agent }, spyNext().next);
   assert.notEqual(afterWork?.kind, 'deny', '干活之后应重置计数');
 });
 
@@ -1741,7 +1741,7 @@ test('禁止等待：没有开关（配置里没有 maxWaitMs，任何配置都�
 test('3.2.0 整条链：读状态 / 派活工具放行；teammate / subagent / 身份读不到调 wait_agent 也拒', async () => {
   // 只拦 `wait_agent`：被拒之后该用的正是这些工具（与身份无关）。
   const listener = preExecute(boot().record);
-  for (const toolName of ['list_agents', 'team_task_list', 'team_task_get', 'send_message', 'interrupt_agent']) {
+  for (const toolName of ['team_task_get', 'team_task_list', 'team_task_get', 'send_message', 'interrupt_agent']) {
     const decision = await listener({ name: toolName, agent: LEAD, arguments: { timeout_ms: 1_800_000 } }, spyNext().next);
     assert.deepEqual(decision, { kind: 'allow' }, `${toolName} 不该被禁止等待门禁拦`);
   }

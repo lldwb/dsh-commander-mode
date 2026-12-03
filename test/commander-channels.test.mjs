@@ -58,7 +58,7 @@ test('7.0.0 常量：只有 workflow 在硬禁用清单里，Worker 前缀单独
   assert.equal(Object.isFrozen(COMMANDER_FORBIDDEN_DISPATCH), true);
   assert.equal(COMMANDER_WORKER_TOOL_PREFIX, 'commander_worker_');
   // 唯一允许的通道清单：建小组长 + 派活 + 任务板 + 读状态 + 纠偏。
-  for (const name of ['subagent', 'subagent_fork', 'send_message', 'team_task_create', 'list_agents', 'interrupt_agent']) {
+  for (const name of ['subagent', 'subagent_fork', 'send_message', 'team_task_create', 'interrupt_agent']) {
     assert.ok(COMMANDER_DISPATCH_TOOLS.includes(name), `允许清单缺 ${name}`);
   }
   // 被禁的通道绝不能在允许清单里。
@@ -78,7 +78,7 @@ test('7.0.0 isCommanderForbiddenChannel：三类通道 + 不误伤 Team 建人�
     assert.equal(isCommanderForbiddenChannel(name), true, `${name} 属于 Worker 通道`);
   }
   // Team 建人 / 派活 / 任务板 / 读状态 / 纠偏 —— 都不是被禁通道。
-  for (const name of ['subagent', 'subagent_fork', 'send_message', 'team_task_create', 'team_task_update', 'list_agents', 'interrupt_agent', 'commander_ticket_update', 'read', 'write', '']) {
+  for (const name of ['subagent', 'subagent_fork', 'send_message', 'team_task_create', 'team_task_update', 'interrupt_agent', 'commander_ticket_update', 'read', 'write', '']) {
     assert.equal(isCommanderForbiddenChannel(name), false, `${name} 不应被识别为被禁通道`);
   }
   // 非字符串输入不抛错（门禁在工具调用路径上，抛错会让调用整体失败）。
@@ -101,7 +101,7 @@ test('7.0.0：指挥官调 workflow / subagent_<id> / commander_worker_* 一律�
   }
 });
 
-test('7.0.0：指挥官的唯一通道（subagent / send_message / team_task_* / list_agents / interrupt_agent）放行', () => {
+test('7.0.0：指挥官的唯一通道（subagent / send_message / team_task_* / interrupt_agent）放行', () => {
   for (const name of COMMANDER_DISPATCH_TOOLS) {
     allows(evaluateCommanderChannels({ agent: LEAD, name }), `Lead 的 ${name}`);
   }
@@ -152,7 +152,7 @@ test('7.0.0：拒因包含「需要小组长 / 小组长失败」的唯一恢复
   // 阶梯五步都必须出现在拒因里，否则模型在失败之后又会"另辟蹊径"。
   const reason = buildCommanderChannelReason({
     toolName: 'subagent_implementer',
-    availableTools: ['subagent', 'subagent_fork', 'send_message', 'list_agents', 'team_task_list', 'interrupt_agent'],
+    availableTools: ['subagent', 'subagent_fork', 'send_message', 'team_task_list', 'interrupt_agent'],
   });
   for (const phrase of [
     '需要小组长',

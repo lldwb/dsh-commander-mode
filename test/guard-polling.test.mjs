@@ -34,7 +34,8 @@ import {
 } from '../lib/guard.js';
 
 test('7.13.0：STATE_POLL_TOOLS 只含"查状态"类只读工具', () => {
-  assert.deepEqual([...STATE_POLL_TOOLS].sort(), ['commander_tickets', 'list_agents', 'team_task_get', 'team_task_list']);
+  // 1.80.0：list_agents 已从"查状态工具"里移除（它对指挥者硬禁用：遍历整棵子代理树）。
+  assert.deepEqual([...STATE_POLL_TOOLS].sort(), ['commander_tickets', 'team_task_get', 'team_task_list']);
   // 「干活」的工具绝不能被算成查状态
   for (const tool of ['send_message', 'subagent', 'subagent_fork', 'interrupt_agent', 'pwsh', 'write']) {
     assert.ok(!STATE_POLL_TOOLS.includes(tool), `${tool} 不该算查状态`);
@@ -43,12 +44,13 @@ test('7.13.0：STATE_POLL_TOOLS 只含"查状态"类只读工具', () => {
 
 test('7.13.0：阈值内放行（正常的多批确认不该被拦）', () => {
   for (let count = 1; count <= STATE_POLL_LIMIT; count += 1) {
-    assert.equal(evaluatePollingGuard({ name: 'list_agents', count }), undefined, `第 ${count} 次应放行`);
+    assert.equal(evaluatePollingGuard({ name: 'team_task_get', count }), undefined, `第 ${count} 次应放行`);
   }
 });
 
 test('7.13.0：超过阈值就拦，且拒因说清"这就是轮询"', () => {
-  const decision = evaluatePollingGuard({ name: 'list_agents', count: STATE_POLL_LIMIT + 1 });
+  // 1.80.0：样本从 list_agents（已对指挥者硬禁用）换成 team_task_get。
+  const decision = evaluatePollingGuard({ name: 'team_task_get', count: STATE_POLL_LIMIT + 1 });
   assert.ok(decision, '超出阈值应拒绝');
   assert.equal(decision.kind, 'deny');
   const reason = decision.reason;
