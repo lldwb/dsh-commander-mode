@@ -99,7 +99,7 @@ test('行名与设置命名空间一致（commander-mode）', () => {
   assert.equal(name, 'commander-mode');
 });
 
-test('导出 Config，specialists 是唯一的 volatile 字段', () => {
+test('导出 Config，volatile 字段是 specialists 与两个分支上限', () => {
   assert.ok(Config, 'index.js 必须导出 Config');
   assert.equal(Config.dict.specialists.meta.volatile, true);
   // volatile 字段解析后是引用（有 .get()），不是普通数组。
@@ -108,10 +108,10 @@ test('导出 Config，specialists 是唯一的 volatile 字段', () => {
   // 默认是出厂预置名册（按主流开发流程划分的 6 个专家，模型继承指挥者）。
   assert.deepEqual(value.map((entry) => entry.id), defaultSpecialistIds());
   assert.ok(value.length >= 5, '开箱应当带一套覆盖开发流程的专家');
-  // 名册之外没有第二个 volatile 字段（schema 不允许 volatile 嵌套 volatile，也避免表单
-  // 出现两个互相影响的数组）。
+  // 1.87.0：三个**用户可调**的运行期额度也是 volatile，必须出现在设置页。
+  // （其余加载期配置仍不该 volatile：改了不生效，暴露编辑入口只会误导。）
   const volatileKeys = Object.keys(Config.dict).filter((key) => Config.dict[key].meta?.volatile === true);
-  assert.deepEqual(volatileKeys, ['specialists']);
+  assert.deepEqual(volatileKeys, ['specialists', 'maxActiveTasks', 'maxLeads', 'maxSubagentsPerLead']);
 });
 
 test('specialist 的 schema 与 SpecialistSchema 同义（字段集一致）', () => {

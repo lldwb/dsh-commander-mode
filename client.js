@@ -98,6 +98,16 @@ window.__ModuleLoader__.load({
       resetDone: 'Built-in roster restored in the draft. Review it, then press Save.',
       countUnit: 'specialists',
       countInherited: '{count} inherit the commander model',
+      // 1.87.0: numeric concurrency limits.
+      limitsTitle: 'Concurrency limits',
+      limitsIntro: 'These three numbers cap how much work one commander can run at once. The recommended fan-out is lower than the hard cap; hitting a cap is rejected by the gate, so close finished work first.',
+      limitMaxActiveTasks: 'Active task cap',
+      limitMaxActiveTasksHint: 'Tasks in progress at once in one session (0 = unlimited). Exceeding it rejects new dispatches.',
+      limitMaxLeads: 'Team lead cap',
+      limitMaxLeadsHint: 'How many live team leads one commander may have at once (hard gate).',
+      limitMaxSubagentsPerLead: 'Subagents per lead cap',
+      limitMaxSubagentsPerLeadHint: 'How many live subagents one team lead may have at once (hard gate).',
+      invalidLimits: 'Limits must be integers within range (active tasks 0–64, others 1–64).',
       save: 'Save',
       saving: 'Saving…',
       savingFailed: 'The deployment did not accept this roster; your edits were kept for you to correct.',
@@ -149,6 +159,16 @@ window.__ModuleLoader__.load({
       resetDone: '预置名册已放回草稿。确认后再点「保存」才会写入。',
       countUnit: '位专家',
       countInherited: '{count} 位继承你的模型',
+      // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
+      limitsTitle: '并发限额',
+      limitsIntro: '这三个数决定一个指挥者能同时推进多少活。建议值不等于上限：硬上限到了会被门禁直接拒绝，先收口再派新的。',
+      limitMaxActiveTasks: '活跃任务上限',
+      limitMaxActiveTasksHint: '同一会话同时「在跑」的任务数（0 = 不限）。超了派发会被拒。',
+      limitMaxLeads: '小组长上限',
+      limitMaxLeadsHint: '一位指挥者最多同时带几个活着的小组长（硬门禁）。',
+      limitMaxSubagentsPerLead: '每位小组长的子智能体上限',
+      limitMaxSubagentsPerLeadHint: '一位小组长最多同时带几个活着的子智能体（硬门禁）。',
+      invalidLimits: '限额必须是整数，且在允许范围内（活跃任务 0–64，其余 1–64）。',
       save: '保存',
       saving: '保存中…',
       savingFailed: '本部署没有接受这份名册，已保留你的改动供你修正。',
@@ -233,6 +253,59 @@ window.__ModuleLoader__.load({
 
     /** 名册在 Config 里的字段名（Host `Config.specialists`、客户端 `scope.set` 共用）。 */
     const ROSTER_FIELD = 'specialists';
+
+    /**
+     * 1.87.0：三个**数值限额**字段（都是 Host 的 volatile 标量，设置页可直接改）。
+     *
+     * 用户 2026-12-04：「活跃任务是 8，小组长上限是 16，每个小组长下面的子智能体是 16，
+     * 这些都要可以设置」。三者都改成 volatile 后由本卡片读写：
+     *
+     * - `maxActiveTasks`：单会话同时在跑的任务上限（**0 = 不限**）；
+     * - `maxLeads`：一位指挥官最多同时带几个活小组长（硬门禁）；
+     * - `maxSubagentsPerLead`：一位小组长最多同时带几个活子智能体（硬门禁）。
+     *
+     * 为什么放在这张卡片而不是自动生成的表单：本插件用 `configure({ auto: false })` 关掉了
+     * 自动生成页（名册是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
+     */
+    const LIMIT_FIELDS = [
+      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 64, fallback: 8 },
+      { field: 'maxLeads', labelKey: 'limitMaxLeads', hintKey: 'limitMaxLeadsHint', min: 1, max: 64, fallback: 16 },
+      { field: 'maxSubagentsPerLead', labelKey: 'limitMaxSubagentsPerLead', hintKey: 'limitMaxSubagentsPerLeadHint', min: 1, max: 64, fallback: 16 },
+    ];
+
+    /**
+     * 从快照里读三个限额（`snapshot.value` 是整份 config）。
+     *
+     * @param {object | undefined} snapshot - `scope.getSnapshot()`。
+     * @returns {object} `{ maxActiveTasks, maxLeads, maxSubagentsPerLead }`（字符串形式，便于 input 编辑）。
+     */
+    function readLimits(snapshot) {
+      const value = snapshot !== undefined && snapshot !== null ? snapshot.value : undefined;
+      const limits = {};
+      for (const spec of LIMIT_FIELDS) {
+        const raw = value !== undefined && value !== null ? value[spec.field] : undefined;
+        const number = typeof raw === 'number' && Number.isFinite(raw) ? raw : spec.fallback;
+        limits[spec.field] = String(number);
+      }
+      return limits;
+    }
+
+    /**
+     * 把草稿里的限额字符串解析成数字；非法返回 `undefined`。
+     *
+     * @param {object} limits - 草稿。
+     * @returns {object | undefined} `{ field: number }`，任一非法则 `undefined`。
+     */
+    function parseLimits(limits) {
+      const parsed = {};
+      for (const spec of LIMIT_FIELDS) {
+        const text = String(limits?.[spec.field] ?? '').trim();
+        const number = Number(text);
+        if (text === '' || !Number.isInteger(number) || number < spec.min || number > spec.max) return undefined;
+        parsed[spec.field] = number;
+      }
+      return parsed;
+    }
 
     /**
      * 名册条目的字段定义，与 `lib/config.js` 的 `SpecialistSchema` 一一对应。
@@ -532,6 +605,9 @@ window.__ModuleLoader__.load({
         this.draft = readRoster(scope.getSnapshot());
         /** Host 当前值（用于 discard 与脏判断）。 */
         this.stored = this.draft;
+        // 1.87.0：三个数值限额（字符串形式便于 input 编辑；保存时解析）。
+        this.limits = readLimits(scope.getSnapshot());
+        this.storedLimits = Object.assign({}, this.limits);
         this.dirty = false;
         this.saving = false;
         this.failed = false;
@@ -571,11 +647,28 @@ window.__ModuleLoader__.load({
           // 有东西可重置 = 草稿与出厂预置名册不同；相同时按钮禁用。
           canReset: !this.isDefaultRoster(),
           rows: this.draft,
+          // 1.87.0：三个数值限额（设置页的「限额」区块）。
+          limits: this.limits,
+          limitSpecs: LIMIT_FIELDS,
           /** 已展开行的 `renderKey` 集合（视图据此决定渲染字段还是摘要）。 */
           expanded: this.expanded,
           error: this.error,
           notice: this.notice
         };
+      }
+
+      /**
+       * 1.87.0：改一个限额草稿值（输入框 onChange 走这里）。
+       *
+       * @param {string} field - 字段名。
+       * @param {string} value - 输入框原始文本。
+       * @returns {void}
+       */
+      setLimit(field, value) {
+        if (this.limits[field] === value) return;
+        this.limits[field] = value;
+        this.recomputeDirty();
+        this.publish();
       }
 
       publish() {
@@ -584,7 +677,10 @@ window.__ModuleLoader__.load({
 
       /** 重算脏标志（草稿与 Host 值逐字段等价即视为干净）。 */
       recomputeDirty() {
-        this.dirty = JSON.stringify(toRoster(this.draft)) !== JSON.stringify(toRoster(this.stored));
+        const rosterDirty = JSON.stringify(toRoster(this.draft)) !== JSON.stringify(toRoster(this.stored));
+        // 1.87.0：限额也算脏——否则只改额度时"保存"按钮是灰的。
+        const limitsDirty = JSON.stringify(this.limits) !== JSON.stringify(this.storedLimits);
+        this.dirty = rosterDirty || limitsDirty;
         if (!this.dirty) this.failed = false;
       }
 
@@ -673,6 +769,8 @@ window.__ModuleLoader__.load({
       /** 丢弃草稿（SettingsForm 卸载时也会调一次）。 */
       discard() {
         this.draft = this.stored.map((row) => Object.assign({}, row));
+        // 1.87.0：限额草稿也一起还原。
+        this.limits = Object.assign({}, this.storedLimits);
         this.dirty = false;
         this.failed = false;
         this.error = undefined;
@@ -725,8 +823,20 @@ window.__ModuleLoader__.load({
         this.notice = undefined;
         this.publish();
         let accepted = false;
+        // 1.87.0：先校验限额（任一非法就整体不保存，避免半保存状态）。
+        const parsedLimits = parseLimits(this.limits);
+        if (parsedLimits === undefined) {
+          this.error = t('invalidLimits');
+          this.publish();
+          return;
+        }
         try {
           accepted = await this.scope.set(ROSTER_FIELD, roster);
+          // 三个标量字段逐个写入（都是 volatile，Loader 会热提交）。
+          for (const spec of LIMIT_FIELDS) {
+            const ok = await this.scope.set(spec.field, parsedLimits[spec.field]);
+            if (ok !== true) { accepted = false; break; }
+          }
         } catch (cause) {
           accepted = false;
           this.ctx?.logger?.warn?.('commander-mode: 名册保存失败', cause);
@@ -736,6 +846,10 @@ window.__ModuleLoader__.load({
         if (accepted) {
           this.draft = roster.map(toDraft);
           this.stored = this.draft.map((row) => Object.assign({}, row));
+          // 1.87.0：限额草稿转成规范字符串并同步 stored（脏判断依赖它）。
+          this.limits = {};
+          for (const spec of LIMIT_FIELDS) this.limits[spec.field] = String(parsedLimits[spec.field]);
+          this.storedLimits = Object.assign({}, this.limits);
           this.dirty = false;
           this.failed = false;
           // 保存成功后收拢：行对象换成了新的，旧 key 失效；也让用户看到"保存完成"的全貌。
@@ -780,7 +894,9 @@ window.__ModuleLoader__.load({
           reset: () => this.reset(),
           remove: (index) => this.remove(index),
           patch: (index, field, value) => this.patch(index, field, value),
-          toggle: (index) => this.toggle(index)
+          toggle: (index) => this.toggle(index),
+          // 1.87.0：三个数值限额的草稿编辑入口（设置页「限额」区块用）。
+          setLimit: (field, value) => this.setLimit(field, value)
         };
       }
 
@@ -1167,6 +1283,38 @@ window.__ModuleLoader__.load({
           }),
           // 这里**不再**常显一行「重置只会…」：intro 已经说明"重置只改草稿、保存才生效"，
           // 按钮 title 也有完整说明。常显那行只会把统计行和列表隔开、同件事说两遍。
+          // 1.87.0：**三个数值限额**（活跃任务 / 小组长 / 每位小组长的子智能体）。
+          // 用户 2026-12-04 要求「这些都要可以设置」，所以放在名册上方、与名册一起保存。
+          // 复用既有样式（intro / grid / field / label / control / hint），不新增 style key。
+          h.jsxs('div', {
+            style: { display: 'grid', gap: '8px' },
+            children: [
+              h.jsx('p', { style: styles.label, children: t('limitsTitle') }),
+              h.jsx('p', { style: styles.intro, children: t('limitsIntro') }),
+              h.jsx('div', {
+                style: styles.grid,
+                children: (state.limitSpecs || []).map((spec) => h.jsxs('div', {
+                  key: spec.field,
+                  style: styles.field,
+                  children: [
+                    h.jsx('label', { style: styles.label, htmlFor: 'commander-limit-' + spec.field, children: t(spec.labelKey) }),
+                    h.jsx('input', {
+                      id: 'commander-limit-' + spec.field,
+                      style: styles.control,
+                      type: 'number',
+                      min: spec.min,
+                      max: spec.max,
+                      step: 1,
+                      value: state.limits[spec.field],
+                      disabled,
+                      onChange: (event) => props.setLimit(spec.field, event.target.value)
+                    }),
+                    h.jsx('p', { style: styles.hint, children: t(spec.hintKey) })
+                  ]
+                }))
+              })
+            ]
+          }),
           state.rows.length === 0
             ? h.jsxs('div', {
                 style: styles.emptyBlock,

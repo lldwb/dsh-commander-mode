@@ -139,6 +139,7 @@ import {
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
+import { createBranchRegistry, evaluateBranchLimit, DEFAULT_MAX_LEADS, DEFAULT_MAX_SUBAGENTS_PER_LEAD } from './lib/branch-limits.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
@@ -1597,6 +1598,8 @@ export function apply(ctx) {
     try {
       if (agent === undefined || agent === null) return;
       rememberSessionTree(agent);
+      // 1.87.0：记「谁是谁的下级」，供分支上限判定（只记活着的，disposed 时移除）。
+      noteBranchChild(agent);
       // 1.68.1：只给**指挥者本人**屏蔽执行类工具（小组长/子智能体必须保留执行能力）。
       restrictExecutorToolsFor(agent);
       // 1.70.0：把新建小组长的 sessionId 写进工单 owner——重启后才有"谁是活的"的确定性依据。
@@ -1646,6 +1649,8 @@ export function apply(ctx) {
   // 绝不能让会话本身出错（append 重入保护也要求这里不写会话日志）。
   ctx.on('agent/disposed', ({ agent } = {}) => {
     try {
+      // 1.87.0：下级结束 → 释放它占的分支额度。
+      forgetBranchChild(agent);
       supervisor.untrack(agent);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 监督器 untrack 失败：%o', error);
@@ -1841,6 +1846,114 @@ export function apply(ctx) {
       ctx.logger?.warn?.('commander-mode: 检测到用户反复提醒（%d 条），已提示归纳成规范文件（会话 %s）', repeated.length, sessionId);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 反复提醒检测失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 1.87.0：**活着的下级计数**（指挥官→小组长、小组长→子智能体）。
+   *
+   * 只靠运行时事件维护，**不遍历子会话树**——本插件三次卡死事故（reassign 408s、
+   * resume_subagents 530s、list_agents 518s）全是遍历子树导致的，做限流的判定
+   * 绝不能自己变成慢操作。
+   */
+  const branchRegistry = createBranchRegistry();
+
+  /**
+   * 1.87.0：记一个下级（`agent/created` 时调用）。
+   *
+   * 父会话 id 从 `requestHeader().parentSession` 读；读不到就不记（宁可少算一次，
+   * 也不要污染别人的额度）。
+   *
+   * @param {object} agent - 新建的 agent。
+   * @returns {void}
+   */
+  function noteBranchChild(agent) {
+    try {
+      const childSessionId = sessionIdOf(agent);
+      if (childSessionId === undefined) return;
+      const header = typeof agent?.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined;
+      const parentSessionId = typeof header?.parentSession === 'string' ? header.parentSession : '';
+      if (parentSessionId === '') return;
+      branchRegistry.add(parentSessionId, childSessionId);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 记录下级失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 1.87.0：释放一个下级占的额度（`agent/disposed` 时调用）。
+   *
+   * @param {object} agent - 被销毁的 agent。
+   * @returns {void}
+   */
+  function forgetBranchChild(agent) {
+    try {
+      const childSessionId = sessionIdOf(agent);
+      if (childSessionId === undefined) return;
+      branchRegistry.remove(childSessionId);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 释放下级额度失败（忽略）：%o', error);
+    }
+  }
+
+  /**
+   * 1.87.0：**分支上限硬门禁**——指挥官最多 16 个小组长、每个小组长最多 16 个子智能体。
+   *
+   * 用户 2026-12-04 要求把这两个数从「协议里的建议值」变成「确定性拦截」。
+   * 判定只用内存计数（不遍历树），代价 O(1)。
+   *
+   * 层级判据：
+   * - 发起者是**非委派** agent（指挥官）且工具是 `subagent`/`subagent_fork` → 数它的下级 = 小组长；
+   * - 发起者是**委派** agent 且是 L1（小组长，`delegationDepth === 1`）→ 数它的下级 = 子智能体。
+   *   更深的层级（L2 及以下）本插件不限制：那是宿主 `maxDepth` 的事。
+   *
+   * @param {object} exec - `tools/pre-execute` 的执行上下文。
+   * @returns {{ kind: 'deny', reason: string } | undefined} 拒绝决策或放行。
+   */
+  function evaluateBranchGate(exec) {
+    try {
+      const toolName = typeof exec?.name === 'string' ? exec.name : '';
+      if (toolName !== 'subagent' && toolName !== 'subagent_fork') return undefined;
+      const agent = exec?.agent;
+      if (agent === undefined || agent === null) return undefined;
+      const parentSessionId = sessionIdOf(agent);
+      if (parentSessionId === undefined) return undefined;
+      const options = readOptions();
+      const delegated = isDelegatedAgent(agent);
+      let kind;
+      let limit;
+      let ownerLabel = '';
+      if (!delegated) {
+        kind = 'lead';
+        limit = Number.isFinite(options?.maxLeads) ? options.maxLeads : DEFAULT_MAX_LEADS;
+        ownerLabel = '指挥官本人';
+      } else {
+        // 只有 L1（小组长）这一层受「每小组长 16 个小弟」约束。
+        let depth = null;
+        try {
+          const header = typeof agent?.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined;
+          depth = typeof header?.delegationDepth === 'number' ? header.delegationDepth : null;
+        } catch {
+          depth = null;
+        }
+        if (depth !== 1) return undefined;
+        kind = 'subagent';
+        limit = Number.isFinite(options?.maxSubagentsPerLead) ? options.maxSubagentsPerLead : DEFAULT_MAX_SUBAGENTS_PER_LEAD;
+        const name = typeof agent?.name === 'string' && agent.name !== '' ? agent.name : parentSessionId.slice(0, 8);
+        ownerLabel = `小组长 \`${name}\``;
+      }
+      const current = branchRegistry.count(parentSessionId);
+      const decision = evaluateBranchLimit({ kind, parentSessionId, current, limit, ownerLabel });
+      if (decision.kind !== 'deny') return undefined;
+      ctx.logger?.info?.(
+        'commander-mode: 分支上限拒绝（%s，当前 %d / 上限 %d，会话 %s）',
+        kind, current, limit, parentSessionId,
+      );
+      return decision;
+    } catch (error) {
+      // 判定失败一律放行：门禁自己出错不能把派发掐死。
+      ctx.logger?.debug?.('commander-mode: 分支上限判定失败，已放行：%o', error);
+      return undefined;
     }
   }
 
@@ -2464,6 +2577,15 @@ export function apply(ctx) {
           ctx.logger?.info?.('commander-mode: 拒绝指挥官自己写团队进度（%s）', toolName);
           return hierarchyDecision;
         }
+      }
+
+      // 1.87.0 **分支上限硬门禁**（用户 2026-12-04）：
+      //   指挥官最多 16 个活小组长、每个小组长最多 16 个活子智能体。
+      // 改动前 `maxTeammates` / `maxFanoutPerLead` 只是写进协议的建议值，开多少都没人拦。
+      // 判定只用内存计数（O(1)，不遍历子会话树），且读不到身份时放行。
+      {
+        const branchDecision = evaluateBranchGate(exec);
+        if (branchDecision !== undefined) return branchDecision;
       }
 
       // 7.2.0 完成语义门禁（用户 2026-11-14 硬要求）：小组长的下级没干完，不能把小组长

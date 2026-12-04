@@ -1,0 +1,104 @@
+/**
+ * 1.87.0：分支硬上限——指挥官 ≤16 个小组长、每位小组长 ≤16 个子智能体。
+ *
+ * ## 用户要求（2026-12-04）
+ *
+ * > 每个指挥官最多只能有 16 个小组长，每个小组长最多只能有 16 个子智能体
+ * > 这个数量你看是否合适？
+ *
+ * ## 评估结论（写进代码而不是只回在对话里）
+ *
+ * | 项 | 值 | 判断 |
+ * |---|---|---|
+ * | 指挥官 → 小组长 | **16** | **合理**：与宿主 `subagent.maxActiveSubagents`（默认 16）对齐，等于全局并发额度 |
+ * | 小组长 → 子智能体 | **16** | **作为上限合理**，但 16×16=256 是**扇出配额**而非并发——真实并发仍受宿主 16 限制 |
+ *
+ * 关键区分：**硬上限 ≠ 建议值**。硬上限是"再多就拒"，协议里的建议值（`maxTeammates` /
+ * `maxFanoutPerLead`）仍保持更小的数（8 / 4），避免模型以为"可以开满 16"。
+ *
+ * 为什么按「活着的下级」计数：额度语义是并发扇出；已结束的下级不占额度，
+ * 否则长会话跑几轮就永久卡死。
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  DEFAULT_MAX_LEADS,
+  DEFAULT_MAX_SUBAGENTS_PER_LEAD,
+  createBranchRegistry,
+  evaluateBranchLimit,
+} from '../lib/branch-limits.js';
+
+test('1.87.0：默认上限是 16 / 16（用户指定）', () => {
+  assert.equal(DEFAULT_MAX_LEADS, 16);
+  assert.equal(DEFAULT_MAX_SUBAGENTS_PER_LEAD, 16);
+});
+
+test('1.87.0：未达上限放行', () => {
+  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 15, limit: 16 });
+  assert.equal(result.kind, 'allow');
+});
+
+test('1.87.0：达到上限拒绝（第 17 个起）', () => {
+  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 16, limit: 16 });
+  assert.equal(result.kind, 'deny');
+  assert.ok(result.reason.includes('16'), result.reason);
+  assert.ok(result.reason.includes('小组长'), result.reason);
+});
+
+test('1.87.0：小组长层同样按 16 拒绝，且文案说"子智能体"', () => {
+  const result = evaluateBranchLimit({
+    kind: 'subagent', parentSessionId: 'lead-1', current: 16, limit: 16, ownerLabel: '小组长 `x`',
+  });
+  assert.equal(result.kind, 'deny');
+  assert.ok(result.reason.includes('子智能体'), result.reason);
+  assert.ok(result.reason.includes('小组长 `x`'), result.reason);
+});
+
+test('1.87.0：拒绝文案给出三条可执行出路（不是只说"不行"）', () => {
+  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 16, limit: 16 });
+  assert.ok(result.reason.includes('收口'), result.reason);
+  assert.ok(result.reason.includes('send_message'), result.reason);
+  assert.ok(result.reason.includes('maxLeads'), result.reason);
+});
+
+test('1.87.0：拿不到父会话 id 时放行（门禁不能因为读不到身份掐死派发）', () => {
+  assert.equal(evaluateBranchLimit({ kind: 'lead', parentSessionId: '', current: 99, limit: 16 }).kind, 'allow');
+});
+
+test('1.87.0：注册表只记活着的下级，disposed 后额度释放', () => {
+  const registry = createBranchRegistry();
+  registry.add('root', 'lead-1');
+  registry.add('root', 'lead-2');
+  assert.equal(registry.count('root'), 2);
+  registry.remove('lead-1');
+  assert.equal(registry.count('root'), 1);
+  registry.remove('lead-2');
+  assert.equal(registry.count('root'), 0);
+});
+
+test('1.87.0：重复 add 同一子会话不会重复占额度（resume 场景）', () => {
+  const registry = createBranchRegistry();
+  registry.add('root', 'lead-1');
+  registry.add('root', 'lead-1');
+  assert.equal(registry.count('root'), 1);
+});
+
+test('1.87.0：换父级时从旧父级摘掉（不会两边都算）', () => {
+  const registry = createBranchRegistry();
+  registry.add('root-a', 'child-1');
+  registry.add('root-b', 'child-1');
+  assert.equal(registry.count('root-a'), 0);
+  assert.equal(registry.count('root-b'), 1);
+});
+
+test('1.87.0：空 id / 非字符串不会污染注册表', () => {
+  const registry = createBranchRegistry();
+  registry.add('', 'x');
+  registry.add('root', '');
+  registry.add(undefined, 'y');
+  assert.equal(registry.count('root'), 0);
+  registry.remove('');
+  assert.equal(registry.count('root'), 0);
+});

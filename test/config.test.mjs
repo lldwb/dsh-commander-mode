@@ -61,7 +61,7 @@ test('默认配置保持 0.1.x 的行为', () => {
   assert.deepEqual(config.blockedTools, [...DEFAULT_BLOCKED_TOOLS]);
 });
 
-test('specialists 是唯一的 volatile 字段，默认是出厂预置名册', () => {
+test('volatile 字段 = specialists + 两个分支上限，默认是出厂预置名册', () => {
   // 只有 volatile 字段才能被「设置 → 插件」读写。名册不 volatile → 设置页只能看不能改；
   // 别的字段变成 volatile → 设置页会暴露加载期配置的编辑入口（改了也不生效）。
   assert.equal(Config.dict.specialists.meta.volatile, true);
@@ -76,6 +76,8 @@ test('specialists 是唯一的 volatile 字段，默认是出厂预置名册', (
     assert.equal(entry.model, '', `${entry.id} 的 model 应为空（继承指挥者）`);
     assert.ok(entry.description.length > 0, `${entry.id} 必须有定位描述`);
   }
+  // 1.87.0：`maxLeads` / `maxSubagentsPerLead` 是**故意 volatile** 的（设置页可改），
+  // 其余字段仍不该 volatile（它们是加载期配置，改了不生效）。
   for (const key of ['maxSpecialists', 'confirmPlan', 'escalateOnConflict', 'maxTeammates', 'delegationHierarchy', 'blockedTools', 'registerSkill']) {
     assert.notEqual(Config.dict[key].meta?.volatile, true, `${key} 不该是 volatile`);
   }
@@ -336,6 +338,8 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
+    maxLeads: 16,
+    maxSubagentsPerLead: 16,
       // 6.0.0：schema 默认是 8；这里的 8 是 `readMaxTeammates()` 对"完全没给
       // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
       maxTeammates: 8,
@@ -459,6 +463,8 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
+    maxLeads: 16,
+    maxSubagentsPerLead: 16,
     maxTeammates: 9,
     delegationHierarchy: false,
     blockedTools: ['read'],
@@ -747,7 +753,7 @@ test('3.1.0 禁止等待：配置里不存在 maxWaitMs（不设开关）', () =
   assert.ok(warnings.some((line) => line.includes('maxWaitMs')), '旧配置键应被报成未知键');
 });
 
-test('3.1.0 / 7.0.1：resolveConfig 恰好输出 23 个键，且等待/Worker 读取器已删除', () => {
+test('3.1.0 / 7.0.1：resolveConfig 恰好输出 25 个键（1.87.0 起 +2 分支上限），且等待/Worker 读取器已删除', () => {
   // 21 = 3.0.0 的 27 个加载期键去掉 maxWaitMs（specialists 本来就不进 options），
   // 7.0.1 再去掉 5 个 Worker 键（workerSessions / workRoot / maxWorkers /
   // prepareCommand / workerPermission —— 实现已删除，schema 保留仅为兼容旧配置）。
@@ -755,7 +761,7 @@ test('3.1.0 / 7.0.1：resolveConfig 恰好输出 23 个键，且等待/Worker �
   const { options } = resolveConfig({});
   // 9.1.0：并发控制新增 maxActiveTasks / sameAreaParallel（21 → 23）。
   // 1.57.0：回合吞吐新增 minTurnAdvances（23 → 24）；1.58.0：分工新增 maxFanoutPerLead（24 → 25）。
-  assert.equal(Object.keys(options).length, 26);
+  assert.equal(Object.keys(options).length, 28);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');
