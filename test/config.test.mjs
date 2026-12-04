@@ -52,16 +52,17 @@ test('默认配置保持 0.1.x 的行为', () => {
   const config = Config();
   assert.equal(config.confirmPlan, true);
   assert.equal(config.escalateOnConflict, true);
-  // 6.0.0（DSH 0.2.2-rc.2）：`agent-team.maxMembers` 概念已移除，真实并行上限由宿主
-  // `subagent.maxActiveSubagents` 决定（rc.2 默认 8）。本插件的 maxTeammates 只是写进
-  // 协议的**建议值**，默认从 16 改为 8（与宿主默认对齐）。
-  assert.equal(config.maxTeammates, 8);
+  // 1.87.1（用户 2026-12-04）：`maxTeammates` / `maxFanoutPerLead` 不再是"只写进协议的建议值"，
+  // 而是**硬上限**（派发门禁直接拦），且改成 volatile 让设置页可改——所以这里读到的是引用，要 .get()。
+  assert.equal(config.maxTeammates.get(), 8);
+  assert.equal(config.maxFanoutPerLead.get(), 4);
+  assert.equal(config.maxActiveTasks.get(), 8);
   assert.equal(config.registerSkill, true);
   assert.equal(config.maxSpecialists, 20);
   assert.deepEqual(config.blockedTools, [...DEFAULT_BLOCKED_TOOLS]);
 });
 
-test('volatile 字段 = specialists + 两个分支上限，默认是出厂预置名册', () => {
+test('volatile 字段 = specialists + 三个并发限额，默认是出厂预置名册', () => {
   // 只有 volatile 字段才能被「设置 → 插件」读写。名册不 volatile → 设置页只能看不能改；
   // 别的字段变成 volatile → 设置页会暴露加载期配置的编辑入口（改了也不生效）。
   assert.equal(Config.dict.specialists.meta.volatile, true);
@@ -78,7 +79,7 @@ test('volatile 字段 = specialists + 两个分支上限，默认是出厂预置
   }
   // 1.87.0：`maxLeads` / `maxSubagentsPerLead` 是**故意 volatile** 的（设置页可改），
   // 其余字段仍不该 volatile（它们是加载期配置，改了不生效）。
-  for (const key of ['maxSpecialists', 'confirmPlan', 'escalateOnConflict', 'maxTeammates', 'delegationHierarchy', 'blockedTools', 'registerSkill']) {
+  for (const key of ['maxSpecialists', 'confirmPlan', 'escalateOnConflict', 'delegationHierarchy', 'blockedTools', 'registerSkill']) {
     assert.notEqual(Config.dict[key].meta?.volatile, true, `${key} 不该是 volatile`);
   }
 });
@@ -111,8 +112,8 @@ test('maxTeammates 被限制在 1-16', () => {
   // 100 会让模型一次扇出几十个小组长把配额烧光。
   // 3.0.0（规则 2）：上限从 12 抬到 16，给宿主把 maxActiveSubagents 调大的部署留空间。
   // 6.0.0：默认值 16 → 8（宿主 `subagent.maxActiveSubagents` 默认 8）；上限仍是 16。
-  assert.equal(Config({ maxTeammates: 1 }).maxTeammates, 1);
-  assert.equal(Config({ maxTeammates: 16 }).maxTeammates, 16);
+  assert.equal(Config({ maxTeammates: 1 }).maxTeammates.get(), 1);
+  assert.equal(Config({ maxTeammates: 16 }).maxTeammates.get(), 16);
   assert.throws(() => Config({ maxTeammates: 0 }));
   assert.throws(() => Config({ maxTeammates: 17 }));
 });
@@ -338,8 +339,6 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
-    maxLeads: 16,
-    maxSubagentsPerLead: 16,
       // 6.0.0：schema 默认是 8；这里的 8 是 `readMaxTeammates()` 对"完全没给
       // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
       maxTeammates: 8,
@@ -463,8 +462,6 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
-    maxLeads: 16,
-    maxSubagentsPerLead: 16,
     maxTeammates: 9,
     delegationHierarchy: false,
     blockedTools: ['read'],
@@ -761,7 +758,7 @@ test('3.1.0 / 7.0.1：resolveConfig 恰好输出 25 个键（1.87.0 起 +2 分�
   const { options } = resolveConfig({});
   // 9.1.0：并发控制新增 maxActiveTasks / sameAreaParallel（21 → 23）。
   // 1.57.0：回合吞吐新增 minTurnAdvances（23 → 24）；1.58.0：分工新增 maxFanoutPerLead（24 → 25）。
-  assert.equal(Object.keys(options).length, 28);
+  assert.equal(Object.keys(options).length, 26);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');

@@ -30,20 +30,20 @@ import {
   evaluateBranchLimit,
 } from '../lib/branch-limits.js';
 
-test('1.87.0：默认上限是 16 / 16（用户指定）', () => {
-  assert.equal(DEFAULT_MAX_LEADS, 16);
-  assert.equal(DEFAULT_MAX_SUBAGENTS_PER_LEAD, 16);
+test('1.87.1：默认上限是 8 / 4（建议值即上限，不再是两套数）', () => {
+  assert.equal(DEFAULT_MAX_LEADS, 8);
+  assert.equal(DEFAULT_MAX_SUBAGENTS_PER_LEAD, 4);
 });
 
 test('1.87.0：未达上限放行', () => {
-  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 15, limit: 16 });
+  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 7, limit: 8 });
   assert.equal(result.kind, 'allow');
 });
 
 test('1.87.0：达到上限拒绝（第 17 个起）', () => {
-  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 16, limit: 16 });
+  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 8, limit: 8 });
   assert.equal(result.kind, 'deny');
-  assert.ok(result.reason.includes('16'), result.reason);
+  assert.ok(result.reason.includes('8'), result.reason);
   assert.ok(result.reason.includes('小组长'), result.reason);
 });
 
@@ -60,7 +60,7 @@ test('1.87.0：拒绝文案给出三条可执行出路（不是只说"不行"）
   const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 16, limit: 16 });
   assert.ok(result.reason.includes('收口'), result.reason);
   assert.ok(result.reason.includes('send_message'), result.reason);
-  assert.ok(result.reason.includes('maxLeads'), result.reason);
+  assert.ok(result.reason.includes('小组长上限'), result.reason);
 });
 
 test('1.87.0：拿不到父会话 id 时放行（门禁不能因为读不到身份掐死派发）', () => {

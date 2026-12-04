@@ -17,25 +17,26 @@ import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { Config } from '../lib/config.js';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLIENT = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8');
-const CONFIG = fs.readFileSync(path.join(ROOT, 'lib', 'config.js'), 'utf8');
 
 test('1.87.0：设置页声明了三个限额字段', () => {
-  for (const field of ['maxActiveTasks', 'maxLeads', 'maxSubagentsPerLead']) {
+  for (const field of ['maxActiveTasks', 'maxTeammates', 'maxFanoutPerLead']) {
     assert.ok(CLIENT.includes(`field: '${field}'`), `LIMIT_FIELDS 应声明 ${field}`);
   }
 });
 
-test('1.87.0：三个字段在 Host Config 里都是 volatile（否则设置页存不进去）', () => {
-  for (const field of ['maxActiveTasks', 'maxLeads', 'maxSubagentsPerLead']) {
-    const pattern = new RegExp(`${field}: z\\.number\\([^)]*\\)[^,]*\\.volatile\\(\\)`, 'u');
-    assert.ok(pattern.test(CONFIG), `${field} 必须是 volatile`);
+test('1.87.1：三个字段在 Host Config 里都是 volatile（否则设置页存不进去）', () => {
+  // 直接读 schema 的 meta，别用正则扫源码——`.max(32)` 这类括号会让正则提前截断（踩过一次）。
+  for (const field of ['maxActiveTasks', 'maxTeammates', 'maxFanoutPerLead']) {
+    assert.equal(Config.dict[field]?.meta?.volatile, true, `${field} 必须是 volatile`);
   }
 });
 
 test('1.87.0：限额区块有中文与英文文案（不能只写一边）', () => {
-  for (const key of ['limitsTitle', 'limitsIntro', 'limitMaxActiveTasks', 'limitMaxLeads', 'limitMaxSubagentsPerLead', 'invalidLimits']) {
+  for (const key of ['limitsTitle', 'limitsIntro', 'limitMaxActiveTasks', 'limitMaxTeammates', 'limitMaxFanout', 'invalidLimits']) {
     const hits = CLIENT.split(`${key}:`).length - 1;
     assert.ok(hits >= 2, `${key} 应同时出现在 zh 与 en 词典里（当前 ${hits} 处）`);
   }

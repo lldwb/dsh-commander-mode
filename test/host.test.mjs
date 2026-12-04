@@ -99,7 +99,7 @@ test('行名与设置命名空间一致（commander-mode）', () => {
   assert.equal(name, 'commander-mode');
 });
 
-test('导出 Config，volatile 字段是 specialists 与两个分支上限', () => {
+test('导出 Config，volatile 字段 = 名册 + 三个并发限额', () => {
   assert.ok(Config, 'index.js 必须导出 Config');
   assert.equal(Config.dict.specialists.meta.volatile, true);
   // volatile 字段解析后是引用（有 .get()），不是普通数组。
@@ -111,7 +111,8 @@ test('导出 Config，volatile 字段是 specialists 与两个分支上限', () 
   // 1.87.0：三个**用户可调**的运行期额度也是 volatile，必须出现在设置页。
   // （其余加载期配置仍不该 volatile：改了不生效，暴露编辑入口只会误导。）
   const volatileKeys = Object.keys(Config.dict).filter((key) => Config.dict[key].meta?.volatile === true);
-  assert.deepEqual(volatileKeys, ['specialists', 'maxActiveTasks', 'maxLeads', 'maxSubagentsPerLead']);
+  // 顺序 = schema 里的声明顺序（specialists 在文件靠前，其余三个在各自位置）。
+  assert.deepEqual(volatileKeys, ['specialists', 'maxTeammates', 'maxActiveTasks', 'maxFanoutPerLead']);
 });
 
 test('specialist 的 schema 与 SpecialistSchema 同义（字段集一致）', () => {

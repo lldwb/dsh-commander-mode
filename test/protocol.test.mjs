@@ -163,10 +163,12 @@ test('confirmPlan / escalateOnConflict 仍是两条独立开关', () => {
 });
 
 test('maxTeammates 会写进协议，非法值回退 8', () => {
-  assert.ok(renderCommanderSection({ maxTeammates: 7 }).includes('并行建议不超过 7 个'));
+  assert.ok(renderCommanderSection({ maxTeammates: 7 }).includes('最多带 7 个小组长'));
   const fallback = renderCommanderSection({ maxTeammates: Number.NaN });
-  assert.ok(fallback.includes('并行建议不超过 8 个'), '非法 maxTeammates 应回退 8');
-  assert.ok(fallback.includes('subagent.maxActiveSubagents'), '必须说明真实上限由宿主决定');
+  assert.ok(fallback.includes('最多带 8 个小组长'), '非法 maxTeammates 应回退 8');
+  // 1.87.1：它现在是**硬上限**，但真实并发仍受宿主约束——两句话都要在场。
+  assert.ok(fallback.includes('硬上限'), '必须说明这是硬上限');
+  assert.ok(fallback.includes('subagent.maxActiveSubagents'), '必须说明真实并发仍受宿主约束');
 });
 
 // ------------------------------------------------ 任务登记册（9.0.0 核心） ---

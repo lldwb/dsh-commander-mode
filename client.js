@@ -100,14 +100,14 @@ window.__ModuleLoader__.load({
       countInherited: '{count} inherit the commander model',
       // 1.87.0: numeric concurrency limits.
       limitsTitle: 'Concurrency limits',
-      limitsIntro: 'These three numbers cap how much work one commander can run at once. The recommended fan-out is lower than the hard cap; hitting a cap is rejected by the gate, so close finished work first.',
+      limitsIntro: 'These three numbers are hard caps: exceeding one is rejected by the gate. Close finished work first, or reuse existing members with send_message.',
       limitMaxActiveTasks: 'Active task cap',
       limitMaxActiveTasksHint: 'Tasks in progress at once in one session (0 = unlimited). Exceeding it rejects new dispatches.',
-      limitMaxLeads: 'Team lead cap',
-      limitMaxLeadsHint: 'How many live team leads one commander may have at once (hard gate).',
-      limitMaxSubagentsPerLead: 'Subagents per lead cap',
-      limitMaxSubagentsPerLeadHint: 'How many live subagents one team lead may have at once (hard gate).',
-      invalidLimits: 'Limits must be integers within range (active tasks 0–64, others 1–64).',
+      limitMaxTeammates: 'Team lead cap',
+      limitMaxTeammatesHint: 'How many live team leads one commander may have at once (hard gate).',
+      limitMaxFanout: 'Subagents per lead cap',
+      limitMaxFanoutHint: 'How many live subagents one team lead may have at once (hard gate).',
+      invalidLimits: 'Limits must be integers within the allowed range (active tasks 0–32, others 1–16).',
       save: 'Save',
       saving: 'Saving…',
       savingFailed: 'The deployment did not accept this roster; your edits were kept for you to correct.',
@@ -161,14 +161,14 @@ window.__ModuleLoader__.load({
       countInherited: '{count} 位继承你的模型',
       // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
       limitsTitle: '并发限额',
-      limitsIntro: '这三个数决定一个指挥者能同时推进多少活。建议值不等于上限：硬上限到了会被门禁直接拒绝，先收口再派新的。',
+      limitsIntro: '这三个数就是硬上限：到了会被门禁直接拒绝。先收口已完成的线，或用 send_message 复用现有的人。',
       limitMaxActiveTasks: '活跃任务上限',
       limitMaxActiveTasksHint: '同一会话同时「在跑」的任务数（0 = 不限）。超了派发会被拒。',
-      limitMaxLeads: '小组长上限',
-      limitMaxLeadsHint: '一位指挥者最多同时带几个活着的小组长（硬门禁）。',
-      limitMaxSubagentsPerLead: '每位小组长的子智能体上限',
-      limitMaxSubagentsPerLeadHint: '一位小组长最多同时带几个活着的子智能体（硬门禁）。',
-      invalidLimits: '限额必须是整数，且在允许范围内（活跃任务 0–64，其余 1–64）。',
+      limitMaxTeammates: '小组长上限',
+      limitMaxTeammatesHint: '一位指挥者最多同时带几个活着的小组长（硬门禁）。',
+      limitMaxFanout: '每位小组长的子智能体上限',
+      limitMaxFanoutHint: '一位小组长最多同时带几个活着的子智能体（硬门禁）。',
+      invalidLimits: '限额必须是整数且在内置范围内（活跃任务 0–32，其余 1–16）。',
       save: '保存',
       saving: '保存中…',
       savingFailed: '本部署没有接受这份名册，已保留你的改动供你修正。',
@@ -268,9 +268,9 @@ window.__ModuleLoader__.load({
      * 自动生成页（名册是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
      */
     const LIMIT_FIELDS = [
-      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 64, fallback: 8 },
-      { field: 'maxLeads', labelKey: 'limitMaxLeads', hintKey: 'limitMaxLeadsHint', min: 1, max: 64, fallback: 16 },
-      { field: 'maxSubagentsPerLead', labelKey: 'limitMaxSubagentsPerLead', hintKey: 'limitMaxSubagentsPerLeadHint', min: 1, max: 64, fallback: 16 },
+      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 32, fallback: 8 },
+      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 1, max: 16, fallback: 8 },
+      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 1, max: 16, fallback: 4 },
     ];
 
     /**

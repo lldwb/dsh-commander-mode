@@ -1925,7 +1925,7 @@ export function apply(ctx) {
       let ownerLabel = '';
       if (!delegated) {
         kind = 'lead';
-        limit = Number.isFinite(options?.maxLeads) ? options.maxLeads : DEFAULT_MAX_LEADS;
+        limit = Number.isFinite(options?.maxTeammates) ? options.maxTeammates : DEFAULT_MAX_LEADS;
         ownerLabel = '指挥官本人';
       } else {
         // 只有 L1（小组长）这一层受「每小组长 16 个小弟」约束。
@@ -1938,7 +1938,7 @@ export function apply(ctx) {
         }
         if (depth !== 1) return undefined;
         kind = 'subagent';
-        limit = Number.isFinite(options?.maxSubagentsPerLead) ? options.maxSubagentsPerLead : DEFAULT_MAX_SUBAGENTS_PER_LEAD;
+        limit = Number.isFinite(options?.maxFanoutPerLead) ? options.maxFanoutPerLead : DEFAULT_MAX_SUBAGENTS_PER_LEAD;
         const name = typeof agent?.name === 'string' && agent.name !== '' ? agent.name : parentSessionId.slice(0, 8);
         ownerLabel = `小组长 \`${name}\``;
       }
