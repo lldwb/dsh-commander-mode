@@ -102,12 +102,12 @@ window.__ModuleLoader__.load({
       limitsTitle: 'Concurrency limits',
       limitsIntro: 'These three numbers are hard caps: exceeding one is rejected by the gate. Close finished work first, or reuse existing members with send_message.',
       limitMaxActiveTasks: 'Active task cap',
-      limitMaxActiveTasksHint: 'Tasks in progress at once in one session (0 = unlimited). Exceeding it rejects new dispatches.',
+      limitMaxActiveTasksHint: 'Tasks in progress at once in one session, 0-16; 0 = unlimited. Exceeding it rejects new dispatches.',
       limitMaxTeammates: 'Team lead cap',
-      limitMaxTeammatesHint: 'How many live team leads one commander may have at once (hard gate).',
+      limitMaxTeammatesHint: 'How many live team leads one commander may have at once, 0-16; 0 = unlimited (hard gate).',
       limitMaxFanout: 'Subagents per lead cap',
-      limitMaxFanoutHint: 'How many live subagents one team lead may have at once (hard gate).',
-      invalidLimits: 'Limits must be integers within the allowed range (active tasks 0–32, others 1–16).',
+      limitMaxFanoutHint: 'How many live subagents one team lead may have at once, 0-16; 0 = unlimited (hard gate).',
+      invalidLimits: 'Limits must be integers from 0 to 16 (0 = unlimited).',
       save: 'Save',
       saving: 'Saving…',
       savingFailed: 'The deployment did not accept this roster; your edits were kept for you to correct.',
@@ -161,14 +161,14 @@ window.__ModuleLoader__.load({
       countInherited: '{count} 位继承你的模型',
       // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
       limitsTitle: '并发限额',
-      limitsIntro: '这三个数就是硬上限：到了会被门禁直接拒绝。先收口已完成的线，或用 send_message 复用现有的人。',
+      limitsIntro: '这三个数就是硬上限（0–16，0 = 不限）：到了会被门禁直接拒绝。先收口已完成的线，或用 send_message 复用现有的人。',
       limitMaxActiveTasks: '活跃任务上限',
-      limitMaxActiveTasksHint: '同一会话同时「在跑」的任务数（0 = 不限）。超了派发会被拒。',
+      limitMaxActiveTasksHint: '同一会话同时「在跑」的任务数，0–16，0 = 不限。超了派发会被拒。',
       limitMaxTeammates: '小组长上限',
-      limitMaxTeammatesHint: '一位指挥者最多同时带几个活着的小组长（硬门禁）。',
+      limitMaxTeammatesHint: '一位指挥者最多同时带几个活着的小组长，0–16，0 = 不限（硬门禁）。',
       limitMaxFanout: '每位小组长的子智能体上限',
-      limitMaxFanoutHint: '一位小组长最多同时带几个活着的子智能体（硬门禁）。',
-      invalidLimits: '限额必须是整数且在内置范围内（活跃任务 0–32，其余 1–16）。',
+      limitMaxFanoutHint: '一位小组长最多同时带几个活着的子智能体，0–16，0 = 不限（硬门禁）。',
+      invalidLimits: '限额必须是 0–16 的整数（0 = 不限）。',
       save: '保存',
       saving: '保存中…',
       savingFailed: '本部署没有接受这份名册，已保留你的改动供你修正。',
@@ -268,9 +268,10 @@ window.__ModuleLoader__.load({
      * 自动生成页（名册是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
      */
     const LIMIT_FIELDS = [
-      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 32, fallback: 8 },
-      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 1, max: 16, fallback: 8 },
-      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 1, max: 16, fallback: 4 },
+      // 1.87.2：三项统一 **0–16，0 = 不限**。
+      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 16, fallback: 6 },
+      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 16, fallback: 8 },
+      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 16, fallback: 4 },
     ];
 
     /**

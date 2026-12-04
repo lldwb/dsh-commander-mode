@@ -56,7 +56,8 @@ test('默认配置保持 0.1.x 的行为', () => {
   // 而是**硬上限**（派发门禁直接拦），且改成 volatile 让设置页可改——所以这里读到的是引用，要 .get()。
   assert.equal(config.maxTeammates.get(), 8);
   assert.equal(config.maxFanoutPerLead.get(), 4);
-  assert.equal(config.maxActiveTasks.get(), 8);
+  // 1.87.2：活跃任务默认 8 → 6（用户 2026-12-04 指定），范围 0–16，0 = 不限。
+  assert.equal(config.maxActiveTasks.get(), 6);
   assert.equal(config.registerSkill, true);
   assert.equal(config.maxSpecialists, 20);
   assert.deepEqual(config.blockedTools, [...DEFAULT_BLOCKED_TOOLS]);
@@ -107,14 +108,15 @@ test('maxSpecialists 允许 0（禁用名册），拒绝负数与小数', () => 
   assert.throws(() => Config({ maxSpecialists: 2.5 }));
 });
 
-test('maxTeammates 被限制在 1-16', () => {
+test('maxTeammates 被限制在 0-16（0 = 不限）', () => {
   // 这个数字会原样写进协议（"建议并行 N 个"）。0 会让协议写出"最多 0 个"，
   // 100 会让模型一次扇出几十个小组长把配额烧光。
   // 3.0.0（规则 2）：上限从 12 抬到 16，给宿主把 maxActiveSubagents 调大的部署留空间。
   // 6.0.0：默认值 16 → 8（宿主 `subagent.maxActiveSubagents` 默认 8）；上限仍是 16。
+  // 1.87.2：下界从 1 放到 0 —— **0 = 不限**（与 maxActiveTasks 同口径）。
+  assert.equal(Config({ maxTeammates: 0 }).maxTeammates.get(), 0);
   assert.equal(Config({ maxTeammates: 1 }).maxTeammates.get(), 1);
   assert.equal(Config({ maxTeammates: 16 }).maxTeammates.get(), 16);
-  assert.throws(() => Config({ maxTeammates: 0 }));
   assert.throws(() => Config({ maxTeammates: 17 }));
 });
 
@@ -286,7 +288,7 @@ test('readBlockedTools 的空数组表示"只留协议约束"', () => {
   assert.deepEqual(readBlockedTools([]), { tools: [], warning: undefined });
 });
 
-test('readMaxTeammates 夹到 1-16 并四舍五入', () => {
+test('readMaxTeammates 夹到 0-16 并四舍五入（0 = 不限）', () => {
   // 这个值会写进 prompt 的并行建议。0 / Infinity / NaN 都会让协议给出无法执行的
   // 建议（"最多 0 个"或"不限量"）。6.0.0：schema 默认 8、裸回退也是 8、上限 16。
   assert.equal(readMaxTeammates(undefined), 8);
@@ -297,8 +299,8 @@ test('readMaxTeammates 夹到 1-16 并四舍五入', () => {
   assert.equal(readMaxTeammates(13), 13, '13 在 1-16 内，不该再被压到 12');
   assert.equal(readMaxTeammates(16), 16);
   assert.equal(readMaxTeammates(17), 16);
-  assert.equal(readMaxTeammates(0), 1);
-  assert.equal(readMaxTeammates(-5), 1);
+  assert.equal(readMaxTeammates(0), 0);
+  assert.equal(readMaxTeammates(-5), 8);
   assert.equal(readMaxTeammates(Number.NaN), 8);
   assert.equal(readMaxTeammates({}), 8);
 });
