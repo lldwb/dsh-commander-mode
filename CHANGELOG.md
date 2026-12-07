@@ -3,6 +3,48 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.93.0 — 2026-12-07
+
+### 新增：指挥者注意力面（工具与提示词只裁指挥者本人）
+
+依据用户 2026-12-07 的指导：「LLM 的注意力是稀缺资源，内容越杂，效果越差」，并参考极简模式
+（minimal：2 个模型工具、46 字符人设）。指挥者只需要判断与调度，不需要全套执行工具；但
+preset scope 与小组长 / 子智能体共享，不能直接删工具。实现落在运行时
+`agent.ctx.tools.restrict()` 的 per-agent 层次：
+
+- `attention.leanTools`（默认开）：保留判断 / 调度 / 只读侦察工具（读工具、web、skill、
+  ask_user_question、todo_write、team_task_*、subagent / send_message / list_agents、
+  commander_ticket_*、只读侦察半边与 devkit 只读三件），其余从**指挥者本人**工具表摘掉；
+- `attention.leanPrompt`（默认开）：devkit 的 `devkit:workspace-conventions` 换成
+  「指针 + 关键门禁」精简备忘；`dsh-office` 的 `office:*` section / context 丢弃；
+  被隐藏工具的 `tool:<name>` guidance 段落摘除；
+- `attention.keepTools` / `hideTools` 可追加保留 / 强制隐藏；
+- 小组长与子智能体不受影响（各自 agent scope 上求值）；旧运行时没有 `tools.restrict` 时
+  退回执行期拒绝。
+
+### 改：分层压缩策略不再覆盖用户配置；pruner 阈值保住验收报告
+
+- `lib/compaction-policy.js` 只返回摘要要点（`summaryFocus` / `keepNotes` / `rationale`），
+  不再返回 `pruneRatio` / `compactRatio`，也不再夹回官方默认——修掉「用户在
+  `dsh-session-enhance` 配置的压缩比例被静默忽略」；删除没人消费的 `warningRatio`；
+- `tool-result-pruner` 阈值 8192/4096/1024 → **12288/8192/2048**：子代理结算文本上限是
+  12,000 字符（`lib/specialists.js` 的 `MAX_RESULT_CHARS`），旧阈值会在第一次 L1 微压缩时
+  把一整份验收报告腰斩；
+- `dsh-session-enhance` 的全局压缩配置从此在指挥者模式生效（默认 0.6 / 0.8）。
+
+### 配置
+
+- 新增 `attention: { leanTools, leanPrompt, keepTools, hideTools }`（加载期配置，
+  改完需重启宿主；`attention` 不进 `blockedTools`，也不影响执行期门禁）。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → 1114 tests / 1114 pass / 0 fail（新增
+  `test/attention-surface.test.mjs`，更新 `test/compaction-policy.test.mjs`、
+  `test/config.test.mjs`、`test/capabilities.test.mjs`、`test/plugin.test.mjs`）；
+- locale / 工具名 / 发版门禁脚本结果见本次发布记录；
+- Host 半改动需**完全退出并重开 DSH** 才生效（重启会 dispose 运行中的子代理）。
+
 ## 1.92.0 — 2026-12-07
 
 ### 改：三个限额的默认值定为 8 / 16 / 4；设置页文案大幅精简（用户 2026-12-07 指定）

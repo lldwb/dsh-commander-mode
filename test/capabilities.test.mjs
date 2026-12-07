@@ -235,7 +235,7 @@ test('关键行的 config 与行为一致', () => {
   }
   // group 子行的 config 同样要在。
   const pruner = jsChildRows().find((row) => row.id === 'tool-result-pruner');
-  assert.deepEqual(toEntry(pruner).config, { thresholdChars: 8192, headChars: 4096, tailChars: 1024 });
+  assert.deepEqual(toEntry(pruner).config, { thresholdChars: 12288, headChars: 8192, tailChars: 2048 });
   const workflow = jsChildRows().find((row) => row.id === 'workflow-ptc');
   assert.deepEqual(toEntry(workflow).config, { provider: 'spawn' });
   // 6.0.0：delegation 三行是「三层指挥链」的运行时依据 —— 两个 subagent 行都带

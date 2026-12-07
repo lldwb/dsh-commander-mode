@@ -1,0 +1,178 @@
+/**
+ * 指挥者注意力面（1.93.0）的纯函数测试。
+ *
+ * 钉住四件事：
+ * 1. 保留清单覆盖「判断 / 调度 / 只读侦察」，不覆盖执行类工具；
+ * 2. `computeHiddenTools` / `computeDenyTools` 的合并语义（保留清单、追加保留、强制隐藏）；
+ * 3. `transformCommanderPresentation` 只收敛指挥者根会话：devkit 约定换成备忘、office 命名空间
+ *    与「被隐藏工具的 guidance」被丢弃、上下文里的 office 提醒也丢弃；
+ * 4. `installPromptSurface` 对子级（小组长 / 子智能体）原样放行 —— 它们的提示词必须完整。
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  COMMANDER_CONVENTIONS_MEMO,
+  COMMANDER_KEEP_TOOLS,
+  DELEGATED_PROMPT_PREFIXES,
+  DEVKIT_SECTION_NAME,
+  computeDenyTools,
+  computeHiddenTools,
+  installPromptSurface,
+  isDelegatedPromptName,
+  normalizeAttentionOptions,
+  shouldDropToolSection,
+  transformCommanderPresentation,
+  visibleToolNames,
+} from '../lib/attention-surface.js';
+
+test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦察，且不含执行类工具', () => {
+  const keep = new Set(COMMANDER_KEEP_TOOLS);
+  for (const tool of [
+    'read', 'glob', 'grep', 'read_image',
+    'web_search', 'web_fetch',
+    'skill', 'ask_user_question', 'todo_write',
+    'team_task_create', 'team_task_list',
+    'subagent', 'subagent_fork', 'send_message', 'list_agents',
+    'commander_ticket_create', 'commander_ticket_update', 'commander_tickets',
+    'ssh_host', 'terminal_read', 'desktop_screenshot', 'browser_snapshot',
+    'devkit_status', 'devkit_sandbox_list', 'devkit_sandbox_compose',
+  ]) {
+    assert.ok(keep.has(tool), `${tool} 应保留（判断/调度/只读侦察需要）`);
+  }
+  for (const tool of [
+    'write', 'edit', 'apply_patch', 'pwsh', 'bash',
+    'office_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
+    'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
+    'terminal_open', 'ssh_exec', 'git_commit', 'annex_add',
+    'devkit_sandbox_run', 'devkit_ui_open',
+  ]) {
+    assert.ok(!keep.has(tool), `${tool} 不应保留（执行类/与指挥无关）`);
+  }
+  assert.equal(new Set(COMMANDER_KEEP_TOOLS).size, COMMANDER_KEEP_TOOLS.length, '保留清单不得重复');
+});
+
+test('1.93.0：computeHiddenTools 的合并语义（基础保留 + 追加保留 + 强制隐藏）', () => {
+  const names = ['read', 'bash', 'write', 'office_convert', 'present', 'skill'];
+  assert.deepEqual(computeHiddenTools(names), ['bash', 'office_convert', 'present', 'write']);
+  assert.deepEqual(
+    computeHiddenTools(names, { keepExtra: ['present'] }),
+    ['bash', 'office_convert', 'write'],
+    'keepExtra 可追加保留',
+  );
+  assert.deepEqual(
+    computeHiddenTools(names, { hideExtra: ['read'] }),
+    ['bash', 'office_convert', 'present', 'read', 'write'],
+    'hideExtra 优先级高于保留清单',
+  );
+});
+
+test('1.93.0：computeDenyTools = blockedTools ∪ 注意力精简清单', () => {
+  const deny = computeDenyTools(['read', 'bash', 'ssh_exec'], { blockedTools: ['write'] });
+  assert.deepEqual(deny, ['bash', 'ssh_exec', 'write']);
+  // blockedTools 为空时也仍然做注意力精简。
+  assert.deepEqual(computeDenyTools(['read', 'bash'], { blockedTools: [] }), ['bash']);
+});
+
+test('1.93.0：shouldDropToolSection 只丢「被隐藏工具」的 guidance 段落', () => {
+  const hidden = new Set(['bash', 'office_convert']);
+  assert.equal(shouldDropToolSection('tool:bash', hidden), true);
+  assert.equal(shouldDropToolSection('tool:bash:note', hidden), true);
+  assert.equal(shouldDropToolSection('tool:office_convert', hidden), true);
+  assert.equal(shouldDropToolSection('tool:read', hidden), false, '保留工具的 guidance 要留着');
+  assert.equal(shouldDropToolSection('tool:subagent:depth', new Set(['bash'])), false, '子串不能误伤');
+  assert.equal(shouldDropToolSection('commander:mode', hidden), false, '非 tool: 前缀不处理');
+});
+
+test('1.93.0：isDelegatedPromptName 只认 office 命名空间', () => {
+  assert.deepEqual([...DELEGATED_PROMPT_PREFIXES], ['office:']);
+  assert.equal(isDelegatedPromptName('office:core'), true);
+  assert.equal(isDelegatedPromptName('office:reminder'), true);
+  assert.equal(isDelegatedPromptName('devkit:workspace-conventions'), false);
+  assert.equal(isDelegatedPromptName('commander:mode'), false);
+  assert.equal(isDelegatedPromptName(''), false);
+});
+
+test('1.93.0：transformCommanderPresentation 收敛 section 与 context，且不改入参', () => {
+  const assembly = {
+    sections: [
+      { name: DEVKIT_SECTION_NAME, text: '完整约定（约 9.5 万字符）' },
+      { name: 'office:docx', text: 'Office 规范' },
+      { name: 'tool:write', text: '写文件指引' },
+      { name: 'tool:read', text: '读文件指引' },
+      { name: 'commander:mode', text: '指挥者协议' },
+    ],
+    contexts: [
+      { name: 'office:reminder', text: 'Office 提醒' },
+      { name: 'commander:tasks', text: '任务登记册' },
+    ],
+    variables: {},
+  };
+  const before = JSON.stringify(assembly);
+  const out = transformCommanderPresentation(assembly, { hidden: new Set(['write', 'docx_build']) });
+  assert.equal(JSON.stringify(assembly), before, '不得修改入参');
+  assert.deepEqual(out.sections.map((section) => section.name), [DEVKIT_SECTION_NAME, 'tool:read', 'commander:mode']);
+  assert.equal(out.sections[0].text, COMMANDER_CONVENTIONS_MEMO, '约定应换成精简备忘');
+  assert.deepEqual(out.contexts.map((context) => context.name), ['commander:tasks']);
+  assert.ok(!COMMANDER_CONVENTIONS_MEMO.includes('{{'), '备忘里不能出现 prompt 变量语法');
+  assert.equal(out.variables, assembly.variables);
+});
+
+test('1.93.0：normalizeAttentionOptions 默认开、可关、数组只收非空字符串', () => {
+  assert.deepEqual(normalizeAttentionOptions(undefined), {
+    leanTools: true, leanPrompt: true, keepTools: [], hideTools: [],
+  });
+  assert.deepEqual(normalizeAttentionOptions({ attention: { leanTools: false, leanPrompt: false } }), {
+    leanTools: false, leanPrompt: false, keepTools: [], hideTools: [],
+  });
+  assert.deepEqual(
+    normalizeAttentionOptions({ attention: { keepTools: [' a ', '', 3, 'b'], hideTools: ['c'] } }),
+    { leanTools: true, leanPrompt: true, keepTools: ['a', 'b'], hideTools: ['c'] },
+  );
+});
+
+test('1.93.0：visibleToolNames 读 agent scope 的工具名，读不到返回空数组', () => {
+  const agent = {
+    ctx: { tools: { definitions: (scope) => (scope === agent ? [{ name: 'read' }, { name: 'write' }, { name: '' }] : []) } },
+  };
+  assert.deepEqual(visibleToolNames(agent), ['read', 'write']);
+  assert.deepEqual(visibleToolNames({}), []);
+  assert.deepEqual(visibleToolNames({ ctx: { tools: { definitions() { throw new Error('gone'); } } } }), []);
+});
+
+test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样放行', async () => {
+  let listener;
+  const ctx = { on: (event, fn) => { assert.equal(event, 'system-prompt/assemble'); listener = fn; return () => {}; } };
+  const warnings = [];
+  const installed = installPromptSurface(ctx, {
+    readOptions: () => ({ attention: { leanTools: true, leanPrompt: true } }),
+    logger: { warn: (...args) => warnings.push(args) },
+    isDelegatedAgent: (agent) => agent?.delegated === true,
+  });
+  assert.equal(typeof installed, 'function');
+
+  const root = { delegated: false, ctx: { tools: { definitions: () => [{ name: 'read' }, { name: 'bash' }] } } };
+  const lead = { delegated: true };
+  const assembly = {
+    sections: [
+      { name: DEVKIT_SECTION_NAME, text: '完整约定' },
+      { name: 'tool:bash', text: '跑命令指引' },
+      { name: 'tool:read', text: '读文件指引' },
+    ],
+    contexts: [],
+    variables: {},
+  };
+  const next = async () => assembly;
+
+  const rootOut = await listener(assembly, { agent: root }, next);
+  assert.deepEqual(rootOut.sections.map((section) => section.name), [DEVKIT_SECTION_NAME, 'tool:read']);
+  assert.equal(rootOut.sections[0].text, COMMANDER_CONVENTIONS_MEMO);
+
+  const leadOut = await listener(assembly, { agent: lead }, next);
+  assert.equal(leadOut, assembly, '小组长/子智能体的提示词必须原样保留');
+
+  const noAgent = await listener(assembly, {}, next);
+  assert.equal(noAgent, assembly);
+  assert.equal(warnings.length, 0);
+});

@@ -128,6 +128,12 @@ import {
 } from './lib/dispatch-gate.js';
 import { resolveConfig } from './lib/config.js';
 import {
+  computeHiddenTools,
+  installPromptSurface,
+  normalizeAttentionOptions,
+  visibleToolNames,
+} from './lib/attention-surface.js';
+import {
   COMMANDER_PROTOCOL,
   SKILL_DESCRIPTION,
   SKILL_NAME,
@@ -238,6 +244,22 @@ export function apply(ctx) {
       return FALLBACK_OPTIONS;
     }
   };
+
+  // ------------------------------------------------ prompt 注意力面 ---
+  //
+  // 只对**指挥者根会话**生效（小组长 / 子智能体共享 preset scope，必须保留完整提示）：
+  // - devkit 的《工作区约定》约 9.5 万字符，对「判断与调度」是纯噪声 → 换成一段精简备忘；
+  // - 被隐藏工具的 guidance 段落一并摘掉（否则提示词会教模型去用看不见的工具）。
+  // 可用 `attention.leanPrompt: false` 关掉。
+  try {
+    installPromptSurface(ctx, {
+      readOptions,
+      logger: ctx.logger,
+      isDelegatedAgent,
+    });
+  } catch (error) {
+    ctx.logger?.warn?.('commander-mode: 安装 prompt 注意力面失败（忽略）：%o', error);
+  }
 
   /**
    * 已**成功安装**的 specialist 名册快照。
@@ -399,17 +421,58 @@ export function apply(ctx) {
       if (restrictedAgents.has(agent)) return;
       // 小组长 / 子智能体必须保留执行工具：它们就是干活的。
       if (isDelegatedAgent(agent)) return;
-      const deny = Array.isArray(readOptions().blockedTools) ? [...readOptions().blockedTools] : [];
-      if (deny.length === 0) return;
+      const options = readOptions();
+      const deny = new Set(Array.isArray(options.blockedTools) ? options.blockedTools : []);
+      const attention = normalizeAttentionOptions(options);
+      let attentionHidden = 0;
+      if (attention.leanTools) {
+        // 1.93.0：注意力面——保留判断/调度/只读侦察需要的工具，其余全部从**指挥者本人**
+        // 的工具表里摘掉（小组长 / 子智能体不受影响：它们在各自 agent scope 上求值）。
+        const names = visibleToolNames(agent);
+        if (names.length > 0) {
+          for (const name of computeHiddenTools(names, {
+            keepExtra: attention.keepTools,
+            hideExtra: attention.hideTools,
+          })) {
+            if (!deny.has(name)) {
+              deny.add(name);
+              attentionHidden += 1;
+            }
+          }
+        }
+      }
+      if (deny.size === 0) return;
       const scopedTools = agent.ctx?.tools;
       if (typeof scopedTools?.restrict !== 'function') {
         // 旧运行时没有这个 API，属正常情况：退回执行期拒绝（blockedTools 仍生效）。
         ctx.logger?.debug?.('commander-mode: agent.ctx.tools.restrict 不可用，仅执行期拒绝');
         return;
       }
-      scopedTools.restrict({ deny });
+      let applied = false;
+      try {
+        scopedTools.restrict({ deny: [...deny] });
+        applied = true;
+      } catch (error) {
+        // `tools.restrict()` 会拒绝「scope-local 工具名」。真遇到这种部署时，退回只屏蔽
+        // blockedTools —— fail-open 的只是「注意力精简」，执行边界必须保住。
+        const fallback = (Array.isArray(options.blockedTools) ? options.blockedTools : []).filter((name) => deny.has(name));
+        if (fallback.length > 0) {
+          try {
+            scopedTools.restrict({ deny: fallback });
+            applied = true;
+          } catch {
+            // 旧运行时 / 异常 scope：退回执行期拒绝。
+          }
+        }
+        ctx.logger?.warn?.('commander-mode: 注意力精简工具表失败，已退回 blockedTools：%o', error);
+      }
+      if (!applied) return;
       restrictedAgents.add(agent);
-      ctx.logger?.info?.('commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个执行类工具（小组长/子智能体不受影响）', deny.length);
+      ctx.logger?.info?.(
+        'commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个工具（注意力精简 %d 个；小组长/子智能体不受影响）',
+        deny.size,
+        attentionHidden,
+      );
     } catch (error) {
       ctx.logger?.warn?.('commander-mode: 工具表屏蔽失败，退回执行期拒绝：%o', error);
     }

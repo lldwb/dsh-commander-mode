@@ -62,6 +62,8 @@ test('默认配置保持 0.1.x 的行为', () => {
   assert.equal(config.registerSkill, true);
   assert.equal(config.maxSpecialists, 20);
   assert.deepEqual(config.blockedTools, [...DEFAULT_BLOCKED_TOOLS]);
+  // 1.93.0：注意力面默认开（只裁指挥者本人）。
+  assert.deepEqual(config.attention, { leanTools: true, leanPrompt: true, keepTools: [], hideTools: [] });
 });
 
 test('volatile 字段 = specialists + 三个限额，默认是出厂预置名册', () => {
@@ -347,6 +349,8 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       // 3.0.0：三层指挥链门禁（只有小组长改进度/排期、指挥官不直调子智能体）默认开启。
       delegationHierarchy: true,
       blockedTools: [...DEFAULT_BLOCKED_TOOLS],
+      // 1.93.0：指挥者注意力面（工具表 + 提示词只裁指挥者本人）。
+      attention: { leanTools: true, leanPrompt: true, keepTools: [], hideTools: [] },
       maxSpecialists: 20,
       ledger: true,
       stateDir: '',
@@ -468,6 +472,7 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     maxTeammates: 9,
     delegationHierarchy: false,
     blockedTools: ['read'],
+    attention: { leanTools: true, leanPrompt: true, keepTools: [], hideTools: [] },
     maxSpecialists: 3,
     ledger: true,
     stateDir: '',
@@ -754,7 +759,7 @@ test('3.1.0 禁止等待：配置里不存在 maxWaitMs（不设开关）', () =
   assert.ok(warnings.some((line) => line.includes('maxWaitMs')), '旧配置键应被报成未知键');
 });
 
-test('3.1.0 / 7.0.1：resolveConfig 恰好输出 25 个键（1.87.0 起 +2 分支上限），且等待/Worker 读取器已删除', () => {
+test('3.1.0 / 7.0.1：resolveConfig 恰好输出 27 个键（1.93.0 起 +1 attention），且等待/Worker 读取器已删除', () => {
   // 21 = 3.0.0 的 27 个加载期键去掉 maxWaitMs（specialists 本来就不进 options），
   // 7.0.1 再去掉 5 个 Worker 键（workerSessions / workRoot / maxWorkers /
   // prepareCommand / workerPermission —— 实现已删除，schema 保留仅为兼容旧配置）。
@@ -762,7 +767,8 @@ test('3.1.0 / 7.0.1：resolveConfig 恰好输出 25 个键（1.87.0 起 +2 分�
   const { options } = resolveConfig({});
   // 9.1.0：并发控制新增 maxActiveTasks / sameAreaParallel（21 → 23）。
   // 1.57.0：回合吞吐新增 minTurnAdvances（23 → 24）；1.58.0：分工新增 maxFanoutPerLead（24 → 25）。
-  assert.equal(Object.keys(options).length, 26);
+  // 1.93.0：注意力面新增 attention（26 → 27）。
+  assert.equal(Object.keys(options).length, 27);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');
