@@ -29,13 +29,13 @@ test('1.84.0：协议不再把「活跃任务上限」写成 4', () => {
   assert.ok(!sentence.includes('上限 4'), `不应把活跃任务上限写成 4：${sentence}`);
 });
 
-test('1.87.2：协议说明配置项名、真实默认值 6、以及 0=不限', () => {
+test('1.92.0：协议说明配置项名、真实默认值 8、以及 0=不限', () => {
   const text = renderCommanderSection({});
   assert.ok(text.includes('maxActiveTasks'), text.slice(0, 200));
   const index = text.indexOf('同时在跑的任务');
   assert.ok(index >= 0, '协议里应有这句');
   const sentence = text.slice(index, index + 200);
-  assert.ok(sentence.includes('默认 6'), `应说明真实默认值 6：${sentence}`);
+  assert.ok(sentence.includes('默认 8'), `应说明真实默认值 8：${sentence}`);
   assert.ok(sentence.includes('0 = 不限'), '应说明 0 表示不限');
 });
 
@@ -53,8 +53,8 @@ test('1.84.0：小组长拿到的协议与指挥官一致（所以这条文案�
   assert.ok(!leader.slice(index, index + 200).includes('默认 4'), '小组长看到的也不能是 4');
 });
 
-test('1.87.2：readMaxActiveTasks 的缺省回退是 6，0 表示不限', () => {
-  assert.equal(readMaxActiveTasks(undefined), 6);
+test('1.92.0：readMaxActiveTasks 的缺省回退是 8，0 表示不限', () => {
+  assert.equal(readMaxActiveTasks(undefined), 8);
   assert.equal(readMaxActiveTasks(0), 0);
   assert.equal(readMaxActiveTasks(4), 4, '显式配置仍然生效（用户想收紧时可以写 4）');
 });

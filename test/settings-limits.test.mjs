@@ -48,33 +48,47 @@ test('1.87.0：保存时会把三个限额写回 Host（scope.set）', () => {
   assert.ok(CLIENT.includes('parseLimits(this.limits)'), '保存前应校验');
 });
 
-test('1.87.7：限额文案区分「活跃数」与「累计额度」口径', () => {
+test('1.92.0：限额文案仍区分「活跃数」与「累计额度」口径（精简但语义不丢）', () => {
   // 标签：两个额度上限要写明「累计」。
   assert.ok(CLIENT.includes('小组长累计上限'), '小组长标签应写累计');
   assert.ok(CLIENT.includes('每位小组长的子智能体累计上限'), '子智能体标签应写累计');
-  // 说明：活跃任务明确是活跃数；额度上限明确不是并发数。
-  assert.ok(CLIENT.includes('按「活跃数」计'), '活跃任务说明要明确是活跃数');
-  assert.ok(CLIENT.includes('是额度，不是并发数'), '额度上限要排除并发数语义');
+  // intro 一句话说清两种口径（1.92.0 精简后仍然保留区分）。
+  assert.ok(CLIENT.includes('活跃数按同时进行计'), '活跃任务要明确是活跃数口径');
+  assert.ok(CLIENT.includes('累计额度只增不减'), '额度上限要明确是累计口径');
   // 英文对称。
   assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
   assert.ok(CLIENT.includes('Subagents per lead lifetime cap'), '英文子智能体标签要写 lifetime');
-  assert.ok(CLIENT.includes('an ACTIVE count, not a budget'), '英文活跃任务说明');
-  assert.ok(CLIENT.includes('LIFETIME BUDGETS (0-64) per session'), '英文额度说明（含新范围）');
+  assert.ok(CLIENT.includes('The active count is simultaneous tasks'), '英文活跃任务说明');
+  assert.ok(CLIENT.includes('lifetime caps never free up'), '英文额度说明');
   assert.ok(!CLIENT.includes('结束或解散'), '不得再暗示存在「解散」动作');
 });
 
-test('1.89.0：额度口径 = 本会话累计创建，结束不归还（用户 2026-12-07 指定）', () => {
-  assert.ok(CLIENT.includes('本会话累计创建的额度'), '要写清额度按累计创建计');
-  assert.ok(CLIENT.includes('下级结束（跑完）也不归还'), '要写清结束不归还');
+test('1.92.0：额度口径 = 本会话累计创建，结束不归还、重启不丢（精简后仍写明）', () => {
+  assert.ok(CLIENT.includes('下级结束也不归还'), '要写清结束不归还');
   assert.ok(CLIENT.includes('跨重启保留'), '要说明额度持久（重启不清零）');
-  assert.ok(CLIENT.includes('小组长累计上限'), '标签要写累计');
-  assert.ok(CLIENT.includes('每位小组长的子智能体累计上限'), '子智能体标签要写累计');
+  assert.ok(CLIENT.includes('本会话累计可创建的小组长数'), '小组长提示要写累计创建');
+  assert.ok(CLIENT.includes('累计可派出的子智能体数'), '子智能体提示要写累计创建');
   assert.ok(!CLIENT.includes('名额随下级自然结束自动释放'), '不得再说自动释放');
   assert.ok(!CLIENT.includes('**累计创建**'), 'UI 提示是纯文本，不能带 markdown 星号');
   // 英文对称
-  assert.ok(CLIENT.includes('LIFETIME BUDGETS (0-64) per session'), '英文要写 lifetime budget 与新范围');
-  assert.ok(CLIENT.includes('does NOT refund the slot'), '英文要写结束不归还');
+  assert.ok(CLIENT.includes('Team leads this session may create in total'), '英文要写累计创建与新范围');
+  assert.ok(CLIENT.includes('once used up, reuse existing members'), '英文要写用完只能复用');
   assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
+});
+
+test('1.92.0：locale 的 settings 词典必须与 client.js 内置词典逐字一致（防漂移门禁）', () => {
+  // 同一个设置页有两份词典：client.js 里 `ctx.locale.register(NS, { zh, en })` 注册的那份
+  // （真正运行时用），以及 locale/*.json 的 settings 段（头部元信息/回落用）。
+  // 两份各写一遍是刻意的（locale 文件要给宿主读），但**值必须一致**——1.92.0 之前 en 已经悄悄
+  // 漂移了 4 个键（intro / savingFailed / savedHint / unavailable），用户切英文就会看到旧文案。
+  // 判据：locale 里每个值都必须逐字出现在 client.js 源码里。
+  for (const file of ['locale/zh.json', 'locale/en.json']) {
+    const dict = JSON.parse(fs.readFileSync(path.join(ROOT, file), 'utf8')).settings;
+    const missing = Object.entries(dict)
+      .filter(([, value]) => !CLIENT.includes(value))
+      .map(([key]) => key);
+    assert.deepEqual(missing, [], `${file} 里这些键的文案与 client.js 词典不一致：${missing.join(', ')}`);
+  }
 });
 
 test('1.91.2：设置页标题为「指挥官模式设置」，页内仍是限额/模板两张卡片', () => {

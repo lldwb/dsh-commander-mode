@@ -338,9 +338,8 @@ test('没有配置服务时用默认值降级（模式仍然成立）', () => {
   preExecute(made.record);
   // 默认值来自 resolveConfig(undefined)，与 schema 默认一致。
   assert.equal(FALLBACK_OPTIONS.confirmPlan, true);
-  // 6.0.0：默认建议并行上限从 16 改为 8（= DSH 0.2.2-rc.2 宿主的
-  // `subagent.maxActiveSubagents` 默认值；插件只是把它写进协议，不自己压低上限）。
-  assert.equal(FALLBACK_OPTIONS.maxTeammates, 8);
+  // 6.0.0：默认建议并行上限从 16 改为 8；1.92.0（用户 2026-12-07）回到 **16**。
+  assert.equal(FALLBACK_OPTIONS.maxTeammates, 16);
   assert.equal(FALLBACK_OPTIONS.delegationHierarchy, true, '三层指挥链门禁默认开启');
 });
 

@@ -162,10 +162,10 @@ test('confirmPlan / escalateOnConflict 仍是两条独立开关', () => {
   assert.ok(noConflict.includes('规划或拆分完成'));
 });
 
-test('maxTeammates 会写进协议，非法值回退 8', () => {
+test('1.92.0：maxTeammates 会写进协议，非法值回退 16', () => {
   assert.ok(renderCommanderSection({ maxTeammates: 7 }).includes('最多带 7 个小组长'));
   const fallback = renderCommanderSection({ maxTeammates: Number.NaN });
-  assert.ok(fallback.includes('最多带 8 个小组长'), '非法 maxTeammates 应回退 8');
+  assert.ok(fallback.includes('最多带 16 个小组长'), '非法 maxTeammates 应回退 16');
   // 1.87.1：它现在是**硬上限**，但真实并发仍受宿主约束——两句话都要在场。
   assert.ok(fallback.includes('硬上限'), '必须说明这是硬上限');
   assert.ok(fallback.includes('subagent.maxActiveSubagents'), '必须说明真实并发仍受宿主约束');
@@ -708,7 +708,7 @@ test('1.87.4：两种建单口径都在决策点教「任务书五段」，且�
     assert.ok(text.includes('不要为了过门禁把事实改写成别的说法'), `${label} 未禁止改词规避门禁`);
   }
   assert.ok(SECTION.includes('只补任务书时**不要传 `status`**'), 'update 补任务书时不要带 status 的提示必须在默认口径里');
-  assert.ok(SECTION.includes('**默认 6，0 = 不限**'), 'maxActiveTasks 文案要与 config.js 默认值 6 一致');
+  assert.ok(SECTION.includes('**默认 8，0 = 不限**'), 'maxActiveTasks 文案要与 config.js 默认值 8 一致');
 });
 
 test('严格流程（requireMandate / requireTicket 打开）→ 渲染 LEDGER_STRICT_RULES', () => {

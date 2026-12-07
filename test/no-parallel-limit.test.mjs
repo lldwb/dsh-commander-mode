@@ -74,14 +74,14 @@ async function gate({ activeCount, maxActiveTasks }) {
   });
 }
 
-test('1.87.2：readMaxActiveTasks 缺省回退 6（与 schema 默认一致），0 = 不限，负数/非法回落 6', () => {
-  assert.equal(readMaxActiveTasks(undefined), 6);
-  assert.equal(readMaxActiveTasks(null), 6);
+test('1.92.0：readMaxActiveTasks 缺省回退 8（与 schema 默认一致），0 = 不限，负数/非法回落 8', () => {
+  assert.equal(readMaxActiveTasks(undefined), 8);
+  assert.equal(readMaxActiveTasks(null), 8);
   assert.equal(readMaxActiveTasks(0), 0, '0 = 显式不限');
-  assert.equal(readMaxActiveTasks(-5), 6, '负数笔误回落到默认值，不悄悄变成不限');
-  assert.equal(readMaxActiveTasks('abc'), 6);
+  assert.equal(readMaxActiveTasks(-5), 8, '负数笔误回落到默认值，不悄悄变成不限');
+  assert.equal(readMaxActiveTasks('abc'), 8);
   assert.equal(readMaxActiveTasks(6), 6, '显式配置可收紧');
-  assert.equal(readMaxActiveTasks(999), 32, '上限夹到 32');
+  assert.equal(readMaxActiveTasks(999), 16, '上限夹到 16（与 schema 上限一致）');
 });
 
 test('1.68.0：6 张在跑时第 7 张仍能派（上限 8 没到）', async () => {

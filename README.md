@@ -434,17 +434,17 @@ attention 摘要里，等用户确认。
 |---|---|
 | **同区域并行** | 新任务的写作用域与一张 `working` 任务有足够深的公共目录前缀（默认 ≥2 段）→ 拒绝；给出三条出路：先收口旧任务 / 用 `supersedes` 显式接管 / 把 scope 收窄到独立子目录 |
 | **换人** | `commander_ticket_create` 传 `supersedes: "t-旧"`：新任务创建后旧任务标 `cancelled`（`reason=superseded`）；仍要先 `send_message` 让旧 owner 停手 |
-| **活跃上限** | 本会话 `working` 任务数达 `maxActiveTasks`（默认 **6**，与配置 schema 默认一致）→ 拒绝派发，先收敛再派；`0` = 不限 |
+| **活跃上限** | 本会话 `working` 任务数达 `maxActiveTasks`（默认 **8**，与配置 schema 默认一致）→ 拒绝派发，先收敛再派；`0` = 不限 |
 
-配置：`maxActiveTasks`（默认 **6**、`0` = 不限）、`sameAreaParallel`（默认 false；`true` 时允许同区域并行）。
+配置：`maxActiveTasks`（默认 **8**、`0` = 不限）、`sameAreaParallel`（默认 false；`true` 时允许同区域并行）。
 判据只读登记册，不读文件系统；读不到状态时放行（沿用「宁可漏拦，不可拦死」）。
 
 ### 三个限额的口径（别混）
 
 | 限额 | 计的是什么 | 口径 |
 |---|---|---|
-| `maxActiveTasks`（默认 6） | 本会话**处于 `working`**（未结算）的任务数 | **活跃数**（同时在跑）；结算/取消后空出名额 |
-| `maxTeammates`（默认 8） | 一位指挥者**累计创建**过的小组长数 | **额度**（只增不减）：下级结束也不归还；按官方持久记录统计，**跨重启保留** |
+| `maxActiveTasks`（默认 8） | 本会话**处于 `working`**（未结算）的任务数 | **活跃数**（同时在跑）；结算/取消后空出名额 |
+| `maxTeammates`（默认 16） | 一位指挥者**累计创建**过的小组长数 | **额度**（只增不减）：下级结束也不归还；按官方持久记录统计，**跨重启保留** |
 | `maxFanoutPerLead`（默认 4） | 一位小组长**累计创建**过的子智能体数 | **额度**（只增不减）：下级结束也不归还；按官方持久记录统计，**跨重启保留** |
 
 `maxTeammates` / `maxFanoutPerLead` 是**本会话的累计额度**，不是并发数：用完 n 个后不能再新建，
@@ -869,7 +869,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `maxSpecialists` | `20` | 模板条数上限（每项 = 一个 preset + 一个工具） |
 | `confirmPlan` | `true` | 是否强制"规划/拆分完成后先让用户确认" |
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
-| `maxTeammates` | `8` | 一位指挥者**累计创建**的小组长**额度上限**（0–64，0 = 不限；硬门禁；下级结束不归还，按官方记录统计、跨重启保留） |
+| `maxTeammates` | `16` | 一位指挥者**累计创建**的小组长**额度上限**（0–64，0 = 不限；硬门禁；下级结束不归还，按官方记录统计、跨重启保留） |
 | `delegationHierarchy` | `true` | 是否启用"任务板写入 / 工单推进状态"两条层级门禁；`false` 只留协议。**放不开派发通道硬门禁** |
 | `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 投影、attention 摘要去重窗口 |
 | `autoMigrate` | `true` | 启动时自动把 schemaVersion 1 账本迁移到 2（备份 + 原子写；失败进入写保护） |
