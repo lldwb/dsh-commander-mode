@@ -129,7 +129,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
   运行时拒绝，硬试只是白烧轮次。
 - **并行上限由宿主决定**：`subagent.maxActiveSubagents`（DSH 0.2.2-rc.2 默认 **8**）。
   互不依赖的工作流各开一个小组长并行推进；**真到上限才排队或复用**，不要因为"怕撞上限"
-  提前串行化。`maxTeammates` 1.87.1 起是**本插件自己的硬门禁**（按**同时存在总量**计、非活跃数；
+  提前串行化。`maxTeammates` 是**本插件自己的硬门禁**（按**同时存在总量**计、非活跃数；
   0 = 不限），与宿主的活跃并发上限是两回事，别混。
 - 这两个数字写在协议正文里（模型读不到运行时配置）：文本与运行时不一致时以本节口径为准。
 
@@ -860,7 +860,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `maxSpecialists` | `20` | 名册条数上限（每项 = 一个 preset + 一个工具） |
 | `confirmPlan` | `true` | 是否强制"规划/拆分完成后先让用户确认" |
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
-| `maxTeammates` | `8` | 一位指挥者**同时存在**的小组长**总量上限**（0–16，0 = 不限；1.87.1 起硬门禁；按活着未解散的下级计，**不是**正在跑回合数） |
+| `maxTeammates` | `8` | 一位指挥者**同时存在**的小组长**总量上限**（0–16，0 = 不限；硬门禁；按活着未解散的下级计，**不是**正在跑回合数） |
 | `delegationHierarchy` | `true` | 是否启用"任务板写入 / 工单推进状态"两条层级门禁；`false` 只留协议。**放不开派发通道硬门禁** |
 | `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 投影、attention 摘要去重窗口 |
 | `autoMigrate` | `true` | 启动时自动把 schemaVersion 1 账本迁移到 2（备份 + 原子写；失败进入写保护） |
