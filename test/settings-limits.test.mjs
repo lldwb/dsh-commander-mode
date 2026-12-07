@@ -77,12 +77,14 @@ test('1.89.0：额度口径 = 本会话累计创建，结束不归还（用户 2
   assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
 });
 
-test('1.91.1：设置页改名「指挥者专家模板」，且分成限额/模板两张卡片', () => {
-  // 用户 2026-12-07：「把 指挥者专家名册 改成 指挥者专家模板」+ 优化界面。
-  assert.ok(CLIENT.includes("title: '指挥者专家模板'"), '中文标题应改为「指挥者专家模板」');
-  assert.ok(CLIENT.includes("title: 'Commander specialist templates'"), '英文标题同步');
+test('1.91.2：设置页标题为「指挥官模式设置」，页内仍是限额/模板两张卡片', () => {
+  // 用户 2026-12-07：「设置页标题，应该改成指挥官模式设置」。
+  // 页面名字不再叫「专家模板」——「专家模板」是页内的小节名。
+  assert.ok(CLIENT.includes("title: '指挥官模式设置'"), '中文标题应为「指挥官模式设置」');
+  assert.ok(CLIENT.includes("title: 'Commander mode settings'"), '英文标题同步');
   assert.ok(!CLIENT.includes('指挥者专家名册'), '不得残留旧标题');
   assert.ok(!CLIENT.includes('恢复预置名册'), '按钮文案同步改为「恢复预置模板」');
+  assert.ok(!CLIENT.includes("title: '指挥者专家模板'"), '页面标题不再叫「指挥者专家模板」');
   assert.ok(CLIENT.includes('rosterSectionTitle'), '模板区需要独立小节标题');
   assert.ok(CLIENT.includes("rosterSectionTitle: '专家模板'"), '中文小节标题');
   // 界面：内容限宽 + 分区卡片 + 数字输入不拉伸。
@@ -93,8 +95,8 @@ test('1.91.1：设置页改名「指挥者专家模板」，且分成限额/模�
   // locale/*.json 的 settings 段是设置页头部的另一份词典（与 client 词典同键维护），必须同步改名。
   const zhLocale = JSON.parse(fs.readFileSync(path.join(ROOT, 'locale/zh.json'), 'utf8'));
   const enLocale = JSON.parse(fs.readFileSync(path.join(ROOT, 'locale/en.json'), 'utf8'));
-  assert.equal(zhLocale.settings.title, '指挥者专家模板', 'locale/zh.json 的 settings.title 必须同步');
-  assert.equal(enLocale.settings.title, 'Commander specialist templates', 'locale/en.json 同步');
+  assert.equal(zhLocale.settings.title, '指挥官模式设置', 'locale/zh.json 的 settings.title 必须同步');
+  assert.equal(enLocale.settings.title, 'Commander mode settings', 'locale/en.json 同步');
   assert.equal(zhLocale.settings.rosterSectionTitle, '专家模板', '新小节标题两套词典同键');
   assert.equal(enLocale.settings.rosterSectionTitle, 'Specialist templates');
   for (const dict of [zhLocale.settings, enLocale.settings]) {

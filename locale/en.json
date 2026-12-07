@@ -4,7 +4,7 @@
     "description": "DSH mode with a three-tier chain (commander → team lead → subagent): the commander plans, delegates and verifies, never executes. A durable task register keeps state, acceptance criteria, evidence and next actions across turns, compaction and restarts; a supervisor nudges, resumes, digests waiting items and gates completion. Legacy ledgers migrate automatically at startup with a backup and write protection. Hard gates on execution and waiting, plus an on-demand six-stage workflow skill."
   },
   "settings": {
-    "title": "Commander specialist templates",
+    "title": "Commander mode settings",
     "description": "You decide, subagents do the work. Ships with six built-in specialists (architecture, implementation, review, testing, security, docs); add, remove, or bind each to its own model.",
     "intro": "Click a row to edit it. Restore brings back the six built-in specialists (draft only — press Save to apply). Templates apply to new sessions; the one you have open keeps what it started with.",
     "emptyTitle": "No specialists yet",

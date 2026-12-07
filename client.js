@@ -1,5 +1,5 @@
 /**
- * `dsh-commander-mode` —— 浏览器半：设置页里的「专家模板」编辑器。
+ * `dsh-commander-mode` —— 浏览器半：「指挥官模式设置」页（限额 + 专家模板两个小节）。
  *
  * ## 形态
  *
@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
      * （`ctx.locale.register(NS, { zh, en })`）——两者保持同键，避免维护漂移。
      */
     const en = {
-      title: 'Commander specialist templates',
+      title: 'Commander mode settings',
       description: 'You decide, subagents do the work. Ships with six built-in specialists (architecture, implementation, review, testing, security, docs); add, remove, or bind each to its own model.',
       intro:
         'Click a row to edit it. Restore brings back the six built-in specialists (draft only — press Save to apply). The template applies to new sessions; the one you have open keeps what it started with.',
@@ -145,7 +145,7 @@ window.__ModuleLoader__.load({
 
     /** 简体中文文案（与 en 逐键对齐）。 */
     const zh = {
-      title: '指挥者专家模板',
+      title: '指挥官模式设置',
       description: '你只做判断，子代理做执行。开箱六位开发流程专家（架构 / 实现 / 审查 / 测试 / 安全 / 文档），可增删、可绑定各自模型。',
       intro:
         '点一行展开编辑；「恢复预置模板」放回出厂六位专家（只改草稿，点「保存」生效）。模板对新会话生效，当前已打开的会话保持启动时的模板。',
