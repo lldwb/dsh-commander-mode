@@ -1,5 +1,5 @@
 /**
- * `dsh-commander-mode` —— 浏览器半：设置页里的「专家名册」编辑器。
+ * `dsh-commander-mode` —— 浏览器半：设置页里的「专家模板」编辑器。
  *
  * ## 形态
  *
@@ -24,20 +24,20 @@
  * 设置命名空间 = Loader 行 id = 本插件 `name` 导出 = `commander-mode`。三处必须一致，
  * 否则 `configForms.whileServed()` 永远为假，设置页会**静默消失且不报错**。
  *
- * ## 出厂预置名册与「恢复预置名册」
+ * ## 出厂预置模板与「恢复预置模板」
  *
- * 插件带一份出厂预置名册（architect / implementer / reviewer / tester /
+ * 插件带一份出厂预置模板（architect / implementer / reviewer / tester /
  * security-auditor / doc-writer），与 Host 半 `lib/presets.js` 的 `DEFAULT_SPECIALISTS`
- * **逐项同值**；本文件内置了一份同值副本（见下方的内置名册常量）——客户端不能 import
+ * **逐项同值**；本文件内置了一份同值副本（见下方的内置模板常量）——客户端不能 import
  * Host 模块，`require` 只解析 shell 静态模块表。
  *
- * 「恢复预置名册」按钮**只把草稿改回这份清单并置 dirty，不写 Host**：用户还要点「保存」
+ * 「恢复预置模板」按钮**只把草稿改回这份清单并置 dirty，不写 Host**：用户还要点「保存」
  * 才落盘、点「放弃」可还原——天然二次确认，所以没有弹窗。草稿已经等于预置清单时按钮禁用。
  *
  * ## provider / model 可以为空（继承指挥者模型）
  *
  * 预置项的路由是空字符串 = **继承指挥者（父会话）的模型**：不同部署可用的模型完全不同，
- * 出厂名册不能硬编码任何 provider/model。所以两栏都允许留空，但**必须同时空或同时填**：
+ * 出厂模板不能硬编码任何 provider/model。所以两栏都允许留空，但**必须同时空或同时填**：
  * 只填一个说明路由不完整，保存前本地就报 `partialRoute` 错误（沿用 `row {row}` 定位）。
  *
  * ## 为什么自绘列表
@@ -83,21 +83,22 @@ window.__ModuleLoader__.load({
      * （`ctx.locale.register(NS, { zh, en })`）——两者保持同键，避免维护漂移。
      */
     const en = {
-      title: 'Commander specialists',
+      title: 'Commander specialist templates',
       description: 'You decide, subagents do the work. Ships with six built-in specialists (architecture, implementation, review, testing, security, docs); add, remove, or bind each to its own model.',
       intro:
-        'Click a row to edit it. Restore brings back the six built-in specialists (draft only — press Save to apply). The roster applies to new sessions; the one you have open keeps what it started with.',
+        'Click a row to edit it. Restore brings back the six built-in specialists (draft only — press Save to apply). The template applies to new sessions; the one you have open keeps what it started with.',
       emptyTitle: 'No specialists yet',
       empty: 'The commander can still delegate through Agent Teams. Add a specialist here to give a role its own prompt and, if you want, its own model.',
       add: 'Add specialist',
       addHint: 'Append an empty specialist row and expand it for editing.',
       remove: 'Remove',
       removeHint: 'Remove this specialist from the draft. Press Save to apply it.',
-      reset: 'Restore built-in roster',
+      reset: 'Restore built-in templates',
       resetHint: 'Restore only rewrites the draft with the six built-in specialists; nothing is saved until you press Save.',
-      resetDone: 'Built-in roster restored in the draft. Review it, then press Save.',
+      resetDone: 'Built-in templates restored in the draft. Review it, then press Save.',
       countUnit: 'specialists',
       countInherited: '{count} inherit the commander model',
+      rosterSectionTitle: 'Specialist templates',
       // 1.87.0: numeric concurrency limits.
       limitsTitle: 'Limits (active count / lifetime budget)',
       limitsIntro: 'Three hard caps (0 = unlimited). The active-task cap is 0-16 and counts tasks in the "working" state at once. The lead and subagent caps are LIFETIME BUDGETS (0-64) per session: they count every child ever created - finishing a child does NOT refund the slot. The budget is derived from the official subagent records and SURVIVES RESTARTS; only deleting the session/records clears it. Once a budget is used up you can only reuse existing members (send_message, cold resume included); creating new ones is rejected.',
@@ -107,13 +108,13 @@ window.__ModuleLoader__.load({
       limitMaxTeammatesHint: 'How many team leads one commander may create over the whole session - a LIFETIME budget (0-64): finishing a lead does NOT free the slot, and the budget survives restarts (derived from official subagent records). 0 = unlimited (hard gate).',
       limitMaxFanout: 'Subagents per lead lifetime cap',
       limitMaxFanoutHint: 'How many subagents one team lead may create over the whole session - a LIFETIME budget (0-64): finishing a subagent does NOT free the slot, and the budget survives restarts (derived from official subagent records). 0 = unlimited (hard gate).',
-      invalidLimits: 'Limits must be integers from 0 to 16 (0 = unlimited).',
+      invalidLimits: 'Limits must be integers (0 = unlimited; active-task cap 0-16, lifetime caps 0-64).',
       save: 'Save',
       saving: 'Saving…',
-      savingFailed: 'The deployment did not accept this roster; your edits were kept for you to correct.',
-      savedHint: 'Roster saved. New sessions get the updated specialist tools; the current session keeps the roster it started with.',
+      savingFailed: 'The deployment did not accept this template; your edits were kept for you to correct.',
+      savedHint: 'Template saved. New sessions get the updated specialist tools; the current session keeps the template it started with.',
       readOnly: 'This deployment stores settings read-only.',
-      unavailable: 'This plugin is not loaded, so its roster cannot be configured right now.',
+      unavailable: 'This plugin is not loaded, so its template cannot be configured right now.',
       fieldId: 'Id',
       fieldProvider: 'Provider',
       fieldModel: 'Model',
@@ -144,21 +145,22 @@ window.__ModuleLoader__.load({
 
     /** 简体中文文案（与 en 逐键对齐）。 */
     const zh = {
-      title: '指挥者专家名册',
+      title: '指挥者专家模板',
       description: '你只做判断，子代理做执行。开箱六位开发流程专家（架构 / 实现 / 审查 / 测试 / 安全 / 文档），可增删、可绑定各自模型。',
       intro:
-        '点一行展开编辑；「恢复预置名册」放回出厂六位专家（只改草稿，点「保存」生效）。名册对新会话生效，当前已打开的会话保持启动时的名册。',
+        '点一行展开编辑；「恢复预置模板」放回出厂六位专家（只改草稿，点「保存」生效）。模板对新会话生效，当前已打开的会话保持启动时的模板。',
       emptyTitle: '还没有专家',
       empty: '指挥者仍可通过「智能体团队」派活。在这里添加专家，可以把某个定位固化下来，并（可选）绑定它的专属模型。',
       add: '添加专家',
       addHint: '追加一行空白专家，并自动展开编辑。',
       remove: '删除',
       removeHint: '从草稿里删掉这位专家；点「保存」后才会生效。',
-      reset: '恢复预置名册',
+      reset: '恢复预置模板',
       resetHint: '重置只会把出厂预置的六位专家放回草稿，点「保存」才会写入。',
-      resetDone: '预置名册已放回草稿。确认后再点「保存」才会写入。',
+      resetDone: '预置模板已放回草稿。确认后再点「保存」才会写入。',
       countUnit: '位专家',
       countInherited: '{count} 位继承你的模型',
+      rosterSectionTitle: '专家模板',
       // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
       limitsTitle: '限额（活跃数 / 累计额度）',
       limitsIntro: '三个硬上限（0 = 不限）。活跃任务上限 0–16，按「同时处于 working」的活跃数计；小组长 / 子智能体上限是本会话累计创建的额度（0–64）：只增不减，下级结束（跑完）也不归还。额度按官方子智能体记录统计，跨重启保留；只有删除会话/记录才会清零。额度用完就不能再新建，只能复用已有成员（send_message，含对已结束会话的冷恢复）；到上限会被门禁直接拒绝。',
@@ -171,10 +173,10 @@ window.__ModuleLoader__.load({
       invalidLimits: '限额必须是 0–64 的整数（0 = 不限；活跃任务上限 0–16）。',
       save: '保存',
       saving: '保存中…',
-      savingFailed: '本部署没有接受这份名册，已保留你的改动供你修正。',
-      savedHint: '名册已保存。新会话会拿到更新后的专家工具；当前会话保持启动时的名册。',
+      savingFailed: '本部署没有接受这份模板，已保留你的改动供你修正。',
+      savedHint: '模板已保存。新会话会拿到更新后的专家工具；当前会话保持启动时的模板。',
       readOnly: '本部署的设置为只读。',
-      unavailable: '该插件当前未加载，暂时无法配置名册。',
+      unavailable: '该插件当前未加载，暂时无法配置模板。',
       fieldId: 'Id',
       fieldProvider: '提供方',
       fieldModel: '模型',
@@ -251,7 +253,7 @@ window.__ModuleLoader__.load({
       };
     }
 
-    /** 名册在 Config 里的字段名（Host `Config.specialists`、客户端 `scope.set` 共用）。 */
+    /** 模板在 Config 里的字段名（Host `Config.specialists`、客户端 `scope.set` 共用）。 */
     const ROSTER_FIELD = 'specialists';
 
     /**
@@ -265,7 +267,7 @@ window.__ModuleLoader__.load({
      * - `maxFanoutPerLead`：一位小组长**同时存在**的子智能体**总量**上限（硬门禁；不是「正在跑回合」的数量）。
      *
      * 为什么放在这张卡片而不是自动生成的表单：本插件用 `configure({ auto: false })` 关掉了
-     * 自动生成页（名册是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
+     * 自动生成页（模板是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
      */
     const LIMIT_FIELDS = [
       // 1.91.0：活跃任务（并发）保持 0–16；两个累计额度抬到 0–64（长会话需要更大预算）。
@@ -309,7 +311,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 名册条目的字段定义，与 `lib/config.js` 的 `SpecialistSchema` 一一对应。
+     * 模板条目的字段定义，与 `lib/config.js` 的 `SpecialistSchema` 一一对应。
      * `labelKey` / `hintKey` 分开写，避免字段名与卡片文案键撞名
      * （`description` 既是字段名，也是卡片一句话的键）。
      */
@@ -356,7 +358,7 @@ window.__ModuleLoader__.load({
     const SPECIALIST_ID = /^[a-z][a-z0-9_-]{0,47}$/;
 
     /**
-     * 出厂预置名册，与 Host 半 `lib/presets.js` 的 `DEFAULT_SPECIALISTS` **逐项同值**
+     * 出厂预置模板，与 Host 半 `lib/presets.js` 的 `DEFAULT_SPECIALISTS` **逐项同值**
      * （id / provider / model / description / persona 五个键、字段顺序也一致）。
      *
      * 为什么客户端要再存一份：client bundle 不能 import Host 模块（`require` 只解析
@@ -364,7 +366,7 @@ window.__ModuleLoader__.load({
      * 一致性由 `test/presets.test.mjs`（Host 侧）与离线校验脚本（比对本常量）守护。
      *
      * `provider` / `model` 是空字符串 = **继承指挥者（父会话）的模型路由**：不同部署可用
-     * 的模型完全不同，预置名册不能硬编码任何路由。用户要给某个专家绑定专属模型时，
+     * 的模型完全不同，预置模板不能硬编码任何路由。用户要给某个专家绑定专属模型时，
      * 在表单里把两栏都填上即可。
      */
     const DEFAULT_ROSTER = Object.freeze([
@@ -454,7 +456,7 @@ window.__ModuleLoader__.load({
       };
     }
 
-    /** Host 名册项（JSON）→ 编辑草稿（全部字段变成字符串，便于受控输入）。 */
+    /** Host 模板项（JSON）→ 编辑草稿（全部字段变成字符串，便于受控输入）。 */
     function toDraft(entry) {
       nextRenderKey += 1;
       const value = entry !== null && typeof entry === 'object' ? entry : {};
@@ -482,7 +484,7 @@ window.__ModuleLoader__.load({
      * 校验草稿，返回第一条错误（已本地化、可直接显示）或 `undefined`。
      *
      * 规则（与 Host `SpecialistSchema` + 空路由语义一致）：
-     * - `id` 必填、匹配 pattern、名册内唯一；
+     * - `id` 必填、匹配 pattern、模板内唯一；
      * - `description` 必填；
      * - `provider` / `model` **两栏要么都填、要么都空**（都空 = 继承指挥者模型）；
      * - `maxTokens` 留空或正整数。
@@ -545,7 +547,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 预置名册规范化后的 JSON（惰性缓存）。
+     * 预置模板规范化后的 JSON（惰性缓存）。
      *
      * 每次投影都要拿它和草稿比较（`isDefaultRoster`），所以只归一化一次：
      * 既避免重复计算，也避免每次都消耗 `toDraft` 的 renderKey 计数器。
@@ -589,7 +591,7 @@ window.__ModuleLoader__.load({
 
     // #region 控制器：读 Host → 草稿 → 保存
     /**
-     * 名册卡片的全部状态与动作。状态来源只有一个：`scope.getSnapshot()`
+     * 模板卡片的全部状态与动作。状态来源只有一个：`scope.getSnapshot()`
      * （Host settings 的客户端镜像）；本地只多保存「编辑中的草稿」与
      * 「脏 / 保存中 / 失败」三个 UI 标志。
      */
@@ -651,7 +653,7 @@ window.__ModuleLoader__.load({
           invalid: this.error !== undefined,
           saving: this.saving,
           failed: this.failed,
-          // 有东西可重置 = 草稿与出厂预置名册不同；相同时按钮禁用。
+          // 有东西可重置 = 草稿与出厂预置模板不同；相同时按钮禁用。
           canReset: !this.isDefaultRoster(),
           rows: this.draft,
           // 1.87.0：三个数值限额（设置页的「限额」区块）。
@@ -692,12 +694,12 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 草稿是否已经等于出厂预置名册。
+       * 草稿是否已经等于出厂预置模板。
        *
        * 比较的是**草稿**而非 Host 值：按钮语义是「把默认清单放进草稿」，
        * 所以只要草稿已经是预置清单就没有可重置的东西（再点也不会有变化）。
        *
-       * 注意预置名册先归一化成草稿形状：`DEFAULT_ROSTER` 是 Host 形状（可选项键可能缺省），
+       * 注意预置模板先归一化成草稿形状：`DEFAULT_ROSTER` 是 Host 形状（可选项键可能缺省），
        * 而 `toRoster` 只接受字段齐全的草稿行。归一化结果已缓存（`defaultRosterJson`）。
        */
       isDefaultRoster() {
@@ -787,7 +789,7 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * 「恢复预置名册」：**只把草稿改回出厂预置清单，不写 Host**。
+       * 「恢复预置模板」：**只把草稿改回出厂预置清单，不写 Host**。
        *
        * 这是刻意的：重置后用户还要点「保存」才落盘，点「放弃」可还原——天然二次确认，
        * 不需要弹窗。保存路径与手动编辑完全一致（`scope.set(ROSTER_FIELD, array)`）。
@@ -795,7 +797,7 @@ window.__ModuleLoader__.load({
       reset() {
         if (!this.projection().writable) return;
         this.draft = DEFAULT_ROSTER.map((entry) => toDraft(entry));
-        // 重置后整份名册换了一批行，旧的展开 key 全部失效 —— 收拢成默认折叠态，
+        // 重置后整份模板换了一批行，旧的展开 key 全部失效 —— 收拢成默认折叠态，
         // 让用户先看全貌再决定展开哪一行。
         this.collapseAll();
         this.error = undefined;
@@ -846,7 +848,7 @@ window.__ModuleLoader__.load({
           }
         } catch (cause) {
           accepted = false;
-          this.ctx?.logger?.warn?.('commander-mode: 名册保存失败', cause);
+          this.ctx?.logger?.warn?.('commander-mode: 模板保存失败', cause);
         } finally {
           this.saving = false;
         }
@@ -1079,7 +1081,32 @@ window.__ModuleLoader__.load({
       },
       toolbarActions: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
       alert: { margin: 0, fontSize: '12px', color: 'var(--danger-color, #c93434)' },
-      notice: { margin: 0, fontSize: '12px', opacity: 0.75 }
+      notice: { margin: 0, fontSize: '12px', opacity: 0.75 },
+      /**
+       * 1.91.1 界面整理：
+       * - `page`：内容限宽 + 统一块间距（大屏上不再摊满整行，扫读更稳）；
+       * - `section`：限额 / 专家模板各一张卡片，边界清楚；
+       * - `numericControl`：数字输入不再拉伸到整列宽。
+       */
+      page: { display: 'grid', gap: '16px', width: '100%', maxWidth: '1120px' },
+      section: {
+        display: 'grid',
+        gap: '10px',
+        padding: '14px 16px',
+        border: '1px solid var(--border-color, #e3e6ec)',
+        borderRadius: '10px',
+        background: 'var(--surface-subtle, rgba(127, 127, 127, 0.04))'
+      },
+      sectionHead: {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+        flexWrap: 'wrap'
+      },
+      sectionTitle: { margin: 0, fontSize: '13px', fontWeight: 600 },
+      sectionHint: { margin: 0, fontSize: '12px', opacity: 0.62, lineHeight: 1.6 },
+      numericControl: { maxWidth: '180px' }
     };
 
     /** 一个受控字段：label + 控件 + hint。 */
@@ -1259,80 +1286,93 @@ window.__ModuleLoader__.load({
         onSave: props.save,
         onDiscard: props.discard,
         children: [
-          h.jsx('p', { style: styles.intro, children: t('intro') }),
           h.jsxs('div', {
-            style: styles.toolbar,
+            style: styles.page,
             children: [
-              countLine,
-              h.jsxs('div', {
-                style: styles.toolbarActions,
+              // 卡片一：三个数值限额。它们是「能放多少」的闸门，与专家模板清单一起保存。
+              h.jsxs('section', {
+                style: styles.section,
                 children: [
-                  // 「恢复预置名册」只改草稿：disabled 的条件是只读，或草稿已经等于预置清单。
-                  h.jsx('button', {
-                    type: 'button',
-                    style: styles.addButton,
-                    disabled: disabled || !state.canReset,
-                    title: t('resetHint'),
-                    onClick: props.reset,
-                    children: t('reset')
-                  }),
-                  h.jsx('button', {
-                    type: 'button',
-                    style: styles.addButton,
-                    disabled,
-                    title: t('addHint'),
-                    onClick: props.add,
-                    children: '+ ' + t('add')
+                  h.jsx('h3', { style: styles.sectionTitle, children: t('limitsTitle') }),
+                  h.jsx('p', { style: styles.sectionHint, children: t('limitsIntro') }),
+                  h.jsx('div', {
+                    style: styles.grid,
+                    children: (state.limitSpecs || []).map((spec) => h.jsxs('div', {
+                      key: spec.field,
+                      style: styles.field,
+                      children: [
+                        h.jsx('label', { style: styles.label, htmlFor: 'commander-limit-' + spec.field, children: t(spec.labelKey) }),
+                        h.jsx('input', {
+                          id: 'commander-limit-' + spec.field,
+                          style: Object.assign({}, styles.control, styles.numericControl),
+                          type: 'number',
+                          min: spec.min,
+                          max: spec.max,
+                          step: 1,
+                          value: state.limits[spec.field],
+                          disabled,
+                          onChange: (event) => props.setLimit(spec.field, event.target.value)
+                        }),
+                        h.jsx('p', { style: styles.hint, children: t(spec.hintKey) })
+                      ]
+                    }))
                   })
                 ]
-              })
-            ]
-          }),
-          // 这里**不再**常显一行「重置只会…」：intro 已经说明"重置只改草稿、保存才生效"，
-          // 按钮 title 也有完整说明。常显那行只会把统计行和列表隔开、同件事说两遍。
-          // 1.87.0：**三个数值限额**（活跃任务 / 小组长 / 每位小组长的子智能体）。
-          // 用户 2026-12-04 要求「这些都要可以设置」，所以放在名册上方、与名册一起保存。
-          // 复用既有样式（intro / grid / field / label / control / hint），不新增 style key。
-          h.jsxs('div', {
-            style: { display: 'grid', gap: '8px' },
-            children: [
-              h.jsx('p', { style: styles.label, children: t('limitsTitle') }),
-              h.jsx('p', { style: styles.intro, children: t('limitsIntro') }),
-              h.jsx('div', {
-                style: styles.grid,
-                children: (state.limitSpecs || []).map((spec) => h.jsxs('div', {
-                  key: spec.field,
-                  style: styles.field,
-                  children: [
-                    h.jsx('label', { style: styles.label, htmlFor: 'commander-limit-' + spec.field, children: t(spec.labelKey) }),
-                    h.jsx('input', {
-                      id: 'commander-limit-' + spec.field,
-                      style: styles.control,
-                      type: 'number',
-                      min: spec.min,
-                      max: spec.max,
-                      step: 1,
-                      value: state.limits[spec.field],
-                      disabled,
-                      onChange: (event) => props.setLimit(spec.field, event.target.value)
-                    }),
-                    h.jsx('p', { style: styles.hint, children: t(spec.hintKey) })
-                  ]
-                }))
-              })
-            ]
-          }),
-          state.rows.length === 0
-            ? h.jsxs('div', {
-                style: styles.emptyBlock,
+              }),
+              // 卡片二：专家模板清单。标题行右侧放「恢复预置模板 / 新增」，统计行跟在标题下面
+              // ——按钮与计数都在展开列表之前就能看到。
+              h.jsxs('section', {
+                style: styles.section,
                 children: [
-                  h.jsx('p', { style: styles.emptyTitle, children: t('emptyTitle') }),
-                  h.jsx('p', { style: styles.empty, children: t('empty') })
+                  h.jsxs('div', {
+                    style: styles.sectionHead,
+                    children: [
+                      h.jsxs('div', {
+                        children: [
+                          h.jsx('h3', { style: styles.sectionTitle, children: t('rosterSectionTitle') }),
+                          countLine
+                        ]
+                      }),
+                      h.jsxs('div', {
+                        style: styles.toolbarActions,
+                        children: [
+                          // 「恢复预置模板」只改草稿：disabled 的条件是只读，或草稿已经等于预置清单。
+                          h.jsx('button', {
+                            type: 'button',
+                            style: styles.addButton,
+                            disabled: disabled || !state.canReset,
+                            title: t('resetHint'),
+                            onClick: props.reset,
+                            children: t('reset')
+                          }),
+                          h.jsx('button', {
+                            type: 'button',
+                            style: styles.addButton,
+                            disabled,
+                            title: t('addHint'),
+                            onClick: props.add,
+                            children: '+ ' + t('add')
+                          })
+                        ]
+                      })
+                    ]
+                  }),
+                  h.jsx('p', { style: styles.sectionHint, children: t('intro') }),
+                  state.rows.length === 0
+                    ? h.jsxs('div', {
+                        style: styles.emptyBlock,
+                        children: [
+                          h.jsx('p', { style: styles.emptyTitle, children: t('emptyTitle') }),
+                          h.jsx('p', { style: styles.empty, children: t('empty') })
+                        ]
+                      })
+                    : h.jsx('div', { style: styles.list, children: rows })
                 ]
-              })
-            : h.jsx('div', { style: styles.list, children: rows }),
-          state.error !== undefined ? h.jsx('p', { style: styles.alert, role: 'alert', children: state.error }) : null,
-          state.notice !== undefined ? h.jsx('p', { style: styles.notice, role: 'status', children: state.notice }) : null
+              }),
+              state.error !== undefined ? h.jsx('p', { style: styles.alert, role: 'alert', children: state.error }) : null,
+              state.notice !== undefined ? h.jsx('p', { style: styles.notice, role: 'status', children: state.notice }) : null
+            ]
+          })
         ]
       });
     }
@@ -1352,7 +1392,7 @@ window.__ModuleLoader__.load({
 
       const card = new SpecialistsCardController(ctx.configForms.get(SETTINGS_NS), ctx);
       card.t = t;
-      ctx.effect(() => () => card.dispose(), 'commander-mode: 名册订阅');
+      ctx.effect(() => () => card.dispose(), 'commander-mode: 模板订阅');
 
       ctx.effect(
         () =>

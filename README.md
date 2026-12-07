@@ -16,7 +16,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 2) 新建会话，模式菜单选「指挥者模式」（另有「指挥者 · CC 模式」：小组长改派 Claude Code 会话）
 3) 把任务丢给它 → 只读侦察 → 按任务形状拆 → 用 ask_user_question 让你确认计划
    → 建任务板 → 派给小组长 → 逐项验收；需要完整交付链时让它加载 skill project-dev-workflow
-   （想调专家？设置 → 插件 → 指挥者专家名册：增删、改定位、绑模型、一键恢复预置）
+   （想调专家？设置 → 插件 → 指挥者专家模板：增删、改定位、绑模型、一键恢复预置）
 ```
 
 - 仓库：<https://github.com/lldwb/dsh-commander-mode>（公开）
@@ -25,7 +25,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 ## 加载方式
 
-加载方式：按需（挂载点：声明「指挥者模式」agent preset——3 个任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets`）、每位专家一个 `subagent_<id>`（出厂名册 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
+加载方式：按需（挂载点：声明「指挥者模式」agent preset——3 个任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets`）、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
 
 > 加载方式是 DSH 插件开发的必答项（工作区约定 §10.0）：按需的必须有入口与退路，
 > 常驻的必须写理由。这条标记行供人工审阅与将来做门禁。
@@ -78,7 +78,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 | | 指挥者模式（`commander`，`order: 7`） | 指挥者 · CC 模式（`commander-cc`，`order: 8`） |
 |---|---|---|
 | 指挥官（L0） | `subagent` / `subagent_fork` 建小组长 | **一样** |
-| 小组长（L1）的下级 | `subagent` / `subagent_fork` 建 DSH 子智能体（可 `send_message` 续做、可读任务板）、`workflow` 扇出、名册一次性专家 `subagent_<id>` | `subagent_claude_code` 派 **Claude Code 会话**（一次性、不可追问、不可续会话） |
+| 小组长（L1）的下级 | `subagent` / `subagent_fork` 建 DSH 子智能体（可 `send_message` 续做、可读任务板）、`workflow` 扇出、专家模板里的 `subagent_<id>`（一次性专家） | `subagent_claude_code` 派 **Claude Code 会话**（一次性、不可追问、不可续会话） |
 | 小组长能自己 `write` / `edit` 吗 | 能 | **不能**：活要交给 CC，自己只写任务书 + 验收 |
 | 深度 | 最大 2 | 小组长之后是外部 CLI，**没有 DSH 深度** |
 
@@ -261,13 +261,13 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 | 1 | 执行边界（`evaluatePreExecute`） | 指挥者调用"会改变状态"的工具（见下表） | `blockedTools` |
 | 2 | 禁止等待（`evaluateWaitForbidden`） | `wait_agent`——**整条链**无条件拒绝，传什么 `timeout_ms` 都一样 | 无开关 |
 | 3 | 禁止轮询（`evaluatePollingGuard`） | 同一回合内反复读状态：`list_agents` / `team_task_list` / `team_task_get` / `commander_tickets` 累计超过 4 次即拒绝 | 无开关 |
-| 4 | 派发通道硬门禁（`evaluateCommanderChannels`） | 指挥者调用 `workflow`、名册一次性专家（`subagent_<id>`）、`commander_worker_*` 前缀 | 无开关（`delegationHierarchy: false` 也拦） |
+| 4 | 派发通道硬门禁（`evaluateCommanderChannels`） | 指挥者调用 `workflow`、专家模板里的 `subagent_<id>`（一次性专家）、`commander_worker_*` 前缀 | 无开关（`delegationHierarchy: false` 也拦） |
 | 5 | 任务板写入（`evaluateBoardWrite`） | 指挥者调 `team_task_update` 的 `claim` / `release` / `complete` / `reopen` / `set_dependencies`（`reassign` / `edit` / `delete` 仍由指挥官做） | `delegationHierarchy` |
 | 6 | 工单推进状态（`evaluateTicketWrite`） | 指挥者用 `commander_ticket_update` 报 `progress` / `waiting` / `ready` / `blocked` / `failed`（`done` / `cancelled` 仍是指挥官的验收动作） | `delegationHierarchy` |
 | 7 | 结算门禁（`evaluateTicketSettle`） | 工单 `done` 时小组长子树里还有 `running` | 无开关 |
 | 8 | 派发门禁（`evaluateDispatchGate`） | 没有计划授权 / 不带工单 / 工单不属于本会话或建立在旧授权下 / Team 通道缺任务板投影 | `requireMandate` / `requireTicket` / `requireTeamTask` / `requireTeamTaskMarker` |
 | 9 | 重复建小组长（`evaluateDuplicateLead`） | `subagent` 的定位与已知小组长定位最长公共子串 ≥ 4 字（同功能的活应 `send_message` 复用，inactive 也能冷恢复） | 无单独开关 |
-| 10 | CC 委派门禁（`evaluateCcDelegation`） | **只拦子级**：CC 模式下小组长调用 `subagent` / `subagent_fork` / `workflow` / 名册专家 | 仅 CC 模式，无开关 |
+| 10 | CC 委派门禁（`evaluateCcDelegation`） | **只拦子级**：CC 模式下小组长调用 `subagent` / `subagent_fork` / `workflow` / 专家模板里的 `subagent_<id>` | 仅 CC 模式，无开关 |
 | 11 | CC 执行归属（`evaluateCcExecution`） | CC 模式下小组长的 `write` / `edit` / `apply_patch`；`read` / `grep` / `glob` / `pwsh`（只读命令、跑测试、看 diff）**仍放行** | 仅 CC 模式，无开关 |
 
 `delegationHierarchy: false` 只关闭第 5、6 两条（回到"只靠协议"），**放不开**第 4 条。
@@ -560,9 +560,9 @@ attention 摘要里，等用户确认。
 `DSH_HOME` 为基准；`.json` 结尾视为文件，否则视为目录）。账本只存任务 / 授权 / 派发 / 回报 /
 通知这类状态事实，**不存**会话正文或子代理输出；写盘失败降级为"内存继续 + warning"。
 
-## 专家名册（多模型 specialist）
+## 专家模板（多模型 specialist）
 
-名册里的每个 specialist 是一个独立工具（`subagent_<id>`）+ 一份独立 agent preset
+模板里的每个 specialist 是一个独立工具（`subagent_<id>`）+ 一份独立 agent preset
 （承载人设）。**这些工具归小组长使用**（L1→L2）；指挥官直调会被派发通道硬门禁拒绝。
 
 出厂预置六位（按主流软件开发生命周期划分，装好即可派活）：
@@ -577,7 +577,7 @@ attention 摘要里，等用户确认。
 | `doc-writer` | 文档：README、API 说明、使用与迁移文档 |
 
 预置专家的 `provider` / `model` 是**空的**，语义是**继承指挥者（父会话）的模型**——不同
-部署可用的模型完全不同，预置名册不能硬编码任何模型 id。想给某个专家绑定专属模型时，
+部署可用的模型完全不同，预置模板不能硬编码任何模型 id。想给某个专家绑定专属模型时，
 在设置页把两栏都填上（两栏必须同时填或同时留空）。
 
 于是同一个会话里，小组长可以把"实现"交给跑在小模型上的 `subagent_implementer`、把"审查"
@@ -586,25 +586,25 @@ attention 摘要里，等用户确认。
 **专家是"一次性"通道**：没有持续对话、任务板、后台通知；要那些语义就用 Team 通道。
 它也没有"问用户"的通道，遇到需要用户决定的事只能报回指挥者。
 
-### 在设置页里调整名册
+### 在设置页里调整模板
 
-「设置 → 插件 → 指挥者专家名册」。**专家行默认折叠**（只显示 `id` + 模型路由与职责摘要），
+「设置 → 插件 → 指挥者专家模板」。**专家行默认折叠**（只显示 `id` + 模型路由与职责摘要），
 点击标题栏展开编辑、再点收起。新增行会自动展开；点保存时若某行校验失败，出错行也会自动展开。
 
 | 字段 | 必填 | 含义 |
 |---|---|---|
-| `id` | 是 | `^[a-z][a-z0-9_-]{0,47}$`，名册内唯一；工具名就是 `subagent_<id>` |
+| `id` | 是 | `^[a-z][a-z0-9_-]{0,47}$`，模板内唯一；工具名就是 `subagent_<id>` |
 | `provider` / `model` | 否 | 该专家的模型路由；**两栏都空 = 继承指挥者的模型**（要么都填、要么都空） |
 | `description` | 是 | 展示给指挥者的职责摘要（= 定位），用来选人 |
 | `persona` | 否 | 追加到该专家人设末尾的专属提示词（预置项都有） |
 | `reasoningEffort` | 否 | 该模型支持的推理等级 |
 | `maxTokens` | 否 | 该专家的输出上限 |
 
-「**恢复预置名册**」按钮把草稿恢复成出厂清单——**只改草稿，仍需点「保存」才落盘**，
+「**恢复预置模板**」按钮把草稿恢复成出厂清单——**只改草稿，仍需点「保存」才落盘**，
 点「放弃」可还原。保存后**新会话**立刻拿到新的 `subagent_<id>` 工具；已打开的会话保持
-启动时的名册。
+启动时的模板。
 
-名册条数上限 `maxSpecialists`（默认 20，每项 = 一个 preset + 一个工具）。专家 preset 不会
+模板条数上限 `maxSpecialists`（默认 20，每项 = 一个 preset + 一个工具）。专家 preset 不会
 出现在模式菜单里：插件把它们从 preset 目录读取（`agentPresets.remoteExportList`）里过滤掉了，
 **只隐藏目录条目，注册与挂载不变**，诊断通道仍能看到它们。
 
@@ -865,8 +865,8 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `specialists` | 出厂预置六位（**volatile**） | 多模型 specialist 名册，由设置页编辑 |
-| `maxSpecialists` | `20` | 名册条数上限（每项 = 一个 preset + 一个工具） |
+| `specialists` | 出厂预置六位（**volatile**） | 多模型 specialist 模板，由设置页编辑 |
+| `maxSpecialists` | `20` | 模板条数上限（每项 = 一个 preset + 一个工具） |
 | `confirmPlan` | `true` | 是否强制"规划/拆分完成后先让用户确认" |
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
 | `maxTeammates` | `8` | 一位指挥者**累计创建**的小组长**额度上限**（0–64，0 = 不限；硬门禁；下级结束不归还，按官方记录统计、跨重启保留） |
@@ -916,9 +916,9 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
   Team 通道的任务由插件自动绑定 owner。
 - **投影任务不参与登记册的催办。** 监督器只看登记册里的任务，投影只是可见层；
   任务的推进与验收以登记册为准。
-- **名册改动对新会话生效。** 已打开的会话保持启动时的工具清单；旧工具执行时会检查名册，
+- **模板改动对新会话生效。** 已打开的会话保持启动时的工具清单；旧工具执行时会检查模板，
   发现 specialist 已被移除就给出可执行的错误（提示重新规划），而不是静默派给旧配置。
-- **名册为空时协议走降级段。** 不点名不存在的工具：让小组长自己执行，或改用 Team 通道按
+- **模板为空时协议走降级段。** 不点名不存在的工具：让小组长自己执行，或改用 Team 通道按
   同样定位新开队友。
 - **安装失败只降级。** 某个 specialist 的 preset/工具注册失败时，插件记 warning 并把它从协议里
   剔除（避免点名不存在的工具）；其余 specialist 与整个模式照常工作。
@@ -1013,9 +1013,9 @@ node --test "test/**/*.test.mjs"
 | `lib/team-model.js` | 团队模型的**唯一正文来源**（三层职责 + 十条规则，含团队形状与完成语义） |
 | `lib/mode-variant.js` | 变体判定（按会话头 `agentPreset` 判原生 / `*-cc`） |
 | `lib/discipline.js` | 五条工作纪律的**唯一真源**（Team 优先 / 禁止等待 / 禁人日 / git 分类提交 / 经验教训） |
-| `lib/settings-service.js` | 配置行与模式行之间的桥：读配置/名册、广播 volatile 变化 |
-| `lib/specialists.js` | 名册清洗、人设渲染、specialist preset 定义、`subagent_<id>` 工具的自实现 |
-| `lib/presets.js` | 出厂预置名册（`DEFAULT_SPECIALISTS`） |
+| `lib/settings-service.js` | 配置行与模式行之间的桥：读配置/模板、广播 volatile 变化 |
+| `lib/specialists.js` | 模板清洗、人设渲染、specialist preset 定义、`subagent_<id>` 工具的自实现 |
+| `lib/presets.js` | 出厂预置模板（`DEFAULT_SPECIALISTS`） |
 | `lib/task-register.js` | 任务登记册 v2：Task 记录清洗、七态状态机、验收/证据/依赖/有界裁剪、`taskView`（JSON-lossless） |
 | `lib/task-sources.js` | 事实源采集与对账：团队任务板、goal、成员树、todo 快照，容错降级、以板为权威回写 |
 | `lib/ledger-migrate.js` | schema 1 → 2 迁移（备份、原子写、回读校验、幂等）与启动时自动迁移 |
