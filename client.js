@@ -100,13 +100,13 @@ window.__ModuleLoader__.load({
       countInherited: '{count} inherit the commander model',
       // 1.87.0: numeric concurrency limits.
       limitsTitle: 'Limits (active count / lifetime budget)',
-      limitsIntro: 'Three hard caps (0-16; 0 = unlimited). The active-task cap counts tasks in the "working" state at once. The lead and subagent caps are LIFETIME BUDGETS per session: they count every child ever created - finishing a child does NOT refund the slot. The budget is derived from the official subagent records and SURVIVES RESTARTS; only deleting the session/records clears it. Once a budget is used up you can only reuse existing members (send_message, cold resume included); creating new ones is rejected.',
+      limitsIntro: 'Three hard caps (0 = unlimited). The active-task cap is 0-16 and counts tasks in the "working" state at once. The lead and subagent caps are LIFETIME BUDGETS (0-64) per session: they count every child ever created - finishing a child does NOT refund the slot. The budget is derived from the official subagent records and SURVIVES RESTARTS; only deleting the session/records clears it. Once a budget is used up you can only reuse existing members (send_message, cold resume included); creating new ones is rejected.',
       limitMaxActiveTasks: 'Active task cap',
       limitMaxActiveTasksHint: 'Tasks in the "working" state in one session - an ACTIVE count, not a budget. 0-16; 0 = unlimited. Exceeding it rejects new dispatches.',
       limitMaxTeammates: 'Team lead lifetime cap',
-      limitMaxTeammatesHint: 'How many team leads one commander may create over the whole session - a LIFETIME budget: finishing a lead does NOT free the slot, and the budget survives restarts (derived from official subagent records). 0-16; 0 = unlimited (hard gate).',
+      limitMaxTeammatesHint: 'How many team leads one commander may create over the whole session - a LIFETIME budget (0-64): finishing a lead does NOT free the slot, and the budget survives restarts (derived from official subagent records). 0 = unlimited (hard gate).',
       limitMaxFanout: 'Subagents per lead lifetime cap',
-      limitMaxFanoutHint: 'How many subagents one team lead may create over the whole session - a LIFETIME budget: finishing a subagent does NOT free the slot, and the budget survives restarts (derived from official subagent records). 0-16; 0 = unlimited (hard gate).',
+      limitMaxFanoutHint: 'How many subagents one team lead may create over the whole session - a LIFETIME budget (0-64): finishing a subagent does NOT free the slot, and the budget survives restarts (derived from official subagent records). 0 = unlimited (hard gate).',
       invalidLimits: 'Limits must be integers from 0 to 16 (0 = unlimited).',
       save: 'Save',
       saving: 'Saving…',
@@ -161,14 +161,14 @@ window.__ModuleLoader__.load({
       countInherited: '{count} 位继承你的模型',
       // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
       limitsTitle: '限额（活跃数 / 累计额度）',
-      limitsIntro: '三个硬上限（0–16，0 = 不限）。活跃任务上限按「同时处于 working」的活跃数计；小组长 / 子智能体上限是本会话累计创建的额度：只增不减，下级结束（跑完）也不归还。额度按官方子智能体记录统计，跨重启保留；只有删除会话/记录才会清零。额度用完就不能再新建，只能复用已有成员（send_message，含对已结束会话的冷恢复）；到上限会被门禁直接拒绝。',
+      limitsIntro: '三个硬上限（0 = 不限）。活跃任务上限 0–16，按「同时处于 working」的活跃数计；小组长 / 子智能体上限是本会话累计创建的额度（0–64）：只增不减，下级结束（跑完）也不归还。额度按官方子智能体记录统计，跨重启保留；只有删除会话/记录才会清零。额度用完就不能再新建，只能复用已有成员（send_message，含对已结束会话的冷恢复）；到上限会被门禁直接拒绝。',
       limitMaxActiveTasks: '活跃任务上限',
       limitMaxActiveTasksHint: '同一会话里处于 working（未结算）的任务数——按「活跃数」计，不是累计额度。0–16，0 = 不限；超了派发会被拒。',
       limitMaxTeammates: '小组长累计上限',
-      limitMaxTeammatesHint: '一位指挥者最多只允许累计创建这么多小组长——是额度，不是并发数：下级结束也不归还额度（按官方记录统计，跨重启保留）。0–16，0 = 不限（硬门禁）。用完只能复用已有成员。',
+      limitMaxTeammatesHint: '一位指挥者最多只允许累计创建这么多小组长——是额度，不是并发数（0–64）：下级结束也不归还额度（按官方记录统计，跨重启保留）。0 = 不限（硬门禁）。用完只能复用已有成员。',
       limitMaxFanout: '每位小组长的子智能体累计上限',
-      limitMaxFanoutHint: '一位小组长最多只允许累计创建这么多子智能体——是额度，不是并发数：下级结束也不归还额度（按官方记录统计，跨重启保留）。0–16，0 = 不限（硬门禁）。用完只能复用已有成员。',
-      invalidLimits: '限额必须是 0–16 的整数（0 = 不限）。',
+      limitMaxFanoutHint: '一位小组长最多只允许累计创建这么多子智能体——是额度，不是并发数（0–64）：下级结束也不归还额度（按官方记录统计，跨重启保留）。0 = 不限（硬门禁）。用完只能复用已有成员。',
+      invalidLimits: '限额必须是 0–64 的整数（0 = 不限；活跃任务上限 0–16）。',
       save: '保存',
       saving: '保存中…',
       savingFailed: '本部署没有接受这份名册，已保留你的改动供你修正。',
@@ -268,10 +268,10 @@ window.__ModuleLoader__.load({
      * 自动生成页（名册是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
      */
     const LIMIT_FIELDS = [
-      // 1.87.2：三项统一 **0–16，0 = 不限**。
+      // 1.91.0：活跃任务（并发）保持 0–16；两个累计额度抬到 0–64（长会话需要更大预算）。
       { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 16, fallback: 6 },
-      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 16, fallback: 8 },
-      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 16, fallback: 4 },
+      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 64, fallback: 8 },
+      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 64, fallback: 4 },
     ];
 
     /**
@@ -630,6 +630,12 @@ window.__ModuleLoader__.load({
       refreshFromHost() {
         this.stored = readRoster(this.scope.getSnapshot());
         if (!this.dirty) this.draft = this.stored;
+        // 1.91.0：限额也必须刷新——否则首次快照未就绪时页面会一直显示 fallback（6/8/4），
+        // 与实际生效值不一致（现场：设置页显示 8、门禁实际 16）。
+        const hostLimits = readLimits(this.scope.getSnapshot());
+        const limitsDirty = LIMIT_FIELDS.some((spec) => this.limits[spec.field] !== this.storedLimits[spec.field]);
+        this.storedLimits = Object.assign({}, hostLimits);
+        if (!limitsDirty) this.limits = Object.assign({}, hostLimits);
         this.publish();
       }
 

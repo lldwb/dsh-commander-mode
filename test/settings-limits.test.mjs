@@ -59,7 +59,7 @@ test('1.87.7：限额文案区分「活跃数」与「累计额度」口径', ()
   assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
   assert.ok(CLIENT.includes('Subagents per lead lifetime cap'), '英文子智能体标签要写 lifetime');
   assert.ok(CLIENT.includes('an ACTIVE count, not a budget'), '英文活跃任务说明');
-  assert.ok(CLIENT.includes('LIFETIME BUDGETS per session'), '英文额度说明');
+  assert.ok(CLIENT.includes('LIFETIME BUDGETS (0-64) per session'), '英文额度说明（含新范围）');
   assert.ok(!CLIENT.includes('结束或解散'), '不得再暗示存在「解散」动作');
 });
 
@@ -72,9 +72,21 @@ test('1.89.0：额度口径 = 本会话累计创建，结束不归还（用户 2
   assert.ok(!CLIENT.includes('名额随下级自然结束自动释放'), '不得再说自动释放');
   assert.ok(!CLIENT.includes('**累计创建**'), 'UI 提示是纯文本，不能带 markdown 星号');
   // 英文对称
-  assert.ok(CLIENT.includes('LIFETIME BUDGETS per session'), '英文要写 lifetime budget');
+  assert.ok(CLIENT.includes('LIFETIME BUDGETS (0-64) per session'), '英文要写 lifetime budget 与新范围');
   assert.ok(CLIENT.includes('does NOT refund the slot'), '英文要写结束不归还');
   assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
+});
+
+test('1.91.0：设置页刷新必须重新读限额（不能一直显示 fallback）', () => {
+  // 2026-12-07 现场：页面显示 8（客户端 fallback）、门禁实际 16（包内 patch 写死）。
+  // 根因之一：refreshFromHost 只刷新名册，不刷新 limits。
+  const refresh = CLIENT.slice(CLIENT.indexOf('refreshFromHost() {'), CLIENT.indexOf('refreshFromHost() {') + 800);
+  assert.ok(refresh.includes('readLimits('), 'refreshFromHost 必须重读限额');
+  assert.ok(refresh.includes('storedLimits'), '刷新时必须更新 storedLimits');
+  // 范围：两个累计额度 0–64，活跃任务 0–16。
+  assert.ok(CLIENT.includes("field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 64"), 'maxTeammates 范围应为 0–64');
+  assert.ok(CLIENT.includes("field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 64"), 'maxFanoutPerLead 范围应为 0–64');
+  assert.ok(CLIENT.includes("field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 16"), 'maxActiveTasks 仍为 0–16');
 });
 
 test('1.87.0：限额也参与脏判断（只改额度时"保存"按钮不能是灰的）', () => {

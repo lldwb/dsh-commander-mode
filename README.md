@@ -869,7 +869,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `maxSpecialists` | `20` | 名册条数上限（每项 = 一个 preset + 一个工具） |
 | `confirmPlan` | `true` | 是否强制"规划/拆分完成后先让用户确认" |
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
-| `maxTeammates` | `8` | 一位指挥者**累计创建**的小组长**额度上限**（0–16，0 = 不限；硬门禁；下级结束不归还，按官方记录统计、跨重启保留） |
+| `maxTeammates` | `8` | 一位指挥者**累计创建**的小组长**额度上限**（0–64，0 = 不限；硬门禁；下级结束不归还，按官方记录统计、跨重启保留） |
 | `delegationHierarchy` | `true` | 是否启用"任务板写入 / 工单推进状态"两条层级门禁；`false` 只留协议。**放不开派发通道硬门禁** |
 | `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 投影、attention 摘要去重窗口 |
 | `autoMigrate` | `true` | 启动时自动把 schemaVersion 1 账本迁移到 2（备份 + 原子写；失败进入写保护） |

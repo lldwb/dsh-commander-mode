@@ -27,10 +27,14 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PATCH = fs.readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8');
 
-test('1.86.0：包内 patch 不再显式配置 maxActiveTasks（避免覆盖代码默认值）', () => {
+test('1.86.0 / 1.91.0：包内 patch 不写任何限额键（避免覆盖代码默认值）', () => {
   // 允许出现在注释里（说明为什么要这么写），但不允许是 YAML 键。
-  const keyLine = /^\s*maxActiveTasks\s*:/m.test(PATCH);
-  assert.equal(keyLine, false, '包内不应再写 maxActiveTasks: N —— 它会覆盖 lib/config.js 的默认值');
+  // 1.91.0：从只查 maxActiveTasks 扩到三个——`maxTeammates: 16` 是同一个坑：
+  // 包内写死会覆盖 schema 默认值，导致「设置页显示 8、门禁实际 16」。
+  for (const key of ['maxActiveTasks', 'maxTeammates', 'maxFanoutPerLead']) {
+    const keyLine = new RegExp(`^\\s*${key}\\s*:`, 'm').test(PATCH);
+    assert.equal(keyLine, false, `包内不应再写 ${key}: N —— 它会覆盖 lib/config.js 的默认值`);
+  }
 });
 
 test('1.86.0：注释里写明"故意不写"以及历史原因（防止后来者又加回去）', () => {

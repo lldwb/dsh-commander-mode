@@ -3,6 +3,39 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.91.0 — 2026-12-07
+
+### 修：「小组长 / 子智能体上限」被包内 patch 写死成 16、设置页却一直显示 fallback 8
+
+用户现场（截图）：门禁报「本会话已累计创建 21 个小组长（上限 16）」，而设置页显示 8，用户从没配过 16。
+
+两个根因：
+
+1. **包内 `cordis.patch.yml` 写死 `maxTeammates: 16`**（3.0.0 遗留），显式配置覆盖 schema 默认 8；
+2. **设置页 `refreshFromHost()` 只刷新名册、没刷新限额**：首次快照未就绪时读到的是客户端 fallback（6/8/4），
+   之后再也不会更新 → 「页面显示 8、门禁实际 16」。
+
+改动：
+
+- 删掉包内写死的 `maxTeammates: 16`；三个限额键（maxTeammates / maxFanoutPerLead / maxActiveTasks）
+  **一律不写进包内 patch**，走 schema 默认值（8 / 4 / 6）。
+- 回归门禁：`default-config-consistency` 从只查 maxActiveTasks 扩到三个键；`patch.test` 反转断言
+  （patch 里出现这三个键即失败，并写清原因）。
+- 修设置页：`refreshFromHost()` 同时刷新 `limits` / `storedLimits`（用户正在编辑时不覆盖草稿），
+  页面显示真实生效值。
+- **累计上限范围 16 → 64**：`maxTeammates` / `maxFanoutPerLead` 的 schema、读取器夹取、客户端输入
+  上下限、提示文案、README 同步（`maxActiveTasks` 仍 0–16）。
+- 默认值保持 8 / 4 / 6（不再被 patch 覆盖）。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → **1103 tests / 1103 pass / 0 fail**；
+- 沙箱 compose + UI 沙箱复验：设置页显示真实值 8、范围 0–64。
+
+### 生效方式
+
+Host 半（patch/协议/读取器）：**完全退出 DSH 再重开**；设置页文案属浏览器半，F12 重载即可。
+
 ## 1.90.0 — 2026-12-07
 
 ### 改：累计额度改为「按官方子智能体记录统计」——重启不再清零（用户 2026-12-07 指定）

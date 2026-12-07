@@ -28,11 +28,16 @@ test('1.87.2：三个默认值是 6 / 8 / 4', () => {
   assert.equal(config.maxFanoutPerLead.get(), 4);
 });
 
-test('1.87.2：三项范围都是 0–16（0 合法、17 拒绝）', () => {
-  for (const field of ['maxActiveTasks', 'maxTeammates', 'maxFanoutPerLead']) {
+test('1.91.0：活跃任务 0–16；两个累计额度 0–64（0 合法、超上限拒绝）', () => {
+  // 活跃任务（并发）保持 0–16；累计创建额度抬到 0–64。
+  assert.equal(Config({ maxActiveTasks: 0 }).maxActiveTasks.get(), 0);
+  assert.equal(Config({ maxActiveTasks: 16 }).maxActiveTasks.get(), 16);
+  assert.throws(() => Config({ maxActiveTasks: 17 }), 'maxActiveTasks 不接受 17');
+  for (const field of ['maxTeammates', 'maxFanoutPerLead']) {
     assert.equal(Config({ [field]: 0 })[field].get(), 0, `${field} 允许 0`);
     assert.equal(Config({ [field]: 16 })[field].get(), 16, `${field} 允许 16`);
-    assert.throws(() => Config({ [field]: 17 }), `${field} 不接受 17`);
+    assert.equal(Config({ [field]: 64 })[field].get(), 64, `${field} 允许 64`);
+    assert.throws(() => Config({ [field]: 65 }), `${field} 不接受 65`);
   }
 });
 

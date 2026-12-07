@@ -166,10 +166,12 @@
         confirmPlan: true
         # 子代理之间有分歧时交回用户。
         escalateOnConflict: true
-        # 写进协议的并行上限（3.0.0：8 → 16，与运行时「子智能体」设置对齐）。
-        # 用户 2026-11-11 规则 2：并行上限取运行时的 subagent.maxActiveSubagents=8 与
-        # subagent.maxActiveSubagents=8，插件不再自己压低。想再往上要同时调 profile patch。
-        maxTeammates: 16
+        # ⚠️ 1.91.0：这里**故意不写** `maxTeammates` / `maxFanoutPerLead` / `maxActiveTasks`——
+        # 让它们走 `lib/config.js` 的 schema 默认值（8 / 4 / 6）。
+        # 原因（2026-12-07 用户现场）：包内 patch 曾写死 `maxTeammates: 16`，覆盖默认值，
+        # 于是「设置页显示 8（客户端 fallback）、门禁实际 16」；用户从没配过 16。
+        # 想改上限请用设置页（0–64，0 = 不限）或 profile 层 patch，不要在包里写死。
+        # 回归测试 `test/default-config-consistency.test.mjs` 会拦这类覆盖。
         # 3.0.0 三层指挥链的确定性门禁（只有小组长能改进度/排期、指挥官不直调子智能体）。
         # 关掉退化为只靠协议约束（2.x 行为），文本仍在、但没有硬拦截。
         delegationHierarchy: true

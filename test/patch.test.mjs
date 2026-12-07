@@ -198,7 +198,9 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
   for (const key of [
     'confirmPlan',
     'escalateOnConflict',
-    'maxTeammates',
+    // 1.91.0：三个限额键（maxTeammates / maxFanoutPerLead / maxActiveTasks）**故意不写**，
+    // 让它们走 lib/config.js 的 schema 默认值——包内写死会覆盖默认值（2026-12-07 现场：
+    // 包里写 16、设置页显示 8、用户从没配过；由 default-config-consistency 拦）。
     // 3.0.0：三层指挥链门禁开关（默认开）。漏写它，按 id 定向覆盖时会被整块替换回默认值。
     'delegationHierarchy',
     // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
@@ -273,11 +275,13 @@ test('0.7.0：patch 写全异步派工配置（默认开）', () => {
   assert.match(PATCH, /回退 0\.5\.0 的前台阻塞行为/u);
 });
 
-test('3.0.0：patch 写全三层指挥链配置（maxTeammates 16 / delegationHierarchy 默认开）', () => {
-  // 用户 2026-11-11 规则 2 与规则 4：并行上限 16，且「只有小组长改进度与排期」的门禁默认开启。
-  // patch 里的 config 是**整块替换**语义：漏写一个键，用户抄这一行做覆盖时就会把它重置成
-  // schema 默认值——所以加载期键都要显式写出来（既是文档也是覆盖模板）。
-  assert.match(PATCH, /\n {8}maxTeammates: 16/u);
+test('1.91.0：patch 不写限额键（走 schema 默认值），三层指挥链开关默认开', () => {
+  // 2026-12-07 现场：包内 patch 写死 `maxTeammates: 16`，覆盖 schema 默认 8；
+  // 设置页（客户端 fallback）显示 8、门禁实际 16，用户从没配过 16。
+  // 所以三个限额键一律不进包内 patch（设置页/profile 层才是用户决定）。
+  for (const key of ['maxTeammates', 'maxFanoutPerLead', 'maxActiveTasks']) {
+    assert.doesNotMatch(PATCH, new RegExp(`\\n\\s*${key}\\s*:`, 'u'), `包内 patch 不得写 ${key}`);
+  }
   assert.match(PATCH, /\n {8}delegationHierarchy: true/u);
   // 注释要说明它控制什么、关掉后的后果（回退 2.x 只靠协议）。
   assert.match(PATCH, /三层指挥链/u);
