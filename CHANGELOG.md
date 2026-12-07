@@ -3,6 +3,37 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.88.0 — 2026-12-07
+
+### 新：超限存量不再全废——按「最近活跃」前 n 个可用，其余只读（用户 2026-12-07 指定）
+
+**用户要求**：「历史已经超过上限的小组长或子智能体，只能使用前 n 个，n 个后的只读。」
+（n = 设置的「小组长总量上限」/「每位小组长的子智能体总量上限」；排序口径：**最近活跃**。）
+
+**改动**：
+
+- `lib/branch-limits.js`：注册表从 `Set` 升级为 `Map<childId, { createdAt, touchedAt }>`，新增 `touch()` / `entries()`；
+  新增纯函数 `partitionOverLimitChildren()`（`touchedAt` 降序、`createdAt` 降序、id 升序取前 cap 个可用）与
+  `evaluateOverLimitMessage()`（只读目标的拒绝理由）；超限创建拒绝理由补上「前 n 个仍可续做、其余只读」。
+- `agent.js`：`session/event` 与 `subagent/end` 刷新最近活跃，放行的 `send_message` 也刷新；
+  新增 `evaluateReadOnlyMessageGate()`（`tools/pre-execute`，排在分支创建门禁之后）——活子数 > 上限时，
+  `send_message` 目标若排在 n+1 位及以后 → 拒绝并给出可用名单与回收方式；读不到目标/服务缺失一律放行（fail-open）；
+  抽出 `branchLayerOf()` 复用「指挥官→小组长 / L1→子智能体」两层口径。
+- README 口径表补「超限存量怎么处理」。
+
+**边界**：只拦 `send_message`（`interrupt_agent`、`list_agents`、读会话不受影响）；新建仍按 1.87.3 被拒；
+发往更深层后代的消息不受本条限制（它只约束「直接下级」这一层）。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"` → **1100 tests / 1100 pass / 0 fail**（新增 3 条：注册表 touch/entries、
+  超限划分、只读拒绝理由）；
+- 沙箱 compose 证明 Host 半可加载。
+
+### 生效方式
+
+Host 半改动：**完全退出 DSH 再重开**。
+
 ## 1.87.9 — 2026-12-07
 
 ### 修：1.87.7 写的「结束或解散」不准确——「结束」是运行时自动回收，「解散」不存在

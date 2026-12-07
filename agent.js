@@ -139,7 +139,7 @@ import {
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
-import { createBranchRegistry, evaluateBranchLimit, DEFAULT_MAX_LEADS, DEFAULT_MAX_SUBAGENTS_PER_LEAD } from './lib/branch-limits.js';
+import { createBranchRegistry, evaluateBranchLimit, evaluateOverLimitMessage, DEFAULT_MAX_LEADS, DEFAULT_MAX_SUBAGENTS_PER_LEAD } from './lib/branch-limits.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
@@ -1522,6 +1522,8 @@ export function apply(ctx) {
       // 且 100% 符合"父级在跑→送达 / 父级空闲→丢失"。取不到父级 agent 时连 steer 都发不出去，
       // 所以必须**存下来**，等父级下次醒来时补投。
       const parsed = parseSettlement(info);
+      // 1.88.0：结算也是「活跃」——刷新最近活跃时间（超限存量按它挑前 n 个可用）。
+      if (parsed !== undefined) branchRegistry.touch(parsed.childId);
       const parents = getService('agents');
       const parentAgent = parsed !== undefined && parents !== undefined && typeof parents.get === 'function'
         ? parents.get(parsed.parentSessionId)
@@ -1897,15 +1899,55 @@ export function apply(ctx) {
   }
 
   /**
+   * 1.88.0：判定「当前 agent 这一层」的分支上限口径。
+   *
+   * - 指挥官（非委派）→ 下级 = 小组长，上限 `maxTeammates`；
+   * - L1 小组长（`delegationDepth === 1`）→ 下级 = 子智能体，上限 `maxFanoutPerLead`；
+   * - 更深层级不受本插件限制（返回 undefined）。
+   *
+   * @param {object} agent - 发起动作的 agent。
+   * @returns {{ kind: 'lead'|'subagent', limit: number, ownerLabel: string } | undefined} 口径；不适用时为 undefined。
+   */
+  function branchLayerOf(agent) {
+    try {
+      if (agent === undefined || agent === null) return undefined;
+      const options = readOptions();
+      const delegated = isDelegatedAgent(agent);
+      if (!delegated) {
+        return {
+          kind: 'lead',
+          limit: Number.isFinite(options?.maxTeammates) ? options.maxTeammates : DEFAULT_MAX_LEADS,
+          ownerLabel: '指挥官本人',
+        };
+      }
+      // 只有 L1（小组长）这一层受「每小组长 N 个小弟」约束。
+      let depth = null;
+      try {
+        const header = typeof agent?.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined;
+        depth = typeof header?.delegationDepth === 'number' ? header.delegationDepth : null;
+      } catch {
+        depth = null;
+      }
+      if (depth !== 1) return undefined;
+      const parentSessionId = sessionIdOf(agent);
+      const name = typeof agent?.name === 'string' && agent.name !== ''
+        ? agent.name
+        : (parentSessionId ?? '').slice(0, 8);
+      return {
+        kind: 'subagent',
+        limit: Number.isFinite(options?.maxFanoutPerLead) ? options.maxFanoutPerLead : DEFAULT_MAX_SUBAGENTS_PER_LEAD,
+        ownerLabel: `小组长 \`${name}\``,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * 1.87.0：**分支上限硬门禁**——指挥官最多 16 个小组长、每个小组长最多 16 个子智能体。
    *
    * 用户 2026-12-04 要求把这两个数从「协议里的建议值」变成「确定性拦截」。
    * 判定只用内存计数（不遍历树），代价 O(1)。
-   *
-   * 层级判据：
-   * - 发起者是**非委派** agent（指挥官）且工具是 `subagent`/`subagent_fork` → 数它的下级 = 小组长；
-   * - 发起者是**委派** agent 且是 L1（小组长，`delegationDepth === 1`）→ 数它的下级 = 子智能体。
-   *   更深的层级（L2 及以下）本插件不限制：那是宿主 `maxDepth` 的事。
    *
    * @param {object} exec - `tools/pre-execute` 的执行上下文。
    * @returns {{ kind: 'deny', reason: string } | undefined} 拒绝决策或放行。
@@ -1918,41 +1960,79 @@ export function apply(ctx) {
       if (agent === undefined || agent === null) return undefined;
       const parentSessionId = sessionIdOf(agent);
       if (parentSessionId === undefined) return undefined;
-      const options = readOptions();
-      const delegated = isDelegatedAgent(agent);
-      let kind;
-      let limit;
-      let ownerLabel = '';
-      if (!delegated) {
-        kind = 'lead';
-        limit = Number.isFinite(options?.maxTeammates) ? options.maxTeammates : DEFAULT_MAX_LEADS;
-        ownerLabel = '指挥官本人';
-      } else {
-        // 只有 L1（小组长）这一层受「每小组长 16 个小弟」约束。
-        let depth = null;
-        try {
-          const header = typeof agent?.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined;
-          depth = typeof header?.delegationDepth === 'number' ? header.delegationDepth : null;
-        } catch {
-          depth = null;
-        }
-        if (depth !== 1) return undefined;
-        kind = 'subagent';
-        limit = Number.isFinite(options?.maxFanoutPerLead) ? options.maxFanoutPerLead : DEFAULT_MAX_SUBAGENTS_PER_LEAD;
-        const name = typeof agent?.name === 'string' && agent.name !== '' ? agent.name : parentSessionId.slice(0, 8);
-        ownerLabel = `小组长 \`${name}\``;
-      }
+      const layer = branchLayerOf(agent);
+      if (layer === undefined) return undefined;
       const current = branchRegistry.count(parentSessionId);
-      const decision = evaluateBranchLimit({ kind, parentSessionId, current, limit, ownerLabel });
+      const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
       if (decision.kind !== 'deny') return undefined;
       ctx.logger?.info?.(
         'commander-mode: 分支上限拒绝（%s，当前 %d / 上限 %d，会话 %s）',
-        kind, current, limit, parentSessionId,
+        layer.kind, current, layer.limit, parentSessionId,
       );
       return decision;
     } catch (error) {
       // 判定失败一律放行：门禁自己出错不能把派发掐死。
       ctx.logger?.debug?.('commander-mode: 分支上限判定失败，已放行：%o', error);
+      return undefined;
+    }
+  }
+
+  /**
+   * 1.88.0：**超限存量只读规则**（用户 2026-12-07）。
+   *
+   * 当活着的下级数 > 上限时，按「最近活跃」排序：前 `cap` 个仍可 `send_message` 派活/续做，
+   * 其余为**只读**（只能 list/读会话）。这里只拦 `send_message`；新建仍由 1.87.0 的分支门禁拒绝。
+   *
+   * 目标名字 → 会话 id 用运行时 `subagents.resolveName()`（与 `send_message` 本身同一解析），
+   * 解析失败/服务缺失一律放行（fail-open，不能把消息通道掐死）。
+   *
+   * @param {object} exec - `tools/pre-execute` 的执行上下文。
+   * @returns {Promise<{ kind: 'deny', reason: string } | undefined>} 拒绝决策或放行。
+   */
+  async function evaluateReadOnlyMessageGate(exec) {
+    try {
+      if (typeof exec?.name !== 'string' || exec.name !== 'send_message') return undefined;
+      const agent = exec?.agent;
+      if (agent === undefined || agent === null) return undefined;
+      const parentSessionId = sessionIdOf(agent);
+      if (parentSessionId === undefined) return undefined;
+      const layer = branchLayerOf(agent);
+      if (layer === undefined || layer.limit === 0) return undefined;
+      const children = branchRegistry.entries(parentSessionId);
+      if (children.length <= layer.limit) return undefined;
+      const targetName = typeof exec?.arguments?.agent === 'string' ? exec.arguments.agent : '';
+      if (targetName === '') return undefined;
+      const subagents = getService('subagents');
+      if (subagents === undefined || typeof subagents.resolveName !== 'function') return undefined;
+      const signal = exec?.signal !== undefined && exec.signal !== null
+        ? exec.signal
+        : new AbortController().signal;
+      let targetSessionId;
+      try {
+        targetSessionId = await subagents.resolveName(agent, targetName, signal);
+      } catch {
+        return undefined;
+      }
+      const decision = evaluateOverLimitMessage({
+        children,
+        cap: layer.limit,
+        targetSessionId,
+        targetLabel: targetName,
+        ownerLabel: layer.ownerLabel,
+        kind: layer.kind,
+      });
+      if (decision === undefined) {
+        // 允许的续做也算「最近活跃」。
+        branchRegistry.touch(targetSessionId);
+        return undefined;
+      }
+      ctx.logger?.info?.(
+        'commander-mode: 拒绝给只读成员续做（%s，当前 %d / 上限 %d，会话 %s）',
+        targetName, children.length, layer.limit, parentSessionId,
+      );
+      return decision;
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 只读成员判定失败，已放行：%o', error);
       return undefined;
     }
   }
@@ -1979,6 +2059,8 @@ export function apply(ctx) {
     try {
       const sessionId = session?.id;
       if (sessionId === undefined) return;
+      // 1.88.0：刷新「最近活跃」——超限存量按最近活跃挑前 n 个可用（只是一次 Map 查找）。
+      branchRegistry.touch(sessionId);
       // 1.62.0：先记「用户停手」——看门狗与收尾提醒在静默窗口内一律不动作。
       if (event?.type === 'turn/end' && isUserStop(event?.data?.reason)) {
         userStops.mark(sessionId, Number(event?.time) || Date.now());
@@ -2586,6 +2668,13 @@ export function apply(ctx) {
       {
         const branchDecision = evaluateBranchGate(exec);
         if (branchDecision !== undefined) return branchDecision;
+      }
+
+      // 1.88.0 **超限存量只读规则**（用户 2026-12-07）：活子数 > 上限时，前 n 个（按最近活跃）
+      // 仍可 `send_message` 派活/续做，其余为只读；新建仍由上一条分支门禁拒绝。
+      {
+        const readonlyDecision = await evaluateReadOnlyMessageGate(exec);
+        if (readonlyDecision !== undefined) return readonlyDecision;
       }
 
       // 7.2.0 完成语义门禁（用户 2026-11-14 硬要求）：小组长的下级没干完，不能把小组长

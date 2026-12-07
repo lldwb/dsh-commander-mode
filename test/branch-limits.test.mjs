@@ -28,6 +28,8 @@ import {
   DEFAULT_MAX_SUBAGENTS_PER_LEAD,
   createBranchRegistry,
   evaluateBranchLimit,
+  evaluateOverLimitMessage,
+  partitionOverLimitChildren,
 } from '../lib/branch-limits.js';
 
 test('1.87.1：默认上限是 8 / 4（建议值即上限，不再是两套数）', () => {
@@ -120,6 +122,7 @@ test('1.87.0：重复 add 同一子会话不会重复占额度（resume 场景�
   registry.add('root', 'lead-1');
   registry.add('root', 'lead-1');
   assert.equal(registry.count('root'), 1);
+  assert.equal(registry.entries('root').length, 1);
 });
 
 test('1.87.0：换父级时从旧父级摘掉（不会两边都算）', () => {
@@ -138,4 +141,84 @@ test('1.87.0：空 id / 非字符串不会污染注册表', () => {
   assert.equal(registry.count('root'), 0);
   registry.remove('');
   assert.equal(registry.count('root'), 0);
+});
+
+// ------------------------------------------- 1.88.0：超限存量只读规则 ---
+
+test('1.88.0：注册表记录创建/最近活跃，touch 只命中登记过的子会话', () => {
+  const registry = createBranchRegistry();
+  registry.add('root', 'a', 100);
+  registry.add('root', 'b', 200);
+  assert.deepEqual(registry.entries('root').map((row) => row.childId), ['a', 'b'], '按创建顺序');
+  assert.equal(registry.entries('root').find((row) => row.childId === 'a').touchedAt, 100);
+  assert.equal(registry.touch('a', 300), true);
+  assert.equal(registry.entries('root').find((row) => row.childId === 'a').touchedAt, 300);
+  assert.equal(registry.touch('nope', 400), false, '不在册的不刷新');
+  // 重复 add（resume）保留最早 createdAt、推进 touchedAt
+  registry.add('root', 'a', 500);
+  const rowA = registry.entries('root').find((row) => row.childId === 'a');
+  assert.equal(rowA.createdAt, 100);
+  assert.equal(rowA.touchedAt, 500);
+  registry.remove('a');
+  assert.deepEqual(registry.entries('root').map((row) => row.childId), ['b']);
+});
+
+test('1.88.0：超限时按最近活跃取前 n 个可用，其余只读（含确定性 tie-break）', () => {
+  const children = [
+    { childId: 'a', createdAt: 1, touchedAt: 10 },
+    { childId: 'b', createdAt: 2, touchedAt: 50 },
+    { childId: 'c', createdAt: 3, touchedAt: 30 },
+    { childId: 'd', createdAt: 4, touchedAt: 40 },
+  ];
+  const partition = partitionOverLimitChildren({ children, cap: 2 });
+  assert.equal(partition.over, true);
+  assert.deepEqual(partition.usable, ['b', 'd'], '最近活跃的两个');
+  assert.deepEqual(partition.readOnly, ['c', 'a']);
+  // 未超限 → 没有只读
+  assert.equal(partitionOverLimitChildren({ children: children.slice(0, 2), cap: 2 }).over, false);
+  assert.deepEqual(partitionOverLimitChildren({ children: children.slice(0, 2), cap: 2 }).readOnly, []);
+  // cap = 0 表示不限
+  assert.equal(partitionOverLimitChildren({ children, cap: 0 }).over, false);
+  // 同活跃时间：createdAt 降序、再 id 升序，保证确定性
+  const tied = [
+    { childId: 'x', createdAt: 1, touchedAt: 9 },
+    { childId: 'y', createdAt: 2, touchedAt: 9 },
+  ];
+  assert.deepEqual(partitionOverLimitChildren({ children: tied, cap: 1 }).usable, ['y']);
+});
+
+test('1.88.0：send_message 打到只读成员 → 拒绝并给出可用名单与回收方式', () => {
+  const children = [
+    { childId: 'lead-a', createdAt: 1, touchedAt: 100 },
+    { childId: 'lead-b', createdAt: 2, touchedAt: 90 },
+    { childId: 'lead-c', createdAt: 3, touchedAt: 80 },
+  ];
+  const denied = evaluateOverLimitMessage({
+    children,
+    cap: 2,
+    targetSessionId: 'lead-c',
+    targetLabel: 'lead-c',
+    ownerLabel: '指挥官本人',
+    kind: 'lead',
+  });
+  assert.equal(denied.kind, 'deny');
+  assert.ok(denied.reason.includes('只读'), denied.reason);
+  assert.ok(denied.reason.includes('排第 3 位'), denied.reason);
+  assert.ok(denied.reason.includes('前 2 个'), denied.reason);
+  assert.ok(denied.reason.includes('send_message'), denied.reason);
+  // 可用成员放行
+  assert.equal(evaluateOverLimitMessage({ children, cap: 2, targetSessionId: 'lead-a' }), undefined);
+  // 未超限放行
+  assert.equal(evaluateOverLimitMessage({ children: children.slice(0, 2), cap: 2, targetSessionId: 'lead-b' }), undefined);
+  // 不在册的目标放行（fail-open）
+  assert.equal(evaluateOverLimitMessage({ children, cap: 2, targetSessionId: 'unknown' }), undefined);
+  // 子智能体层口径
+  const deniedSubagent = evaluateOverLimitMessage({
+    children,
+    cap: 1,
+    targetSessionId: 'lead-c',
+    kind: 'subagent',
+    ownerLabel: '小组长 `x`',
+  });
+  assert.ok(deniedSubagent.reason.includes('子智能体'), deniedSubagent.reason);
 });
