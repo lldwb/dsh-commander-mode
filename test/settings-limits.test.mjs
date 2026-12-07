@@ -66,7 +66,7 @@ test('1.87.7：限额文案区分「活跃数」与「累计额度」口径', ()
 test('1.89.0：额度口径 = 本会话累计创建，结束不归还（用户 2026-12-07 指定）', () => {
   assert.ok(CLIENT.includes('本会话累计创建的额度'), '要写清额度按累计创建计');
   assert.ok(CLIENT.includes('下级结束（跑完）也不归还'), '要写清结束不归还');
-  assert.ok(CLIENT.includes('重启宿主后才从 0 开始'), '要给出重置方式');
+  assert.ok(CLIENT.includes('跨重启保留'), '要说明额度持久（重启不清零）');
   assert.ok(CLIENT.includes('小组长累计上限'), '标签要写累计');
   assert.ok(CLIENT.includes('每位小组长的子智能体累计上限'), '子智能体标签要写累计');
   assert.ok(!CLIENT.includes('名额随下级自然结束自动释放'), '不得再说自动释放');

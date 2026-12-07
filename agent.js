@@ -139,7 +139,8 @@ import {
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
-import { createBranchRegistry, evaluateBranchLimit, evaluateOverLimitMessage, DEFAULT_MAX_LEADS, DEFAULT_MAX_SUBAGENTS_PER_LEAD } from './lib/branch-limits.js';
+import { createBranchRegistry, evaluateBranchLimit, evaluateOverLimitMessage, countDirectChildrenFromRows, DEFAULT_MAX_LEADS, DEFAULT_MAX_SUBAGENTS_PER_LEAD } from './lib/branch-limits.js';
+import { LIST_DESCENDANTS_TIMEOUT_MS, isSlowSession, markSlowSession, withTimeout } from './lib/with-timeout.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
@@ -1860,6 +1861,75 @@ export function apply(ctx) {
    */
   const branchRegistry = createBranchRegistry();
 
+  /**
+   * 1.90.0：**按官方子智能体记录统计的累计创建数**（父会话 → 数量）。
+   *
+   * 用户 2026-12-07：「原来创建的还可以查询到」——额度不能因为重启而归还。所以首次需要判定
+   * 某个父会话的额度时，查一次 `subagents.listDescendants()`（持久化 catalog，**含已完成/已回收**的
+   * 子会话），之后用缓存 + 本进程 `branchRegistry` 的增量取 max。
+   *
+   * 代价控制：单飞 + 2.5s 硬超时（`withTimeout`）+ 慢会话冷却（`markSlowSession`）——
+   * 读不到就 fail-open（放行），绝不能让创建/派发卡在几十秒的冷会话日志重放上。
+   *
+   * @type {Map<string, number>}
+   */
+  const durableBranchCounts = new Map();
+  /** @type {Map<string, Promise<number | undefined>>} */
+  const durableBranchCountInflight = new Map();
+
+  /**
+   * 取某个父会话的「累计创建」数（官方记录 + 本进程增量，取较大值）。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @param {AbortSignal} [signal] - 取消信号（可选）。
+   * @returns {Promise<number | undefined>} 数量；读不到（超时/服务缺失）时返回 undefined（调用方 fail-open）。
+   */
+  async function ensureDurableBranchCount(parentSessionId, signal) {
+    const cached = durableBranchCounts.get(parentSessionId);
+    if (cached !== undefined) return cached;
+    if (isSlowSession(parentSessionId)) return undefined;
+    const inflight = durableBranchCountInflight.get(parentSessionId);
+    if (inflight !== undefined) return inflight;
+    const subagents = getService('subagents');
+    if (subagents === undefined || typeof subagents.listDescendants !== 'function') return undefined;
+    const promise = (async () => {
+      const rows = await withTimeout(
+        subagents.listDescendants(parentSessionId, signal),
+        LIST_DESCENDANTS_TIMEOUT_MS,
+        undefined,
+      );
+      if (rows === undefined) {
+        // 超时：记住「这个会话的子树读取很慢」，冷却期内不再尝试。
+        markSlowSession(parentSessionId);
+        ctx.logger?.debug?.('commander-mode: 子智能体记录读取超时（%s），本次按读不到处理', parentSessionId);
+        return undefined;
+      }
+      const count = countDirectChildrenFromRows(rows, parentSessionId);
+      durableBranchCounts.set(parentSessionId, Math.max(durableBranchCounts.get(parentSessionId) ?? 0, count));
+      return durableBranchCounts.get(parentSessionId);
+    })().catch((error) => {
+      ctx.logger?.debug?.('commander-mode: 子智能体记录读取失败，按读不到处理：%o', error);
+      return undefined;
+    }).finally(() => {
+      durableBranchCountInflight.delete(parentSessionId);
+    });
+    durableBranchCountInflight.set(parentSessionId, promise);
+    return promise;
+  }
+
+  /**
+   * 1.90.0：一个父会话的「累计创建」数 = max(本进程累计, 官方记录)。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @param {AbortSignal} [signal] - 取消信号（可选）。
+   * @returns {Promise<number>} 数量（读不到官方记录时回落本进程累计）。
+   */
+  async function cumulativeBranchCount(parentSessionId, signal) {
+    const durable = await ensureDurableBranchCount(parentSessionId, signal);
+    const memory = branchRegistry.createdCount(parentSessionId);
+    return Math.max(memory, durable ?? 0);
+  }
+
   // 1.89.0：热挂载时把**已存在的活下级**补记进注册表。
   // 否则累计额度从 0 起算，老会话可以再多建 n 个——与「额度不随结束回收」的口径冲突。
   // 只读 header（不遍历树）；读取失败一律忽略（后续 agent/created 会补）。
@@ -1965,7 +2035,7 @@ export function apply(ctx) {
    * @param {object} exec - `tools/pre-execute` 的执行上下文。
    * @returns {{ kind: 'deny', reason: string } | undefined} 拒绝决策或放行。
    */
-  function evaluateBranchGate(exec) {
+  async function evaluateBranchGate(exec) {
     try {
       const toolName = typeof exec?.name === 'string' ? exec.name : '';
       if (toolName !== 'subagent' && toolName !== 'subagent_fork') return undefined;
@@ -1975,7 +2045,8 @@ export function apply(ctx) {
       if (parentSessionId === undefined) return undefined;
       const layer = branchLayerOf(agent);
       if (layer === undefined) return undefined;
-      const current = branchRegistry.createdCount(parentSessionId);
+      // 1.90.0：累计创建数 = max(本进程累计, 官方持久记录)——重启后按官方记录继续累计。
+      const current = await cumulativeBranchCount(parentSessionId, exec?.signal);
       const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
       if (decision.kind !== 'deny') return undefined;
       ctx.logger?.info?.(
@@ -2679,7 +2750,7 @@ export function apply(ctx) {
       // 改动前 `maxTeammates` / `maxFanoutPerLead` 只是写进协议的建议值，开多少都没人拦。
       // 判定只用内存计数（O(1)，不遍历子会话树），且读不到身份时放行。
       {
-        const branchDecision = evaluateBranchGate(exec);
+        const branchDecision = await evaluateBranchGate(exec);
         if (branchDecision !== undefined) return branchDecision;
       }
 

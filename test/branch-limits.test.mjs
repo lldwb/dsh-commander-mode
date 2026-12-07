@@ -18,7 +18,7 @@
  *
  * 为什么按「本会话累计创建」计数（1.89.0，用户 2026-12-07 指定）：额度是**总量预算**，
  * 不是并发/存活数——「自动结束也不应该释放额度，否则就是越来越多」。子会话结束/被回收也
- * 不归还额度；重启宿主后从 0 开始。当前活着的集合只用于「超限存量只读」判定。
+ * 不归还额度；累计数按官方持久子智能体记录统计，**跨重启保留**。当前活着的集合只用于「超限存量只读」判定。
  */
 
 import assert from 'node:assert/strict';
@@ -27,6 +27,7 @@ import test from 'node:test';
 import {
   DEFAULT_MAX_LEADS,
   DEFAULT_MAX_SUBAGENTS_PER_LEAD,
+  countDirectChildrenFromRows,
   createBranchRegistry,
   evaluateBranchLimit,
   evaluateOverLimitMessage,
@@ -73,7 +74,7 @@ test('1.89.0：额度按「本会话累计创建」计，结束后不归还', ()
     assert.ok(result.reason.includes('本会话已累计创建'), `${kind} 文案应写累计创建：${result.reason}`);
     assert.ok(result.reason.includes('不**归还额度'), `${kind} 文案应写明结束后不归还：${result.reason}`);
     assert.ok(!result.reason.includes('自动释放'), `${kind} 不得再说自动释放：${result.reason}`);
-    assert.ok(result.reason.includes('重启宿主'), '要给出重置计数的出路');
+    assert.ok(result.reason.includes('跨重启保留'), '要说明额度持久（重启不清零）');
   }
 });
 
@@ -236,4 +237,20 @@ test('1.88.0：send_message 打到只读成员 → 拒绝并给出可用名单�
     ownerLabel: '小组长 `x`',
   });
   assert.ok(deniedSubagent.reason.includes('子智能体'), deniedSubagent.reason);
+});
+
+test('1.90.0：累计数按官方子智能体记录统计（含已完成/已回收，跨重启保留）', () => {
+  const rows = [
+    { kind: 'child', id: 'lead-a', parentId: 'root', depth: 1 },
+    { kind: 'child', id: 'lead-b', parentId: 'root', depth: 1 },
+    { kind: 'child', id: 'sub-a1', parentId: 'lead-a', depth: 2 },
+    { kind: 'diagnostic', id: 'broken', parentId: 'root', depth: 1 },
+    { kind: 'child', id: 'lead-a', parentId: 'root', depth: 1 }, // 同 id 去重
+    { kind: 'child', id: 'other', parentId: 'elsewhere', depth: 1 },
+  ];
+  assert.equal(countDirectChildrenFromRows(rows, 'root'), 2, '只数直属 child 行、按 id 去重');
+  assert.equal(countDirectChildrenFromRows(rows, 'lead-a'), 1);
+  assert.equal(countDirectChildrenFromRows(rows, 'nobody'), 0);
+  assert.equal(countDirectChildrenFromRows(undefined, 'root'), 0);
+  assert.equal(countDirectChildrenFromRows(rows, ''), 0);
 });
