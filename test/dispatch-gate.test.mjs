@@ -672,3 +672,158 @@ test('1.58.0：写了扇出数量 → 放行；超过上限 → 拒绝；写「�
   });
   assert.equal(await gate({ args: { task: small.title, ticket: small.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [small] }) }), undefined, '小任务不必写分工');
 });
+
+// ---------------------------------- 1.87.4：远程判据语义化 + 分工判据容错 ---
+
+test('1.87.4：本机 Git 任务不再被判成远程任务（现场 5 张单 7 次误判）', async () => {
+  const cases = [
+    task({
+      id: 't-40',
+      title: 'Git 远程切到 100.66.1.7（origin + annex nas 两处）',
+      objective: '只改 `.git/config` 两项：`git remote set-url origin ...`、`git config remote.nas.annex-directory ...`',
+      acceptance: [{ id: 'ac-1', text: '`git config --get remote.origin.url` 输出新地址', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['git/config'],
+    }),
+    task({
+      id: 't-41',
+      title: '验收报告补录：1.9.24 / 1.9.25 发布',
+      objective: '业务分支已推送（ahead 11→0，远端 HEAD `9037b705`），补录报告',
+      acceptance: [{ id: 'ac-1', text: '报告里 1.9.24 / 1.9.25 各至少 1 处', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['docs/report.md'],
+    }),
+    task({
+      id: 't-42',
+      title: '收纳工作区并推送',
+      objective: '`git status` 落盘；与远端 0/0；`git push origin main`',
+      acceptance: [{ id: 'ac-1', text: '`git push` 输出 up-to-date', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['a.md'],
+    }),
+    task({
+      // 本机插件开发：任务书里出现插件名 `dsh-ssh`，不能被当成远程任务。
+      id: 't-42b',
+      title: '升级 dsh-ssh 插件：修连接池重连',
+      objective: '改 `lib/pool.js` 的空闲回收时机，补回归用例',
+      acceptance: [{ id: 'ac-1', text: '`node --test` 通过', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['lib/pool.js'],
+    }),
+    task({
+      // 复核 P2-2：本机代码任务提到 `ssh_exec` 工具名，但没有"执行/传输"动作 → 不是远程任务。
+      id: 't-42c',
+      title: '给 ssh_exec 补超时保护',
+      objective: '改 `lib/ssh.js`：给 ssh_exec 加 abort 保护，补单测',
+      acceptance: [{ id: 'ac-1', text: '`node --test` 通过', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['lib/ssh.js'],
+    }),
+    task({
+      // 复核 P2-2：本机任务声明是合法出路（陈述事实，不是绕词）。
+      id: 't-42d',
+      title: '修 ssh_exec 命令断链时挂起的问题',
+      objective: '本机任务：只改本机代码，不登录任何主机。改 `lib/ssh.js`，补单测',
+      acceptance: [{ id: 'ac-1', text: '`node --test` 通过', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['lib/ssh.js'],
+    }),
+  ];
+  for (const target of cases) {
+    const decision = await gate({ args: { task: target.title, ticket: target.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [target] }) });
+    assert.equal(decision, undefined, `${target.title} 不应被判为远程任务：${JSON.stringify(decision)}`);
+  }
+});
+
+test('1.87.4：真远程任务仍要求远端判据（强信号 / 弱信号 + 执行动作）', async () => {
+  const strong = task({
+    id: 't-43',
+    title: '在远程 GPU 机器上重训分割模型',
+    acceptance: [{ id: 'ac-1', text: '改好了', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['train.py'],
+  });
+  assert.ok(
+    denyReason(await gate({ args: { task: strong.title, ticket: strong.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [strong] }) })).includes('远端'),
+    '强信号（远程 GPU 机器）仍要拦',
+  );
+  const weak = task({
+    id: 't-44',
+    title: '在远端跑 nvidia-smi 验证显卡',
+    acceptance: [{ id: 'ac-1', text: '看到显卡型号', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['verify.md'],
+  });
+  assert.ok(
+    denyReason(await gate({ args: { task: weak.title, ticket: weak.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [weak] }) })).includes('远端'),
+    '弱信号 + 执行动作（在远端跑）仍要拦',
+  );
+  // 复核 P2-3：旧判据能识别、新判据不能漏的三种说法。
+  for (const [id, title] of [
+    ['t-44b', 'ssh 连接服务器跑训练'],
+    ['t-44c', 'ssh 100.66.1.7 上跑 nvidia-smi'],
+    ['t-44d', '在远端目录执行清理脚本'],
+  ]) {
+    const target = task({
+      id,
+      title,
+      acceptance: [{ id: 'ac-1', text: '改好了', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['train.py'],
+    });
+    assert.ok(
+      denyReason(await gate({ args: { task: target.title, ticket: target.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [target] }) })).includes('远端'),
+      `${title} 应被判为远程任务`,
+    );
+  }
+  // 复核 P3-2：`git remote -v` 不算远端取证。
+  const gitAcceptance = task({
+    id: 't-44e',
+    title: '远程主机上重训分割模型',
+    acceptance: [{ id: 'ac-1', text: '`git remote -v` 输出两行', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['train.py'],
+  });
+  assert.ok(
+    denyReason(await gate({ args: { task: gitAcceptance.title, ticket: gitAcceptance.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [gitAcceptance] }) })).includes('远端'),
+    '`git remote -v` 不能冒充远端取证',
+  );
+});
+
+test('1.87.4：分工计划判据容错——步骤数不算扇出，「不派任何子智能体」算自己干', async () => {
+  const allowed = [
+    { id: 't-45', objective: '本单拆成 5 小步串行：先备份，再改，再跑，再核，再提交' },
+    { id: 't-46', objective: '本单不派任何子智能体，由执行者自己完成' },
+    { id: 't-47', objective: '自己干（单点串行，不扇出）' },
+    { id: 't-48', objective: '扇出 3 个，各自负责：A / B / C' },
+    // 复核 P2-1：`人 / 名` 做量词、`派给 / 分派 / 分成` 做动词也要认。
+    { id: 't-52', objective: '扇出 3 人，各自负责 A / B / C' },
+    { id: 't-53', objective: '派 2 名小组长，各自负责 A / B' },
+    { id: 't-54', objective: '分成 3 个小组长，各自负责 A / B / C' },
+    { id: 't-55', objective: '子智能体 × 3，各自负责 A / B / C' },
+    // 1.87.4：阶段数不是扇出数——「拆成 6 个阶段」不该按 6 > 上限被拒。
+    { id: 't-50', objective: '拆成 6 个阶段：准备、实施、验证、修复、回归、交付' },
+    { id: 't-51', objective: '拆成 3 个小组长，各自负责 A / B / C' },
+  ];
+  for (const entry of allowed) {
+    const target = task({
+      id: entry.id,
+      objective: entry.objective,
+      acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['app/a.js', 'app/b.js'],
+    });
+    const decision = await gate({ args: { task: entry.objective, ticket: target.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [target] }) });
+    assert.equal(decision, undefined, `${entry.objective} 应放行：${JSON.stringify(decision)}`);
+  }
+  const tooMany = task({
+    id: 't-49',
+    objective: '扇出 9 个',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/a.js', 'app/b.js'],
+  });
+  assert.ok(
+    denyReason(await gate({ args: { task: tooMany.objective, ticket: tooMany.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [tooMany] }) })).includes('上限'),
+    '真正的超限扇出仍要拦',
+  );
+  // 复核 P3-1：「拆成 N 个阶段，每个阶段一个小组长」实际是 N 个小组长，不能被当成串行自己干。
+  const stagesWithLeads = task({
+    id: 't-56',
+    objective: '拆成 9 个阶段，每个阶段由一个小组长负责：A-I',
+    acceptance: [{ id: 'ac-1', text: '单测通过', state: 'pending', evidenceRefs: [] }],
+    writeScopes: ['app/a.js', 'app/b.js'],
+  });
+  assert.ok(
+    denyReason(await gate({ args: { task: stagesWithLeads.objective, ticket: stagesWithLeads.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [stagesWithLeads] }) })).includes('上限'),
+    '阶段 + 每阶段一个小组长 = 多个小组长，超限要拒',
+  );
+});

@@ -48,7 +48,7 @@ test('1.87.2：limit = 8 时第 9 个被拒（正常上限仍然生效）', () =
 
 test('1.87.2：负数读成默认值，不会被当成"不限"', () => {
   assert.equal(readMaxTeammates(-1), 8, '负数回退默认 8，而不是 0（0 = 不限）');
-  assert.equal(readMaxActiveTasks(-1), 8 > 0 ? readMaxActiveTasks(-1) : 0, '负数不返回 0');
+  assert.equal(readMaxActiveTasks(-1), 6, '负数回退默认 6（schema 默认），不返回 0');
   assert.notEqual(readMaxActiveTasks(-5), 0, '负数不能被读成"不限"');
 });
 

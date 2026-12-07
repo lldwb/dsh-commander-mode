@@ -694,6 +694,20 @@ test('默认口径：建单可选，但状态只认登记册（渲染 LEDGER_USA
   assert.ok(!SECTION.includes('建单即派'), '默认不应渲染严格流程的"建单即派"');
 });
 
+test('1.87.4：两种建单口径都在决策点教「任务书五段」，且远程任务有明确定义', () => {
+  const strict = renderCommanderSection({ requireMandate: true, requireTicket: true });
+  assert.ok(SECTION.includes('任务书一次写全五段'), '默认口径缺任务书模板');
+  assert.ok(strict.includes('建单时就把五段写全'), '严格口径缺任务书模板');
+  for (const [label, text] of [['默认', SECTION], ['严格', strict]]) {
+    assert.ok(text.includes('分工计划'), `${label} 缺分工计划要求`);
+    assert.ok(text.includes('最小可交付产物'), `${label} 缺最小可交付产物要求`);
+    assert.ok(text.includes('远程任务 = 要登录另一台机器执行/读取'), `${label} 缺远程任务定义（要排除 Git 远程仓库）`);
+    assert.ok(text.includes('不要为了过门禁把事实改写成别的说法'), `${label} 未禁止改词规避门禁`);
+  }
+  assert.ok(SECTION.includes('只补任务书时**不要传 `status`**'), 'update 补任务书时不要带 status 的提示必须在默认口径里');
+  assert.ok(SECTION.includes('**默认 6，0 = 不限**'), 'maxActiveTasks 文案要与 config.js 默认值 6 一致');
+});
+
 test('严格流程（requireMandate / requireTicket 打开）→ 渲染 LEDGER_STRICT_RULES', () => {
   for (const options of [{ requireMandate: true }, { requireTicket: true }, { requireMandate: true, requireTicket: true }]) {
     const text = renderCommanderSection(options);

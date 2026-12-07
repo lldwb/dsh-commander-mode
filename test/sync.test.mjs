@@ -72,6 +72,33 @@ test('建单未派：非数组/脏数据安全返回空数组', () => {
   assert.deepEqual(pendingDispatchTasks([null, 'x', { id: '' }], { now: NOW }), []);
 });
 
+test('1.87.4：依赖未完成的单不催（派发门禁会拒，催了也消不掉）', () => {
+  const tasks = [
+    makeTask({ id: 't-1', state: 'working', assignment: { dispatchedAt: NOW - 5 * 60 * 1000 }, createdAt: NOW - 10 * 60 * 1000 }),
+    makeTask({ id: 't-2', deps: ['t-1'], createdAt: NOW - 10 * 60 * 1000 }),
+    makeTask({ id: 't-3', deps: ['t-9'], createdAt: NOW - 10 * 60 * 1000 }),
+    makeTask({ id: 't-4', state: 'done' }),
+    makeTask({ id: 't-5', deps: ['t-4'], createdAt: NOW - 10 * 60 * 1000 }),
+  ];
+  const rows = pendingDispatchTasks(tasks, { now: NOW });
+  // t-2 的依赖可见且仍在跑 → 不催；t-3 的依赖读不到（生产形态里等于已结束）→ 按已完成处理，照常催；
+  // t-5 的依赖 done（在数组里是终态，生产形态里不会出现）→ 催。
+  assert.deepEqual(rows.map((row) => row.id), ['t-3', 't-5']);
+  assert.equal(buildPendingDispatchAdvisory(tasks, { now: NOW }).includes('t-2'), false, '依赖未完成的 t-2 不该被点名');
+});
+
+test('1.87.4：生产形态（includeEnded:false，已完成的依赖不在数组里）仍要能提醒', () => {
+  // supervisor.readTasks() 只读未结束任务：t-1 已 done → 不在数组里，不能因此把 t-2 永远压掉。
+  const activeOnly = [makeTask({ id: 't-2', deps: ['t-1'], createdAt: NOW - 10 * 60 * 1000 })];
+  assert.deepEqual(pendingDispatchTasks(activeOnly, { now: NOW }).map((row) => row.id), ['t-2']);
+  // 依赖仍在跑（在数组里）→ 不催。
+  const withRunning = [
+    makeTask({ id: 't-1', state: 'working', assignment: { dispatchedAt: NOW - 60 * 1000 } }),
+    makeTask({ id: 't-2', deps: ['t-1'], createdAt: NOW - 10 * 60 * 1000 }),
+  ];
+  assert.deepEqual(pendingDispatchTasks(withRunning, { now: NOW }).map((row) => row.id), []);
+});
+
 test('建单未派提醒：点名任务 + 给出派发动作；无命中返回空串', () => {
   assert.equal(buildPendingDispatchAdvisory([], { now: NOW }), '');
   const text = buildPendingDispatchAdvisory([

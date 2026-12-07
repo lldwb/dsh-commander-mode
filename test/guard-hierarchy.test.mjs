@@ -192,6 +192,9 @@ test('工单门禁：拒因按实际可用工具生成', () => {
   const full = buildTicketWriteReason({ status: 'progress', availableTools: ['send_message'] });
   assert.ok(full.includes('`send_message`'));
   assert.ok(full.includes('`status:"progress"`'), '被拦状态要写进理由');
+  // 1.87.4：模型连续三次把 status 塞进"补任务书"的调用（session-f731d296 seq 211/213/215），
+  // 拒因必须先给出「去掉 status 就合法」这条出路。
+  assert.ok(full.includes('去掉 `status` 字段'), `必须先给出补任务书不用带 status 的出路：${full}`);
 });
 
 // ------------------------------------------------------ 子智能体派发门禁 ---

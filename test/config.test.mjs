@@ -337,7 +337,8 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       },
       autoMigrate: true,
       maxTasks: 200,
-      maxActiveTasks: 8,
+      // 1.87.4：`readMaxActiveTasks()` 的缺省回退与 schema 默认（6）对齐。
+      maxActiveTasks: 6,
       sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
@@ -460,7 +461,8 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     },
     autoMigrate: false,
     maxTasks: 200,
-    maxActiveTasks: 8,
+    // 1.87.4：`readMaxActiveTasks()` 的缺省回退与 schema 默认（6）对齐。
+    maxActiveTasks: 6,
     sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
