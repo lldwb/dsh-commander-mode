@@ -767,6 +767,23 @@ test('1.87.4：真远程任务仍要求远端判据（强信号 / 弱信号 + �
       `${title} 应被判为远程任务`,
     );
   }
+  // 复核轮 2：本机声明不能吞掉否定句，也不能盖过主机信号。
+  for (const [id, title, objective] of [
+    ['t-57', '训练模型', '这不是本机任务，要 ssh 到 100.66.1.7 跑训练，改好了'],
+    ['t-58', '在远程 GPU 机器上训练', '本机任务：不登录任何主机（写错了）'],
+  ]) {
+    const target = task({
+      id,
+      title,
+      objective,
+      acceptance: [{ id: 'ac-1', text: '改好了', state: 'pending', evidenceRefs: [] }],
+      writeScopes: ['train.py'],
+    });
+    assert.ok(
+      denyReason(await gate({ args: { task: target.title, ticket: target.id }, ledger: makeLedger({ mandate: MANDATE, tasks: [target] }) })).includes('远端'),
+      `${title} ${objective} 应仍被判为远程任务`,
+    );
+  }
   // 复核 P3-2：`git remote -v` 不算远端取证。
   const gitAcceptance = task({
     id: 't-44e',
