@@ -1860,6 +1860,19 @@ export function apply(ctx) {
    */
   const branchRegistry = createBranchRegistry();
 
+  // 1.89.0：热挂载时把**已存在的活下级**补记进注册表。
+  // 否则累计额度从 0 起算，老会话可以再多建 n 个——与「额度不随结束回收」的口径冲突。
+  // 只读 header（不遍历树）；读取失败一律忽略（后续 agent/created 会补）。
+  try {
+    const agentsService = getService('agents');
+    const liveAgents = agentsService !== undefined && typeof agentsService.list === 'function'
+      ? agentsService.list()
+      : [];
+    for (const live of Array.isArray(liveAgents) ? liveAgents : []) noteBranchChild(live);
+  } catch {
+    // fail-open：读不到就在本进程内少算，最多多放几个；不会卡死。
+  }
+
   /**
    * 1.87.0：记一个下级（`agent/created` 时调用）。
    *
@@ -1962,7 +1975,7 @@ export function apply(ctx) {
       if (parentSessionId === undefined) return undefined;
       const layer = branchLayerOf(agent);
       if (layer === undefined) return undefined;
-      const current = branchRegistry.count(parentSessionId);
+      const current = branchRegistry.createdCount(parentSessionId);
       const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
       if (decision.kind !== 'deny') return undefined;
       ctx.logger?.info?.(

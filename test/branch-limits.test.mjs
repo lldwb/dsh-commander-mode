@@ -16,8 +16,9 @@
  * 关键区分：**硬上限 ≠ 建议值**。硬上限是"再多就拒"，协议里的建议值（`maxTeammates` /
  * `maxFanoutPerLead`）仍保持更小的数（8 / 4），避免模型以为"可以开满 16"。
  *
- * 为什么按「活着的下级」计数：额度语义是并发扇出；已结束的下级不占额度，
- * 否则长会话跑几轮就永久卡死。
+ * 为什么按「本会话累计创建」计数（1.89.0，用户 2026-12-07 指定）：额度是**总量预算**，
+ * 不是并发/存活数——「自动结束也不应该释放额度，否则就是越来越多」。子会话结束/被回收也
+ * 不归还额度；重启宿主后从 0 开始。当前活着的集合只用于「超限存量只读」判定。
  */
 
 import assert from 'node:assert/strict';
@@ -65,36 +66,50 @@ test('1.87.0：拒绝文案给出三条可执行出路（不是只说"不行"）
   assert.ok(result.reason.includes('设置 → 插件 → 指挥者模式 → 限额'), '必须指出设置页位置');
 });
 
-test('1.87.7：上限口径写成「同时存在总量」，不是「正在跑回合」', () => {
+test('1.89.0：额度按「本会话累计创建」计，结束后不归还', () => {
   for (const kind of ['lead', 'subagent']) {
     const result = evaluateBranchLimit({ kind, parentSessionId: 's-1', current: 8, limit: 8 });
     assert.equal(result.kind, 'deny');
-    assert.ok(result.reason.includes('总量上限'), `${kind} 文案应写「总量上限」：${result.reason}`);
-    assert.ok(
-      result.reason.includes('不是「正在跑回合」的数量'),
-      `${kind} 文案应排除活跃数语义：${result.reason}`,
-    );
+    assert.ok(result.reason.includes('本会话已累计创建'), `${kind} 文案应写累计创建：${result.reason}`);
+    assert.ok(result.reason.includes('不**归还额度'), `${kind} 文案应写明结束后不归还：${result.reason}`);
+    assert.ok(!result.reason.includes('自动释放'), `${kind} 不得再说自动释放：${result.reason}`);
+    assert.ok(result.reason.includes('重启宿主'), '要给出重置计数的出路');
   }
 });
 
-test('1.87.9：名额释放写「自动回收」，不再声称存在「解散」动作', () => {
-  for (const kind of ['lead', 'subagent']) {
-    const result = evaluateBranchLimit({ kind, parentSessionId: 's-1', current: 8, limit: 8 });
-    assert.ok(result.reason.includes('名额**自动**释放'), `应写自动释放：${result.reason}`);
-    assert.ok(result.reason.includes('运行时会销毁它'), '应写运行时回收');
-    assert.ok(result.reason.includes('没有单独的「解散」操作'), '要明确没有解散操作');
-    assert.ok(!result.reason.includes('结束或解散'), '不得再暗示存在解散动作');
-  }
-});
-
-test('1.87.3：已超限（老会话遗留）时明确区分，并说明"任何新建都会被拒"', () => {
-  // 老会话里有 12 个活小组长、上限 8：不是"先收口再派"能解释的，必须先腾额度。
+test('1.89.0：额度超过上限（热挂载存量 / 调小上限）时说明累计口径与只读规则', () => {
   const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 12, limit: 8 });
   assert.equal(result.kind, 'deny');
   assert.ok(result.reason.includes('超出'), result.reason);
   assert.ok(result.reason.includes('12 > 8'), '应报出具体数字差');
   assert.ok(result.reason.includes('任何新建都会被拒'), result.reason);
-  assert.ok(result.reason.includes('不占额度'), '要说明历史已结束的不占额度');
+  assert.ok(result.reason.includes('不会**因为下级结束而下降'), '累计额度不随结束下降');
+  assert.ok(result.reason.includes('只读'), '超限存量要说明只读规则');
+  assert.ok(!result.reason.includes('不占额度'), '不得再声称历史已结束的不占额度');
+});
+
+test('1.89.0：注册表区分「累计创建」与「当前活着」——结束不归还额度', () => {
+  const registry = createBranchRegistry();
+  registry.add('root', 'lead-1', 100);
+  registry.add('root', 'lead-2', 200);
+  assert.equal(registry.createdCount('root'), 2);
+  registry.remove('lead-1'); // disposed
+  assert.equal(registry.count('root'), 1, '活着的是 1 个');
+  assert.equal(registry.createdCount('root'), 2, '累计额度不因结束下降');
+  // 同一 childId 再次出现（resume / 热挂载补记）不重复计额度
+  registry.add('root', 'lead-1', 300);
+  assert.equal(registry.createdCount('root'), 2);
+  assert.equal(registry.count('root'), 2);
+});
+
+test('1.87.3：已超限（存量 / 调小上限）时明确区分，并说明"任何新建都会被拒"', () => {
+  // 插件热挂载前已有 12 个下级、上限 8：不是"先收口再派"能解释的。
+  const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 12, limit: 8 });
+  assert.equal(result.kind, 'deny');
+  assert.ok(result.reason.includes('超出'), result.reason);
+  assert.ok(result.reason.includes('12 > 8'), '应报出具体数字差');
+  assert.ok(result.reason.includes('任何新建都会被拒'), result.reason);
+  assert.ok(result.reason.includes('不会**因为下级结束而下降'), '1.89.0：累计额度不随结束下降');
 });
 
 test('1.87.3：刚好到顶（count === cap）不出现"已超限"字样', () => {

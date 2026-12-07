@@ -48,30 +48,33 @@ test('1.87.0：保存时会把三个限额写回 Host（scope.set）', () => {
   assert.ok(CLIENT.includes('parseLimits(this.limits)'), '保存前应校验');
 });
 
-test('1.87.7：限额文案区分「活跃数」与「总量」口径（用户 2026-12-07 指出）', () => {
-  // 标签：两个总量上限都要写明「总量」。
-  assert.ok(CLIENT.includes('小组长总量上限'), '小组长标签应写总量');
-  assert.ok(CLIENT.includes('每位小组长的子智能体总量上限'), '子智能体标签应写总量');
-  // 说明：两个总量上限都要排除「正在跑回合」语义；活跃任务要明确是活跃数。
-  assert.ok(CLIENT.includes('不是「正在跑回合」的数量'), '中文说明要排除活跃数语义');
+test('1.87.7：限额文案区分「活跃数」与「累计额度」口径', () => {
+  // 标签：两个额度上限要写明「累计」。
+  assert.ok(CLIENT.includes('小组长累计上限'), '小组长标签应写累计');
+  assert.ok(CLIENT.includes('每位小组长的子智能体累计上限'), '子智能体标签应写累计');
+  // 说明：活跃任务明确是活跃数；额度上限明确不是并发数。
   assert.ok(CLIENT.includes('按「活跃数」计'), '活跃任务说明要明确是活跃数');
+  assert.ok(CLIENT.includes('是额度，不是并发数'), '额度上限要排除并发数语义');
   // 英文对称。
-  assert.ok(CLIENT.includes('Team lead total cap'), '英文标签要写 total');
-  assert.ok(CLIENT.includes('Subagents per lead total cap'), '英文子智能体标签要写 total');
-  assert.ok(CLIENT.includes('not "currently running a turn"'), '英文说明要排除活跃数语义');
-  assert.ok(CLIENT.includes('an ACTIVE count, not a total'), '英文活跃任务说明');
+  assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
+  assert.ok(CLIENT.includes('Subagents per lead lifetime cap'), '英文子智能体标签要写 lifetime');
+  assert.ok(CLIENT.includes('an ACTIVE count, not a budget'), '英文活跃任务说明');
+  assert.ok(CLIENT.includes('LIFETIME BUDGETS per session'), '英文额度说明');
+  assert.ok(!CLIENT.includes('结束或解散'), '不得再暗示存在「解散」动作');
 });
 
-test('1.87.9：名额释放口径——自动回收，且不存在「解散」操作', () => {
-  // 运行时事实（dsh-subagent manager）：本地子代理跑完且收件箱无待办 → settle → dispose → 名额释放。
-  // interrupt_agent 只取消当前回合（官方描述：可稍后 send_message 继续），不是「解散」。
-  assert.ok(CLIENT.includes('名额随下级自然结束自动释放'), '要写清名额是自动释放的');
-  assert.ok(CLIENT.includes('运行时会销毁它'), '要写清回收发生在运行时');
-  assert.ok(CLIENT.includes('没有单独的「解散」操作'), '要明确不存在「解散」操作');
-  assert.ok(!CLIENT.includes('结束或解散'), '不得再暗示存在「解散」动作');
-  assert.ok(!CLIENT.includes('**自然结束**'), 'UI 提示是纯文本，不能带 markdown 星号');
-  assert.ok(CLIENT.includes('The runtime reclaims'), '英文说明也要写自动回收');
-  assert.ok(CLIENT.includes('no separate "dismiss" action'), '英文要明确没有 dismiss');
+test('1.89.0：额度口径 = 本会话累计创建，结束不归还（用户 2026-12-07 指定）', () => {
+  assert.ok(CLIENT.includes('本会话累计创建的额度'), '要写清额度按累计创建计');
+  assert.ok(CLIENT.includes('下级结束（跑完）也不归还'), '要写清结束不归还');
+  assert.ok(CLIENT.includes('重启宿主后才从 0 开始'), '要给出重置方式');
+  assert.ok(CLIENT.includes('小组长累计上限'), '标签要写累计');
+  assert.ok(CLIENT.includes('每位小组长的子智能体累计上限'), '子智能体标签要写累计');
+  assert.ok(!CLIENT.includes('名额随下级自然结束自动释放'), '不得再说自动释放');
+  assert.ok(!CLIENT.includes('**累计创建**'), 'UI 提示是纯文本，不能带 markdown 星号');
+  // 英文对称
+  assert.ok(CLIENT.includes('LIFETIME BUDGETS per session'), '英文要写 lifetime budget');
+  assert.ok(CLIENT.includes('does NOT refund the slot'), '英文要写结束不归还');
+  assert.ok(CLIENT.includes('Team lead lifetime cap'), '英文标签要写 lifetime');
 });
 
 test('1.87.0：限额也参与脏判断（只改额度时"保存"按钮不能是灰的）', () => {
