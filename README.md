@@ -129,7 +129,8 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
   运行时拒绝，硬试只是白烧轮次。
 - **并行上限由宿主决定**：`subagent.maxActiveSubagents`（DSH 0.2.2-rc.2 默认 **8**）。
   互不依赖的工作流各开一个小组长并行推进；**真到上限才排队或复用**，不要因为"怕撞上限"
-  提前串行化。配置项 `maxTeammates` 只是**写进协议的建议值**，插件不自己压低真实上限。
+  提前串行化。`maxTeammates` 1.87.1 起是**本插件自己的硬门禁**（按**同时存在总量**计、非活跃数；
+  0 = 不限），与宿主的活跃并发上限是两回事，别混。
 - 这两个数字写在协议正文里（模型读不到运行时配置）：文本与运行时不一致时以本节口径为准。
 
 ### 完成语义：子未完成 ≠ 父完成
@@ -437,6 +438,17 @@ attention 摘要里，等用户确认。
 
 配置：`maxActiveTasks`（默认 **6**、`0` = 不限）、`sameAreaParallel`（默认 false；`true` 时允许同区域并行）。
 判据只读登记册，不读文件系统；读不到状态时放行（沿用「宁可漏拦，不可拦死」）。
+
+### 三个限额的口径（别混）
+
+| 限额 | 计的是什么 | 口径 |
+|---|---|---|
+| `maxActiveTasks`（默认 6） | 本会话**处于 `working`**（未结算）的任务数 | **活跃数**（同时在跑）；结算/取消后空出名额 |
+| `maxTeammates`（默认 8） | 一位指挥者**同时存在**的小组长数 | **总量**（含空闲未解散的）；结束/解散一个才空出名额 |
+| `maxFanoutPerLead`（默认 4） | 一位小组长**同时存在**的子智能体数 | **总量**（含空闲未解散的）；结束/解散一个才空出名额 |
+
+两个「总量」上限回答的是「**最多只允许有这么多**」，不是「最多同时跑几个」；只有 `maxActiveTasks` 按活跃数计。
+（额度只按**当前进程里活着**的下级算：历史已结束的不占，重启后计数从 0 开始。）
 
 ### 派发前的任务书检查（`evaluateTaskQuality`）
 
@@ -848,7 +860,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `maxSpecialists` | `20` | 名册条数上限（每项 = 一个 preset + 一个工具） |
 | `confirmPlan` | `true` | 是否强制"规划/拆分完成后先让用户确认" |
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
-| `maxTeammates` | `16` | 写进协议的建议并行上限（1–16）；真实上限由宿主 `subagent.maxActiveSubagents` 决定（行里不写该键时 schema 兜底 8） |
+| `maxTeammates` | `8` | 一位指挥者**同时存在**的小组长**总量上限**（0–16，0 = 不限；1.87.1 起硬门禁；按活着未解散的下级计，**不是**正在跑回合数） |
 | `delegationHierarchy` | `true` | 是否启用"任务板写入 / 工单推进状态"两条层级门禁；`false` 只留协议。**放不开派发通道硬门禁** |
 | `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 投影、attention 摘要去重窗口 |
 | `autoMigrate` | `true` | 启动时自动把 schemaVersion 1 账本迁移到 2（备份 + 原子写；失败进入写保护） |
@@ -936,7 +948,7 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
   "会话内模式"的边界，不是队列；重启后靠「重启后续做」提示 + `session_resume_subagents`
   人工续做，未结算的 assignment 不会自动恢复。
 - **`maxAsyncTasks` 只限制一次性 specialist。** Team 通道不受这个上限约束；真实并行上限是
-  宿主 `subagent.maxActiveSubagents`，本插件的 `maxTeammates` 只是写进协议的建议值。
+  宿主 `subagent.maxActiveSubagents`；本插件的 `maxTeammates` 是另一回事——**同时存在总量**的硬门禁（非活跃数）。
 - **完成通知 ≠ 验收。** 通知只把结果与 `STATUS:` 送到眼前；是否完成仍要指挥者按验收判据核对，
   再 `commander_ticket_update`。没有 STATUS 的结算按 progress 记录，不能当完成。
 - **任务板写入权只判断"调用者是不是指挥官"。** 门禁不校验 owner 归属：指挥官 `reassign`

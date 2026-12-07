@@ -99,14 +99,14 @@ window.__ModuleLoader__.load({
       countUnit: 'specialists',
       countInherited: '{count} inherit the commander model',
       // 1.87.0: numeric concurrency limits.
-      limitsTitle: 'Concurrency limits',
-      limitsIntro: 'These three numbers are hard caps: exceeding one is rejected by the gate. Close finished work first, or reuse existing members with send_message.',
+      limitsTitle: 'Limits (active count / total)',
+      limitsIntro: 'Three hard caps (0-16; 0 = unlimited) with different meanings. The active-task cap counts tasks in the "working" state at once. The lead and subagent caps are TOTAL caps: how many may exist at once (idle-but-alive ones included; ending or dismissing one frees a slot). Exceeding a cap rejects the dispatch. Close finished work first, or reuse existing members with send_message.',
       limitMaxActiveTasks: 'Active task cap',
-      limitMaxActiveTasksHint: 'Tasks in progress at once in one session, 0-16; 0 = unlimited. Exceeding it rejects new dispatches.',
-      limitMaxTeammates: 'Team lead cap',
-      limitMaxTeammatesHint: 'How many live team leads one commander may have at once, 0-16; 0 = unlimited (hard gate).',
-      limitMaxFanout: 'Subagents per lead cap',
-      limitMaxFanoutHint: 'How many live subagents one team lead may have at once, 0-16; 0 = unlimited (hard gate).',
+      limitMaxActiveTasksHint: 'Tasks in the "working" state in one session - an ACTIVE count, not a total. 0-16; 0 = unlimited. Exceeding it rejects new dispatches.',
+      limitMaxTeammates: 'Team lead total cap',
+      limitMaxTeammatesHint: 'How many team leads one commander may have EXISTING at once - a TOTAL cap, not "currently running a turn"; ending or dismissing one frees a slot. 0-16; 0 = unlimited (hard gate).',
+      limitMaxFanout: 'Subagents per lead total cap',
+      limitMaxFanoutHint: 'How many subagents one team lead may have EXISTING at once - a TOTAL cap, not "currently running a turn"; ending or dismissing one frees a slot. 0-16; 0 = unlimited (hard gate).',
       invalidLimits: 'Limits must be integers from 0 to 16 (0 = unlimited).',
       save: 'Save',
       saving: 'Saving…',
@@ -160,14 +160,14 @@ window.__ModuleLoader__.load({
       countUnit: '位专家',
       countInherited: '{count} 位继承你的模型',
       // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
-      limitsTitle: '并发限额',
-      limitsIntro: '这三个数就是硬上限（0–16，0 = 不限）：到了会被门禁直接拒绝。先收口已完成的线，或用 send_message 复用现有的人。',
+      limitsTitle: '限额（活跃数 / 总量）',
+      limitsIntro: '三个硬上限（0–16，0 = 不限），口径不同、别混：活跃任务上限按「同时处于 working」的活跃数计；小组长 / 子智能体上限是总量——按「同时存在」计（含空闲但未解散的，结束或解散一个才空出名额）。到上限会被门禁直接拒绝；先收口已完成的线，或用 send_message 复用现有的人。',
       limitMaxActiveTasks: '活跃任务上限',
-      limitMaxActiveTasksHint: '同一会话同时「在跑」的任务数，0–16，0 = 不限。超了派发会被拒。',
-      limitMaxTeammates: '小组长上限',
-      limitMaxTeammatesHint: '一位指挥者最多同时带几个活着的小组长，0–16，0 = 不限（硬门禁）。',
-      limitMaxFanout: '每位小组长的子智能体上限',
-      limitMaxFanoutHint: '一位小组长最多同时带几个活着的子智能体，0–16，0 = 不限（硬门禁）。',
+      limitMaxActiveTasksHint: '同一会话里处于 working（未结算）的任务数——按「活跃数」计，不是总量。0–16，0 = 不限；超了派发会被拒。',
+      limitMaxTeammates: '小组长总量上限',
+      limitMaxTeammatesHint: '一位指挥者最多只允许有这么多小组长同时存在（总量上限，不是「正在跑回合」的数量；结束或解散一个才空出名额）。0–16，0 = 不限（硬门禁）。',
+      limitMaxFanout: '每位小组长的子智能体总量上限',
+      limitMaxFanoutHint: '一位小组长最多只允许有这么多子智能体同时存在（总量上限，不是「正在跑回合」的数量；结束或解散一个才空出名额）。0–16，0 = 不限（硬门禁）。',
       invalidLimits: '限额必须是 0–16 的整数（0 = 不限）。',
       save: '保存',
       saving: '保存中…',
@@ -260,9 +260,9 @@ window.__ModuleLoader__.load({
      * 用户 2026-12-04：「活跃任务是 8，小组长上限是 16，每个小组长下面的子智能体是 16，
      * 这些都要可以设置」。三者都改成 volatile 后由本卡片读写：
      *
-     * - `maxActiveTasks`：单会话同时在跑的任务上限（**0 = 不限**）；
-     * - `maxLeads`：一位指挥官最多同时带几个活小组长（硬门禁）；
-     * - `maxSubagentsPerLead`：一位小组长最多同时带几个活子智能体（硬门禁）。
+     * - `maxActiveTasks`：单会话**活跃**任务上限（处于 working 的任务数；**0 = 不限**）；
+     * - `maxTeammates`：一位指挥官**同时存在**的小组长**总量**上限（硬门禁；不是「正在跑回合」的数量）；
+     * - `maxFanoutPerLead`：一位小组长**同时存在**的子智能体**总量**上限（硬门禁；不是「正在跑回合」的数量）。
      *
      * 为什么放在这张卡片而不是自动生成的表单：本插件用 `configure({ auto: false })` 关掉了
      * 自动生成页（名册是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。

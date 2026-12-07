@@ -99,7 +99,7 @@ test('行名与设置命名空间一致（commander-mode）', () => {
   assert.equal(name, 'commander-mode');
 });
 
-test('导出 Config，volatile 字段 = 名册 + 三个并发限额', () => {
+test('导出 Config，volatile 字段 = 名册 + 三个限额', () => {
   assert.ok(Config, 'index.js 必须导出 Config');
   assert.equal(Config.dict.specialists.meta.volatile, true);
   // volatile 字段解析后是引用（有 .get()），不是普通数组。

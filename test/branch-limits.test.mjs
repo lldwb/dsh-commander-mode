@@ -60,7 +60,19 @@ test('1.87.0：拒绝文案给出三条可执行出路（不是只说"不行"）
   const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 8, limit: 8 });
   assert.ok(result.reason.includes('send_message'), result.reason);
   assert.ok(result.reason.includes('interrupt_agent'), '必须点明可以用 interrupt_agent 释放额度');
-  assert.ok(result.reason.includes('并发限额'), '必须指出设置页位置');
+  assert.ok(result.reason.includes('设置 → 插件 → 指挥者模式 → 限额'), '必须指出设置页位置');
+});
+
+test('1.87.7：上限口径写成「同时存在总量」，不是「正在跑回合」', () => {
+  for (const kind of ['lead', 'subagent']) {
+    const result = evaluateBranchLimit({ kind, parentSessionId: 's-1', current: 8, limit: 8 });
+    assert.equal(result.kind, 'deny');
+    assert.ok(result.reason.includes('总量上限'), `${kind} 文案应写「总量上限」：${result.reason}`);
+    assert.ok(
+      result.reason.includes('不是「正在跑回合」的数量'),
+      `${kind} 文案应排除活跃数语义：${result.reason}`,
+    );
+  }
 });
 
 test('1.87.3：已超限（老会话遗留）时明确区分，并说明"任何新建都会被拒"', () => {

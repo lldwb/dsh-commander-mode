@@ -63,7 +63,7 @@ test('默认配置保持 0.1.x 的行为', () => {
   assert.deepEqual(config.blockedTools, [...DEFAULT_BLOCKED_TOOLS]);
 });
 
-test('volatile 字段 = specialists + 三个并发限额，默认是出厂预置名册', () => {
+test('volatile 字段 = specialists + 三个限额，默认是出厂预置名册', () => {
   // 只有 volatile 字段才能被「设置 → 插件」读写。名册不 volatile → 设置页只能看不能改；
   // 别的字段变成 volatile → 设置页会暴露加载期配置的编辑入口（改了也不生效）。
   assert.equal(Config.dict.specialists.meta.volatile, true);

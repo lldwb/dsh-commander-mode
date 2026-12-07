@@ -1,5 +1,5 @@
 /**
- * 1.87.0：设置页的「并发限额」区块——三个数值都要能配。
+ * 1.87.0：设置页的「限额」区块——三个数值都要能配。
  *
  * 用户 2026-12-04：
  *
@@ -46,6 +46,20 @@ test('1.87.0：保存时会把三个限额写回 Host（scope.set）', () => {
   // 保存路径必须显式 set 每个字段，否则 UI 上改了也不会落盘。
   assert.ok(CLIENT.includes('await this.scope.set(spec.field, parsedLimits[spec.field])'), '应逐字段写回');
   assert.ok(CLIENT.includes('parseLimits(this.limits)'), '保存前应校验');
+});
+
+test('1.87.7：限额文案区分「活跃数」与「总量」口径（用户 2026-12-07 指出）', () => {
+  // 标签：两个总量上限都要写明「总量」。
+  assert.ok(CLIENT.includes('小组长总量上限'), '小组长标签应写总量');
+  assert.ok(CLIENT.includes('每位小组长的子智能体总量上限'), '子智能体标签应写总量');
+  // 说明：两个总量上限都要排除「正在跑回合」语义；活跃任务要明确是活跃数。
+  assert.ok(CLIENT.includes('不是「正在跑回合」的数量'), '中文说明要排除活跃数语义');
+  assert.ok(CLIENT.includes('按「活跃数」计'), '活跃任务说明要明确是活跃数');
+  // 英文对称。
+  assert.ok(CLIENT.includes('Team lead total cap'), '英文标签要写 total');
+  assert.ok(CLIENT.includes('Subagents per lead total cap'), '英文子智能体标签要写 total');
+  assert.ok(CLIENT.includes('not "currently running a turn"'), '英文说明要排除活跃数语义');
+  assert.ok(CLIENT.includes('an ACTIVE count, not a total'), '英文活跃任务说明');
 });
 
 test('1.87.0：限额也参与脏判断（只改额度时"保存"按钮不能是灰的）', () => {
