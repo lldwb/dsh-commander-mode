@@ -75,6 +75,16 @@ test('1.87.7：上限口径写成「同时存在总量」，不是「正在跑�
   }
 });
 
+test('1.87.9：名额释放写「自动回收」，不再声称存在「解散」动作', () => {
+  for (const kind of ['lead', 'subagent']) {
+    const result = evaluateBranchLimit({ kind, parentSessionId: 's-1', current: 8, limit: 8 });
+    assert.ok(result.reason.includes('名额**自动**释放'), `应写自动释放：${result.reason}`);
+    assert.ok(result.reason.includes('运行时会销毁它'), '应写运行时回收');
+    assert.ok(result.reason.includes('没有单独的「解散」操作'), '要明确没有解散操作');
+    assert.ok(!result.reason.includes('结束或解散'), '不得再暗示存在解散动作');
+  }
+});
+
 test('1.87.3：已超限（老会话遗留）时明确区分，并说明"任何新建都会被拒"', () => {
   // 老会话里有 12 个活小组长、上限 8：不是"先收口再派"能解释的，必须先腾额度。
   const result = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 12, limit: 8 });

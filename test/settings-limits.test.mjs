@@ -62,6 +62,18 @@ test('1.87.7：限额文案区分「活跃数」与「总量」口径（用户 2
   assert.ok(CLIENT.includes('an ACTIVE count, not a total'), '英文活跃任务说明');
 });
 
+test('1.87.9：名额释放口径——自动回收，且不存在「解散」操作', () => {
+  // 运行时事实（dsh-subagent manager）：本地子代理跑完且收件箱无待办 → settle → dispose → 名额释放。
+  // interrupt_agent 只取消当前回合（官方描述：可稍后 send_message 继续），不是「解散」。
+  assert.ok(CLIENT.includes('名额随下级自然结束自动释放'), '要写清名额是自动释放的');
+  assert.ok(CLIENT.includes('运行时会销毁它'), '要写清回收发生在运行时');
+  assert.ok(CLIENT.includes('没有单独的「解散」操作'), '要明确不存在「解散」操作');
+  assert.ok(!CLIENT.includes('结束或解散'), '不得再暗示存在「解散」动作');
+  assert.ok(!CLIENT.includes('**自然结束**'), 'UI 提示是纯文本，不能带 markdown 星号');
+  assert.ok(CLIENT.includes('The runtime reclaims'), '英文说明也要写自动回收');
+  assert.ok(CLIENT.includes('no separate "dismiss" action'), '英文要明确没有 dismiss');
+});
+
 test('1.87.0：限额也参与脏判断（只改额度时"保存"按钮不能是灰的）', () => {
   assert.ok(CLIENT.includes('limitsDirty'), 'recomputeDirty 应把限额算进去');
 });
