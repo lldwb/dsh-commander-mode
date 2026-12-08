@@ -128,11 +128,8 @@ import {
 } from './lib/dispatch-gate.js';
 import { resolveConfig } from './lib/config.js';
 import {
-  applyToolRestriction,
-  computeHiddenTools,
+  applyAttentionRestriction,
   installPromptSurface,
-  normalizeAttentionOptions,
-  visibleToolNames,
 } from './lib/attention-surface.js';
 import {
   COMMANDER_PROTOCOL,
@@ -411,7 +408,11 @@ export function apply(ctx) {
   const restrictedAgents = new WeakSet();
 
   /**
-   * 把执行类工具从**这一个 agent** 的工具表里摘掉（只对指挥者调用）。
+   * 给**任意 agent** 应用注意力工具面（root 与 delegated 两套保留清单）。
+   *
+   * - 指挥官：保留判断/调度/只读侦察工具，其余摘掉，并叠加 `blockedTools`（执行边界）；
+   * - 小组长 / 子智能体：用执行者保留清单（读写/命令/Office/git/annex/情境包/devkit），
+   *   **不叠加** `blockedTools`——它们是干活的。
    *
    * @param {object} agent - agent 实例（必须带 `ctx`，否则跳过）。
    * @returns {void}
@@ -420,53 +421,24 @@ export function apply(ctx) {
     try {
       if (agent === undefined || agent === null) return;
       if (restrictedAgents.has(agent)) return;
-      // 小组长 / 子智能体必须保留执行工具：它们就是干活的。
-      if (isDelegatedAgent(agent)) return;
-      const options = readOptions();
-      const deny = new Set(Array.isArray(options.blockedTools) ? options.blockedTools : []);
-      const attention = normalizeAttentionOptions(options);
-      let attentionHidden = 0;
-      if (attention.leanTools) {
-        // 1.93.0：注意力面——保留判断/调度/只读侦察需要的工具，其余全部从**指挥者本人**
-        // 的工具表里摘掉（小组长 / 子智能体不受影响：它们在各自 agent scope 上求值）。
-        const names = visibleToolNames(agent);
-        if (names.length > 0) {
-          for (const name of computeHiddenTools(names, {
-            keepExtra: attention.keepTools,
-            hideExtra: attention.hideTools,
-          })) {
-            if (!deny.has(name)) {
-              deny.add(name);
-              attentionHidden += 1;
-            }
-          }
-        }
-      }
-      if (deny.size === 0) return;
-      const scopedTools = agent.ctx?.tools;
-      if (typeof scopedTools?.restrict !== 'function') {
-        // 旧运行时没有这个 API，属正常情况：退回执行期拒绝（blockedTools 仍生效）。
-        ctx.logger?.debug?.('commander-mode: agent.ctx.tools.restrict 不可用，仅执行期拒绝');
-        return;
-      }
-      // 1.93.1：`tools.restrict()` 对**任一**未知工具名整体抛错（"names unknown global
-      // tools …"），而 `blockedTools` 是跨部署的默认清单。本部署缺 `plugin_manager` /
-      // ssh / 桌面等任一工具时，旧实现会整次失败——一个工具也没屏蔽（真实会话与 E2E 都
-      // 观察到 write/edit/pwsh 仍在工具表）。现在先按「该 agent 可见工具 ∩ deny」收敛，
-      // 再对剩余未知名剔除重试；屏蔽不到的执行期仍由 blockedTools 兜底。
-      const known = new Set(visibleToolNames(agent));
-      const requested = known.size === 0 ? [...deny] : [...deny].filter((name) => known.has(name));
-      const outcome = applyToolRestriction(scopedTools, requested);
-      if (!outcome.applied) {
-        ctx.logger?.warn?.('commander-mode: 工具表屏蔽未生效（执行期拒绝仍由 blockedTools 兜底）：%s', outcome.error ?? 'restrict() failed');
+      const delegate = isDelegatedAgent(agent) === true;
+      const result = applyAttentionRestriction(agent, { options: readOptions(), delegate });
+      if (result.skipped) return;
+      if (!result.applied) {
+        ctx.logger?.warn?.(
+          'commander-mode: %s工具表注意力面未生效（忽略）：%s',
+          delegate ? '执行者' : '指挥官',
+          result.error ?? 'restrict() failed',
+        );
         return;
       }
       restrictedAgents.add(agent);
       ctx.logger?.info?.(
-        'commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个工具（注意力精简 %d 个，跳过未知 %d 个；小组长/子智能体不受影响）',
-        outcome.deny.length,
-        attentionHidden,
-        outcome.dropped.length,
+        delegate
+          ? 'commander-mode: 执行者（小组长/子智能体）工具表已精简 %d 个（跳过未知 %d 个）'
+          : 'commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个工具（跳过未知 %d 个）',
+        result.deny.length,
+        result.dropped,
       );
     } catch (error) {
       ctx.logger?.warn?.('commander-mode: 工具表屏蔽失败，退回执行期拒绝：%o', error);

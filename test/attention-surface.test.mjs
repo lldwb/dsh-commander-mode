@@ -17,6 +17,8 @@ import {
   COMMANDER_KEEP_TOOLS,
   DELEGATED_PROMPT_PREFIXES,
   DEVKIT_SECTION_NAME,
+  EXECUTOR_KEEP_PREFIXES,
+  EXECUTOR_KEEP_TOOLS,
   applyToolRestriction,
   computeDenyTools,
   computeHiddenTools,
@@ -166,16 +168,16 @@ test('1.93.0：transformCommanderPresentation 收敛 section 与 context，且�
   assert.equal(out.variables, assembly.variables);
 });
 
-test('1.93.0：normalizeAttentionOptions 默认开、可关、数组只收非空字符串', () => {
+test('1.93.0 / 1.94.0：normalizeAttentionOptions 默认开、可关、数组只收非空字符串', () => {
   assert.deepEqual(normalizeAttentionOptions(undefined), {
-    leanTools: true, leanPrompt: true, keepTools: [], hideTools: [],
+    leanTools: true, leanPrompt: true, leanDelegated: true, keepTools: [], hideTools: [],
   });
-  assert.deepEqual(normalizeAttentionOptions({ attention: { leanTools: false, leanPrompt: false } }), {
-    leanTools: false, leanPrompt: false, keepTools: [], hideTools: [],
+  assert.deepEqual(normalizeAttentionOptions({ attention: { leanTools: false, leanPrompt: false, leanDelegated: false } }), {
+    leanTools: false, leanPrompt: false, leanDelegated: false, keepTools: [], hideTools: [],
   });
   assert.deepEqual(
     normalizeAttentionOptions({ attention: { keepTools: [' a ', '', 3, 'b'], hideTools: ['c'] } }),
-    { leanTools: true, leanPrompt: true, keepTools: ['a', 'b'], hideTools: ['c'] },
+    { leanTools: true, leanPrompt: true, leanDelegated: true, keepTools: ['a', 'b'], hideTools: ['c'] },
   );
 });
 
@@ -199,15 +201,17 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
   });
   assert.equal(typeof installed, 'function');
 
-  const root = { delegated: false, ctx: { tools: { definitions: () => [{ name: 'read' }, { name: 'bash' }] } } };
-  const lead = { delegated: true };
+  const root = { delegated: false, ctx: { tools: { definitions: () => [{ name: 'read' }, { name: 'bash' }, { name: 'session_lookup' }] } } };
+  const lead = { delegated: true, ctx: { tools: { definitions: () => [{ name: 'read' }, { name: 'bash' }, { name: 'write' }, { name: 'office_convert' }, { name: 'session_lookup' }] } } };
   const assembly = {
     sections: [
       { name: DEVKIT_SECTION_NAME, text: '完整约定' },
+      { name: 'office:docx', text: 'Office 规范' },
       { name: 'tool:bash', text: '跑命令指引' },
       { name: 'tool:read', text: '读文件指引' },
+      { name: 'tool:session_lookup', text: '会话查询指引' },
     ],
-    contexts: [],
+    contexts: [{ name: 'office:reminder', text: 'Office 提醒' }],
     variables: {},
   };
   const next = async () => assembly;
@@ -215,11 +219,31 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
   const rootOut = await listener(assembly, { agent: root }, next);
   assert.deepEqual(rootOut.sections.map((section) => section.name), [DEVKIT_SECTION_NAME, 'tool:read']);
   assert.equal(rootOut.sections[0].text, COMMANDER_CONVENTIONS_MEMO);
+  assert.deepEqual(rootOut.contexts, [], '根会话丢弃 office context');
 
   const leadOut = await listener(assembly, { agent: lead }, next);
-  assert.equal(leadOut, assembly, '小组长/子智能体的提示词必须原样保留');
+  assert.deepEqual(
+    leadOut.sections.map((section) => section.name),
+    [DEVKIT_SECTION_NAME, 'office:docx', 'tool:bash', 'tool:read'],
+    '执行者：约定换备忘、Office 规范保留、执行工具 guidance 保留、被隐藏的 session guidance 丢弃',
+  );
+  assert.equal(leadOut.sections[0].text, COMMANDER_CONVENTIONS_MEMO);
+  assert.deepEqual(leadOut.contexts.map((context) => context.name), ['office:reminder']);
 
   const noAgent = await listener(assembly, {}, next);
   assert.equal(noAgent, assembly);
   assert.equal(warnings.length, 0);
+});
+
+test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工具（前缀保留动态名）', () => {
+  const keep = new Set(EXECUTOR_KEEP_TOOLS);
+  for (const tool of ['read', 'write', 'edit', 'pwsh', 'bash', 'office_convert', 'team_task_create', 'subagent', 'present']) {
+    assert.ok(keep.has(tool), `${tool} 应保留给执行者`);
+  }
+  for (const tool of ['session_lookup', 'schedule_create', 'create_goal', 'commander_tickets', 'wait_agent', 'ralph', 'preset_audit', 'ask_user_question']) {
+    assert.ok(!keep.has(tool), `${tool} 不应保留给执行者`);
+  }
+  const names = ['read', 'write', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal'];
+  const hidden = computeHiddenTools(names, { keep: EXECUTOR_KEEP_TOOLS, keepPrefixes: EXECUTOR_KEEP_PREFIXES });
+  assert.deepEqual(hidden, ['create_goal', 'schedule_create', 'session_lookup']);
 });

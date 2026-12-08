@@ -305,34 +305,39 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 也会一起失去这些能力，模式就彻底干不了活了。所以能力行必须保留，边界落在"**谁可以调用**"
 这一层——这也正是 `tools/pre-execute` 存在的意义。
 
-### 注意力面：工具与提示词只裁指挥者本人
+### 注意力面：三层（指挥者 / 小组长 / 子智能体）都精简
 
-工具表在「执行边界」之上还有一层**注意力精简**（`attention.leanTools`，默认开）：
-指挥者根会话只保留判断 / 调度 / 只读侦察需要的工具，其余（Office、终端、schedule、goal、
-jobs、git、annex、devkit 执行类……）**从工具表里直接摘掉**——模型看不到，也就不必花注意力
-去"记住自己不能用"。小组长 / 子智能体不受影响：它们在各自 agent scope 上求值，仍然拿到
-完整工具集。
+工具表在「执行边界」之上还有一层**注意力精简**，按层使用不同保留清单：
 
-- 保留：`read` / `glob` / `grep` / `read_image`、`web_search` / `web_fetch`、`skill`、
-  `ask_user_question`、`todo_write`、`team_task_*`、`subagent` / `subagent_fork` /
-  `send_message` / `list_agents` / `interrupt_agent` / `list_subagent_models` /
-  `session_resume_subagents`、`commander_ticket_*`、只读侦察半边（`ssh_host`、
-  `terminal_read`、截图类、`devkit_status` 等）；
-- 想再收窄 / 放宽：`attention.keepTools`（追加保留）、`attention.hideTools`（强制隐藏）。
+- **指挥官（根会话）**：`attention.leanTools`（默认开）。只保留判断 / 调度 / 只读侦察需要的
+  工具，其余（Office、终端、schedule、goal、jobs、git、annex、devkit 执行类……）从工具表
+  摘掉——模型看不到，就不必花注意力去"记住自己不能用"。
+- **小组长 / 子智能体（delegated）**：`attention.leanDelegated`（默认开）。使用**执行者保留
+  清单**：读写/命令/job/Office/git/annex/情境工具包（ssh/浏览器/桌面/安卓/视频，skill 门控）/
+  动态 `subagent_<id>` / devkit / 任务板都保留；只摘掉纯指挥向的 `session_*`、`schedule_*`、
+  goal、ralph、`preset_audit`、`orphan_recovery_*`、`wait_agent`、`commander_ticket_*`、
+  `ask_user_question` 等。**执行者不叠加 `blockedTools`**（那是"指挥官不许执行"的边界）。
+- L2 专家 preset 里由轻量行 `dsh-commander-mode/executor` 承载同一套限制（专家 preset 不挂
+  模式行，原先覆盖不到）。
 
-提示词同样只裁指挥者根会话（`attention.leanPrompt`，默认开）：
+提示词同样按层处理（`attention.leanPrompt`，默认开）：
 
-- devkit 的 `devkit:workspace-conventions`（完整工作区约定）替换成一段**指针 + 关键门禁**
-  的精简备忘；小组长 / 子智能体仍收到完整约定；
-- `dsh-office` 注册的 `office:*` section 与 context 直接丢弃（Office 工作派给小组长）；
-- 被隐藏工具的 `tool:<name>` guidance 段落一并摘掉（避免提示词教模型去用看不见的工具）。
+- devkit 的 `devkit:workspace-conventions`（完整工作区约定，约 9.5 万字符）在三层都替换成
+  一段**指针 + 关键门禁**的精简备忘；
+- `dsh-office` 注册的 `office:*` section 与 context **只从根会话丢弃**（小组长 / 子智能体要干
+  Office 活，保留规范）；
+- 被该层隐藏工具的 `tool:<name>` guidance 段落一并摘掉。
+
+想再收窄 / 放宽：`attention.keepTools`（追加保留）、`attention.hideTools`（强制隐藏），两层同时
+生效；`leanDelegated: false` 可只恢复小组长 / 子智能体的完整工具集与完整约定。
 
 上下文压缩：分层策略（`lib/compaction-policy.js`）只提供**摘要要点**，阈值由
 `dsh-session-enhance` 的全局配置决定（本包不再用常量覆盖用户配置）；工具结果修剪阈值
 `12288 / 8192 / 2048`，保证 12K 的子代理验收报告不被腰斩。
 
 运行时没有 `agent.ctx.tools.restrict`（旧版本）时，工具表精简自动退回执行期拒绝，
-提示词过滤跳过，不影响模式可用性。
+提示词过滤跳过，不影响模式可用性。工具表限制在 `session/event` 的 `turn/start` 应用
+（必须在 `tools.resolve()` 之前；`agent/created` 在本运行时收不到、`agent/pre-step` 太晚）。
 
 ### 禁止等待、禁止轮询
 
@@ -719,8 +724,8 @@ devkit 的 patch 只能按 id 覆盖创造模式（`preset-cordis`），也无�
 只读的 `devkit_status` / `devkit_sandbox_list` / `devkit_sandbox_compose` 放行。
 小组长 / 子智能体不受 `blockedTools` 影响，照常能用全套。
 
-**注意力面**：指挥者根会话里，devkit 的完整约定 section 会被换成精简备忘（见「注意力面」）；
-小组长 / 子智能体仍收到完整约定。
+**注意力面**：指挥者根会话与小组长 / 子智能体都会把 devkit 的完整约定 section 换成精简备忘
+（见「注意力面」）；Office 规范只从根会话摘。
 
 **怎么确认挂上了**：`preset_audit { preset: "commander" }` 应出现
 `dsh-plugin-devkit/preset-component` 行，工具集里有 12 个 `devkit_*`；新会话里调
@@ -908,7 +913,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `maxTasks` | `200` | 账本最多保留任务数（超出裁剪最老的已结束任务；未结束任务永远保留） |
 | `degenerationGuard` | `true` | 退化输出看门狗：重复循环时在生成中途掐断；`false` 完全关闭 |
 | `blockedTools` | 56 项（见「执行边界」） | 指挥者不许自己调用的工具；传 `[]` 可只留协议约束。别把唯一的派发通道一起禁掉（禁掉也不会死锁，执行边界会放行你自己动手） |
-| `attention` | `{ leanTools: true, leanPrompt: true, keepTools: [], hideTools: [] }` | 只裁**指挥者本人**的注意力面：工具表精简、devkit 约定换精简备忘、office section 与被隐藏工具的 guidance 摘除；小组长 / 子智能体不受影响 |
+| `attention` | `{ leanTools: true, leanPrompt: true, leanDelegated: true, keepTools: [], hideTools: [] }` | 三层注意力面：根会话用指挥者保留清单、小组长/子智能体用执行者保留清单；devkit 约定换精简备忘；Office section 只从根会话摘；被隐藏工具的 guidance 摘除。`leanDelegated: false` 只恢复执行者完整工具集与约定 |
 | `registerSkill` | `true` | 是否把长文协议注册成 `commander-mode` skill |
 | `ledger` | `true` | 任务登记册（`commander_ticket_*` + 登记册上下文 + 计划授权门禁）；关掉退化为"只有协议" |
 | `stateDir` | `''` | 账本位置；空 = `<DSH_HOME>/commander/<profile>.json`。相对路径以 `DSH_HOME` 为基准 |

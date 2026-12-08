@@ -3,6 +3,31 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.94.0 — 2026-12-08
+
+### 新增：注意力面扩展到小组长与子智能体（`attention.leanDelegated`）
+
+1.93.0 只裁了指挥者本人；小组长（L1，继承指挥者 preset）仍背着约 9.5 万字符的 devkit
+约定（session-measure 实测 commander 子代理 sys p50 94,952）与整套无关工具。1.94.0 起：
+
+- **执行者保留清单**（`EXECUTOR_KEEP_TOOLS` + `EXECUTOR_KEEP_PREFIXES`）：保留读写/命令/
+  job/Office/git/annex/情境工具包（ssh/浏览器/桌面/安卓/视频，skill 门控）/`subagent_*`/
+  devkit/任务板；摘掉纯指挥向的 `session_*`、`schedule_*`、goal、ralph、`preset_audit`、
+  `orphan_recovery_*`、`wait_agent`、`commander_ticket_*`、`ask_user_question` 等；
+- **prompt**：delegated 也把 `devkit:workspace-conventions` 换成精简备忘（不再 9.5 万字符）；
+  **Office 规范仍保留给执行者**（只有根会话摘 `office:*`）；
+- **L2 专家 preset**：新增轻量行 `dsh-commander-mode/executor`（`executor.js`），在专家
+  preset 内做同一套工具限制 + guidance 摘除（专家 preset 不挂模式行，原先完全覆盖不到）；
+- 新配置 `attention.leanDelegated`（默认 `true`；设 `false` 恢复小组长/子智能体完整工具集与
+  完整约定）；`keepTools` / `hideTools` 对两层同时生效。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"`：全绿（新增执行者保留清单 / delegated prompt / 前缀保留
+  用例；专家 preset 行数断言更新）；
+- 完整 E2E：根会话 `--forbid-tools` 仍通过；小组长 / 子智能体的工具表与 system prompt 由同一
+  套函数在 `turn/start` 应用（与 1.93.1 修复共用同一时机）。
+
 ## 1.93.1 — 2026-12-08
 
 ### 修复：工具表屏蔽在真实 Loader 里从未生效（挂错事件 + `tools.resolve` 顺序）

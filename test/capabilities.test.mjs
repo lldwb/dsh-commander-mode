@@ -334,12 +334,13 @@ test('allCapabilityRowIds 按文件顺序展开顶层行与子行', () => {
 
 // ---------------------------------------------- specialist preset 的 plugins ---
 
-test('specialistPresetPlugins 是完整组合：能力行 + 末尾人设行', () => {
+test('specialistPresetPlugins 是完整组合：能力行 + 执行者注意力行 + 末尾人设行', () => {
   // specialist preset 是完整组合，不是叠加层。漏一行 = 子代理少一项能力，
   // 而人设行必须在最后 —— 它是 `./specialist` 出口的 Loader 行，name 写错就 import 失败。
   const plugins = specialistPresetPlugins({ personaSectionName: 'dsh-commander-mode/specialist', persona: '你是审查者。' });
-  assert.equal(plugins.length, CAPABILITY_ROWS.length + 1);
-  assert.deepEqual(plugins.slice(0, -1), CAPABILITY_ROWS.map((row) => toEntry(row)));
+  assert.equal(plugins.length, CAPABILITY_ROWS.length + 2);
+  assert.deepEqual(plugins.slice(0, -2), CAPABILITY_ROWS.map((row) => toEntry(row)));
+  assert.deepEqual(plugins.at(-2), { id: 'executor-attention', name: 'dsh-commander-mode/executor' });
   assert.deepEqual(plugins.at(-1), {
     id: 'specialist-persona',
     name: 'dsh-commander-mode/specialist',
@@ -372,7 +373,7 @@ test('specialistPresetPlugins 每次返回独立的数组与对象', () => {
   first.push({ id: 'junk', name: 'junk' });
 
   const second = specialistPresetPlugins({ personaSectionName: 'x', persona: 'a' });
-  assert.equal(second.length, CAPABILITY_ROWS.length + 1);
+  assert.equal(second.length, CAPABILITY_ROWS.length + 2);
   assert.equal(second[0].config.maxBytes, 65536);
   assert.equal(second.at(-1).config.persona, 'a');
 });

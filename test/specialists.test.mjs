@@ -448,12 +448,13 @@ test('preset 定义用指纹 id、可读名字与 specialist 描述', () => {
   assert.equal(definition.description, '负责系统架构与拆分');
 });
 
-test('preset 的 plugins 是完整组合：能力行 + 末尾的人设行', () => {
+test('preset 的 plugins 是完整组合：能力行 + 执行者注意力行 + 末尾的人设行', () => {
   // DSH 的 preset 是**完整组合**，不是全局工具集上的叠加层：`dsh-web-app` 把随附
   // 能力行全局禁用了，specialist preset 漏掉哪一行，那个子代理就没有那项能力。
   // 漏 `tool-fs` = 没有文件系统，漏 `tool-shell` = 跑不了测试。
   const definition = specialistPresetDefinition(specialist());
-  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + 1, '能力行数量应与能力清单一致，再多一行是人设行');
+  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + 2, '能力行 + executor 注意力行 + 人设行');
+  assert.equal(definition.plugins.at(-2).id, 'executor-attention');
   assert.equal(definition.plugins.at(-1).id, 'specialist-persona');
   assert.equal(definition.plugins.at(-1).name, SPECIALIST_ROW_NAME);
   assert.equal(definition.plugins.at(-1).config.persona, renderSpecialistPersona(specialist()));
