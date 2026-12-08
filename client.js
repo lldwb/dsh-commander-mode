@@ -269,8 +269,8 @@ window.__ModuleLoader__.load({
      */
     const LIMIT_FIELDS = [
       // 1.91.0：活跃任务（并发）保持 0–16；两个累计额度抬到 0–64（长会话需要更大预算）。
-      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 16, fallback: 8 },
-      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 64, fallback: 16 },
+      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 16, fallback: 6 },
+      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 64, fallback: 8 },
       { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 64, fallback: 4 },
     ];
 

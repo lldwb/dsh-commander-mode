@@ -3,6 +3,38 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.95.0 — 2026-12-08
+
+### 默认限额改为 6 / 8 / 4（用户 2026-12-08 指定）
+
+小组长与子智能体会被**复用**（`send_message` 冷恢复、`session_resume_subagents`），
+不需要一次开那么多。三个默认值同步改（schema 默认 + 读取器回退 + 门禁回退 + 协议文案 +
+设置页 fallback，避免"三层数字打架"）：
+
+| 配置 | 旧默认 | 新默认 |
+|---|---:|---:|
+| `maxActiveTasks`（同时在跑任务） | 8 | **6** |
+| `maxTeammates`（本会话累计小组长额度） | 16 | **8** |
+| `maxFanoutPerLead`（每位小组长累计子智能体） | 4 | 4（不变） |
+
+### 新增：小组长 / 子智能体完成时自动改名 + 按需压缩
+
+`lib/housekeeping.js` 在该会话 `turn/end` 后（延迟到宏任务，避开 `session/event` 发布窗口的
+append 重入保护）做两件事：
+
+- **改名**：只覆盖空标题 / DSH fallback 标题（用户或 provider 标题保留），标题取首条任务消息，
+  形如 `小组长：修复登录按钮不响应` / `子智能体：…`；便于复用后在会话列表里辨认；
+- **按需压缩**：自上次压缩后新增事件 ≥ `HOUSEKEEPING_COMPACT_MIN_EVENTS`（120）且 agent 仍空闲时，
+  调 `compaction.compactNow(agent, signal, 'dsh-commander-mode-housekeeping')`；失败只告警。
+- 只处理 delegated（小组长 / 子智能体），根会话不动；L1（指挥者 preset）与 L2（专家 preset 的
+  `executor` 行）都安装。
+
+### 验证
+
+- 新增 `test/housekeeping.test.mjs`（6 个用例：文本清洗 / 首条消息 / 角色前缀 / 标题覆盖策略 /
+  改名+压缩一次 / provider 标题保留）；
+- 默认值相关测试与 README/CHANGELOG 数字同步；全量 `node --test` 见提交记录。
+
 ## 1.94.0 — 2026-12-08
 
 ### 新增：注意力面扩展到小组长与子智能体（`attention.leanDelegated`）

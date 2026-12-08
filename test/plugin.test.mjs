@@ -338,8 +338,8 @@ test('没有配置服务时用默认值降级（模式仍然成立）', () => {
   preExecute(made.record);
   // 默认值来自 resolveConfig(undefined)，与 schema 默认一致。
   assert.equal(FALLBACK_OPTIONS.confirmPlan, true);
-  // 6.0.0：默认建议并行上限从 16 改为 8；1.92.0（用户 2026-12-07）回到 **16**。
-  assert.equal(FALLBACK_OPTIONS.maxTeammates, 16);
+  // 1.95.0（用户 2026-12-08）：默认 6 / 8 / 4；小组长额度回落到 8。
+  assert.equal(FALLBACK_OPTIONS.maxTeammates, 8);
   assert.equal(FALLBACK_OPTIONS.delegationHierarchy, true, '三层指挥链门禁默认开启');
 });
 
@@ -377,6 +377,7 @@ test('注册了确定性钩子：门禁、计划清单记录、结算兜底、�
     'agent/disposed',
     'agent/turn-stopping',
     'dispose',
+    'session/event',
     'session/event',
     'subagent/end',
     // 1.93.0：指挥者注意力面（只裁剪指挥者根会话的提示词）。

@@ -23,6 +23,7 @@
  */
 
 import { applyAttentionRestriction, computeHiddenTools, installPromptSurface } from './lib/attention-surface.js';
+import { installHousekeeping } from './lib/housekeeping.js';
 import { resolveConfig } from './lib/config.js';
 import { isDelegatedAgent } from './lib/guard.js';
 
@@ -103,6 +104,8 @@ export function apply(ctx) {
 
   // prompt 侧：专家 preset 没有 devkit 组件时该 section 不存在（替换是无害的 no-op）。
   installPromptSurface(ctx, { readOptions, logger: ctx.logger, isDelegatedAgent });
+  // 1.95.0：完成时改名 + 按需压缩（小组长 / 子智能体会被复用，先收拾干净）。
+  installHousekeeping({ ctx, logger: ctx.logger });
 }
 
 /**

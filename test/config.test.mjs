@@ -54,11 +54,11 @@ test('默认配置保持 0.1.x 的行为', () => {
   assert.equal(config.escalateOnConflict, true);
   // 1.87.1（用户 2026-12-04）：`maxTeammates` / `maxFanoutPerLead` 不再是"只写进协议的建议值"，
   // 而是**硬上限**（派发门禁直接拦），且改成 volatile 让设置页可改——所以这里读到的是引用，要 .get()。
-  // 1.92.0（用户 2026-12-07）：默认值 8 / 16 / 4——活跃任务 8、小组长 16、扇出 4。
-  assert.equal(config.maxTeammates.get(), 16);
+  // 1.95.0（用户 2026-12-08）：默认值 6 / 8 / 4——活跃任务 6、小组长 8、扇出 4。
+  assert.equal(config.maxTeammates.get(), 8);
   assert.equal(config.maxFanoutPerLead.get(), 4);
   // 1.87.2 曾把活跃任务默认改成 6；1.92.0 回到 8（用户指定），范围 0–16，0 = 不限。
-  assert.equal(config.maxActiveTasks.get(), 8);
+  assert.equal(config.maxActiveTasks.get(), 6);
   assert.equal(config.registerSkill, true);
   assert.equal(config.maxSpecialists, 20);
   assert.deepEqual(config.blockedTools, [...DEFAULT_BLOCKED_TOOLS]);
@@ -125,11 +125,11 @@ test('maxTeammates 被限制在 0-64（0 = 不限）', () => {
 test('readMaxTeammates 把 null 当作"未配置"，而不是 0', () => {
   // 手写 patch 里把 `maxTeammates:` 留空会得到 YAML null；`Number(null) === 0` 曾被夹成 1，
   // 协议于是静默变成"建议并行 1 个"，与 undefined/NaN 回退默认值的行为不一致。
-  // 1.92.0：schema 默认与 `readMaxTeammates()` 的裸回退统一为 16。
-  assert.equal(readMaxTeammates(null), 16);
-  assert.equal(readMaxTeammates(undefined), 16);
-  assert.equal(readMaxTeammates(Number.NaN), 16);
-  assert.equal(readMaxTeammates({ get: () => null }), 16, 'volatile 引用解引用后是 null 也要回退');
+  // 1.95.0：schema 默认与 `readMaxTeammates()` 的裸回退统一为 8。
+  assert.equal(readMaxTeammates(null), 8);
+  assert.equal(readMaxTeammates(undefined), 8);
+  assert.equal(readMaxTeammates(Number.NaN), 8);
+  assert.equal(readMaxTeammates({ get: () => null }), 8, 'volatile 引用解引用后是 null 也要回退');
 });
 
 test('blockedTools 的默认值必须与 guard 的默认拦截清单一致', () => {
@@ -290,8 +290,8 @@ test('readBlockedTools 的空数组表示"只留协议约束"', () => {
 
 test('readMaxTeammates 夹到 0-64 并四舍五入（0 = 不限）', () => {
   // 这个值会写进 prompt 的并行建议。0 / Infinity / NaN 都会让协议给出无法执行的
-  // 建议（"最多 0 个"或"不限量"）。1.92.0：schema 默认 16、裸回退 16、上限 64。
-  assert.equal(readMaxTeammates(undefined), 16);
+  // 建议（"最多 0 个"或"不限量"）。1.95.0：schema 默认 8、裸回退 8、上限 64。
+  assert.equal(readMaxTeammates(undefined), 8);
   assert.equal(readMaxTeammates({ get: () => 9 }), 9, 'volatile 引用要解引用');
   assert.equal(readMaxTeammates('7'), 7, '数字字符串来自 YAML 时是合法输入');
   assert.equal(readMaxTeammates(3.5), 4);
@@ -301,9 +301,9 @@ test('readMaxTeammates 夹到 0-64 并四舍五入（0 = 不限）', () => {
   assert.equal(readMaxTeammates(64), 64);
   assert.equal(readMaxTeammates(65), 64);
   assert.equal(readMaxTeammates(0), 0);
-  assert.equal(readMaxTeammates(-5), 16);
-  assert.equal(readMaxTeammates(Number.NaN), 16);
-  assert.equal(readMaxTeammates({}), 16);
+  assert.equal(readMaxTeammates(-5), 8);
+  assert.equal(readMaxTeammates(Number.NaN), 8);
+  assert.equal(readMaxTeammates({}), 8);
 });
 
 // ---------------------------------------------------------------- 解析 ---
@@ -339,13 +339,13 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       autoMigrate: true,
       maxTasks: 200,
       // 1.92.0：`readMaxActiveTasks()` 的缺省回退与 schema 默认（8）对齐。
-      maxActiveTasks: 8,
+      maxActiveTasks: 6,
       sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
       // 1.92.0：schema 默认是 16；这里的 16 是 `readMaxTeammates()` 对"完全没给
       // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
-      maxTeammates: 16,
+      maxTeammates: 8,
       // 3.0.0：三层指挥链门禁（只有小组长改进度/排期、指挥官不直调子智能体）默认开启。
       delegationHierarchy: true,
       blockedTools: [...DEFAULT_BLOCKED_TOOLS],
@@ -465,7 +465,7 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     autoMigrate: false,
     maxTasks: 200,
     // 1.92.0：`readMaxActiveTasks()` 的缺省回退与 schema 默认（8）对齐。
-    maxActiveTasks: 8,
+    maxActiveTasks: 6,
     sameAreaParallel: false,
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
@@ -672,7 +672,7 @@ test('0.7.0 异步配置：默认开、可关、上限夹到 1–16', () => {
 
 // ------------------------------------------------ 3.0.0 三层指挥链配置 ---
 
-test('3.0.0 / 6.0.0 / 1.92.0：maxTeammates 默认 16（上限 64）、maxAsyncTasks 默认 16（上限 16）', () => {
+test('3.0.0 / 6.0.0 / 1.92.0：maxTeammates 默认 8（上限 64）、maxAsyncTasks 默认 16（上限 16）', () => {
   // 用户 2026-11-11 规则 2：并行上限取运行时「子智能体」设置
   // （`subagent.maxActiveSubagents`，rc.2 默认 8），插件不再自己压低。
   // 6.0.0：旧的 `agent-team.maxMembers` 已移除，maxTeammates 从"成员上限"变成
@@ -682,7 +682,7 @@ test('3.0.0 / 6.0.0 / 1.92.0：maxTeammates 默认 16（上限 64）、maxAsyncT
   // 1.92.0（用户 2026-12-07）：默认 8 → 16，与设置页截图的实际取值一致。
   // schema 的上限与默认值必须一起改：只改默认值会让用户写 64 被 schema 拒；
   // 只改上限不改默认值则等于没放开。
-  assert.equal(Config.dict.maxTeammates.meta.default, 16, 'maxTeammates 默认值应为 16');
+  assert.equal(Config.dict.maxTeammates.meta.default, 8, 'maxTeammates 默认值应为 8');
   assert.equal(Config.dict.maxAsyncTasks.meta.default, 16, 'maxAsyncTasks 默认值应为 16');
   assert.equal(Config.dict.maxTeammates.meta.max, 64, 'maxTeammates 上限应为 64');
   assert.equal(Config.dict.maxAsyncTasks.meta.max, 16, 'maxAsyncTasks 上限应为 16');

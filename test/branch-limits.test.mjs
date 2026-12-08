@@ -34,8 +34,8 @@ import {
   partitionOverLimitChildren,
 } from '../lib/branch-limits.js';
 
-test('1.92.0：默认上限是 16 / 4（建议值即上限，不再是两套数）', () => {
-  assert.equal(DEFAULT_MAX_LEADS, 16);
+test('1.95.0：默认上限是 8 / 4（建议值即上限，不再是两套数）', () => {
+  assert.equal(DEFAULT_MAX_LEADS, 8);
   assert.equal(DEFAULT_MAX_SUBAGENTS_PER_LEAD, 4);
 });
 

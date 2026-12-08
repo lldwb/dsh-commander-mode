@@ -131,6 +131,7 @@ import {
   applyAttentionRestriction,
   installPromptSurface,
 } from './lib/attention-surface.js';
+import { installHousekeeping } from './lib/housekeeping.js';
 import {
   COMMANDER_PROTOCOL,
   SKILL_DESCRIPTION,
@@ -257,6 +258,14 @@ export function apply(ctx) {
     });
   } catch (error) {
     ctx.logger?.warn?.('commander-mode: 安装 prompt 注意力面失败（忽略）：%o', error);
+  }
+
+  // 1.95.0：小组长 / 子智能体完成时收尾（改名 + 按需压缩）。同一 preset 内一层足够；
+  // 专家 preset（L2）由 `executor.js` 另外安装。
+  try {
+    installHousekeeping({ ctx, logger: ctx.logger });
+  } catch (error) {
+    ctx.logger?.warn?.('commander-mode: 安装完成时收尾失败（忽略）：%o', error);
   }
 
   /**

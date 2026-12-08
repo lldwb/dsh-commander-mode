@@ -42,16 +42,16 @@ test('1.86.0：注释里写明"故意不写"以及历史原因（防止后来者
   assert.ok(PATCH.includes('maxActiveTasks'), '应提到该键名');
 });
 
-test('1.92.0：读取器回退值与 schema 默认一致（都是 8）', async () => {
+test('1.92.0：读取器回退值与 schema 默认一致（都是 6）', async () => {
   const { Config, readMaxActiveTasks } = await import('../lib/config.js');
-  assert.equal(Config().maxActiveTasks.get(), 8, 'schema 默认是 8（1.92.0 用户指定）');
-  assert.equal(readMaxActiveTasks(undefined), 8, '读取器的缺省回退必须与 schema 一致');
-  assert.equal(readMaxActiveTasks(null), 8);
+  assert.equal(Config().maxActiveTasks.get(), 6, 'schema 默认是 6（1.95.0 用户指定）');
+  assert.equal(readMaxActiveTasks(undefined), 6, '读取器的缺省回退必须与 schema 一致');
+  assert.equal(readMaxActiveTasks(null), 6);
   assert.equal(readMaxActiveTasks(0), 0, '0 = 不限');
   assert.equal(readMaxActiveTasks(4), 4, 'profile 层显式写 4 仍然生效（用户自己的决定）');
 });
 
-test('1.92.0：协议里「活跃任务上限」的说法与 schema 默认一致（都是 8）', async () => {
+test('1.92.0：协议里「活跃任务上限」的说法与 schema 默认一致（都是 6）', async () => {
   const { Config, readMaxActiveTasks } = await import('../lib/config.js');
   const { renderCommanderSection } = await import('../lib/protocol.js');
   const section = renderCommanderSection({});
@@ -61,7 +61,7 @@ test('1.92.0：协议里「活跃任务上限」的说法与 schema 默认一致
   assert.ok(index >= 0, '协议里应有这句');
   const sentence = section.slice(index, index + 220);
   assert.equal(Config().maxActiveTasks.get(), readMaxActiveTasks(undefined), 'schema 与读取器必须同源');
-  assert.ok(sentence.includes('默认 8'), `应说 8：${sentence}`);
+  assert.ok(sentence.includes('默认 6'), `应说 6：${sentence}`);
   assert.ok(!sentence.includes('默认 4'), `不应说 4：${sentence}`);
-  assert.ok(!sentence.includes('默认 6'), `不应再说 6：${sentence}`);
+  assert.ok(!sentence.includes('默认 8'), `不应再说 8：${sentence}`);
 });
