@@ -3,6 +3,27 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.95.1 — 2026-12-08
+
+### 修复：live 会话的用户消息事件形状不同，导致完成时改名取不到任务文本
+
+1.95.0 的 housekeeping 从 `event.data.message.content` 取首条任务消息，但运行时 live
+`user/message` 是 `event.data.content`（块数组）；重启后在真实沙箱复跑，改名逻辑执行了却
+`title: ""`，标题仍是 DSH fallback。
+
+修法：`firstTaskText()` 同时认 `data.content` 与 `data.message.content`，并跳过
+`<system-reminder>` 注入消息。实测（沙箱 web + 真实模型，生成小组长 post-lead5）：
+子会话 `session/title` 变为 **`source: "user"`**、标题 `小组长：这是一个极简的连通性测试任务。…`。
+
+### 同轮重启后验证（手动 E2E）
+
+- devkit 1.17.0：`devkit_ui_open` 在**未手工放凭据**的沙箱里自动注入 4 个 API key（9 个扣下），
+  完整 E2E 一轮真实模型成功；
+- 指挥者根会话：27 个工具、`write/edit/pwsh/schedule_create` 不在请求工具表、精简 memo 生效；
+- 小组长：41 个工具（执行工具保留、指挥向工具被摘）、memo 生效、完成时自动改名成功；
+- 设置页默认值显示 6 / 8 / 4；
+- 完成时压缩阈值（120 事件）在短会话未触发，由单测覆盖。
+
 ## 1.95.0 — 2026-12-08
 
 ### 默认限额改为 6 / 8 / 4（用户 2026-12-08 指定）
