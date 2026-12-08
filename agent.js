@@ -128,6 +128,7 @@ import {
 } from './lib/dispatch-gate.js';
 import { resolveConfig } from './lib/config.js';
 import {
+  applyToolRestriction,
   computeHiddenTools,
   installPromptSurface,
   normalizeAttentionOptions,
@@ -448,30 +449,24 @@ export function apply(ctx) {
         ctx.logger?.debug?.('commander-mode: agent.ctx.tools.restrict 不可用，仅执行期拒绝');
         return;
       }
-      let applied = false;
-      try {
-        scopedTools.restrict({ deny: [...deny] });
-        applied = true;
-      } catch (error) {
-        // `tools.restrict()` 会拒绝「scope-local 工具名」。真遇到这种部署时，退回只屏蔽
-        // blockedTools —— fail-open 的只是「注意力精简」，执行边界必须保住。
-        const fallback = (Array.isArray(options.blockedTools) ? options.blockedTools : []).filter((name) => deny.has(name));
-        if (fallback.length > 0) {
-          try {
-            scopedTools.restrict({ deny: fallback });
-            applied = true;
-          } catch {
-            // 旧运行时 / 异常 scope：退回执行期拒绝。
-          }
-        }
-        ctx.logger?.warn?.('commander-mode: 注意力精简工具表失败，已退回 blockedTools：%o', error);
+      // 1.93.1：`tools.restrict()` 对**任一**未知工具名整体抛错（"names unknown global
+      // tools …"），而 `blockedTools` 是跨部署的默认清单。本部署缺 `plugin_manager` /
+      // ssh / 桌面等任一工具时，旧实现会整次失败——一个工具也没屏蔽（真实会话与 E2E 都
+      // 观察到 write/edit/pwsh 仍在工具表）。现在先按「该 agent 可见工具 ∩ deny」收敛，
+      // 再对剩余未知名剔除重试；屏蔽不到的执行期仍由 blockedTools 兜底。
+      const known = new Set(visibleToolNames(agent));
+      const requested = known.size === 0 ? [...deny] : [...deny].filter((name) => known.has(name));
+      const outcome = applyToolRestriction(scopedTools, requested);
+      if (!outcome.applied) {
+        ctx.logger?.warn?.('commander-mode: 工具表屏蔽未生效（执行期拒绝仍由 blockedTools 兜底）：%s', outcome.error ?? 'restrict() failed');
+        return;
       }
-      if (!applied) return;
       restrictedAgents.add(agent);
       ctx.logger?.info?.(
-        'commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个工具（注意力精简 %d 个；小组长/子智能体不受影响）',
-        deny.size,
+        'commander-mode: 已从**指挥者本人**的工具表屏蔽 %d 个工具（注意力精简 %d 个，跳过未知 %d 个；小组长/子智能体不受影响）',
+        outcome.deny.length,
         attentionHidden,
+        outcome.dropped.length,
       );
     } catch (error) {
       ctx.logger?.warn?.('commander-mode: 工具表屏蔽失败，退回执行期拒绝：%o', error);
@@ -2218,6 +2213,14 @@ export function apply(ctx) {
         ? agentsService.get(sessionId)
         : undefined;
       if (agent === undefined) return;
+      // 1.93.1：工具表屏蔽必须发生在 `tools.resolve()` **之前**。实测本运行时：
+      //   - `agent/created` 不会送到 preset 子行（监听器存在但事件收不到）；
+      //   - `agent/pre-step` 在 `tools.resolve()` 之后（拦住也晚了一步）；
+      //   - `user/message` 的派发时机也不可靠。
+      // 可靠的早点是 `turn/start`（回合开始、步骤准备之前）。一个 agent 只挂一次（WeakSet）。
+      if (event?.type === 'turn/start' || event?.type === 'user/message') {
+        restrictExecutorToolsFor(agent);
+      }
       supervisor.noteSessionEvent({ agent, event });
       // 1.77.0：收集用户原话，检测「反复提醒」→ 提示归纳成规范文件。
       observeUserReminder(agent, sessionId, event);

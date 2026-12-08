@@ -3,6 +3,38 @@
 本插件的改动记在这里；版本号遵循 `.` 分段语义（大版本 = 结构性/破坏性，中版本 = 新能力，
 小版本 = 修复与文档）。本文件自 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.93.1 — 2026-12-08
+
+### 修复：工具表屏蔽在真实 Loader 里从未生效（挂错事件 + `tools.resolve` 顺序）
+
+完整 E2E 读回 `request/header.tools` 发现：指挥者根会话的请求工具表仍有 54 个工具
+（含 `write`/`edit`/`pwsh`/`devkit_*` 等）——真实历史 commander 会话（99 个工具）同样如此。
+在沙箱里加诊断（写 `DSH_HOME/commander-restrict.log`）后确认了三件事：
+
+1. **`agent/created` 在下不会送到 preset 子行**：监听器注册成功，但事件收不到（探针无记录）；
+2. **`agent/pre-step` 会到，但 `tools.resolve()` 在它之前**（运行时先解析工具、再派发
+   pre-step），所以在那里面 restrict 晚了一步；
+3. **`user/message` 的派发时机不可靠**：首回合它在 pre-step 之后才到。
+
+修法：
+
+- 在 `session/event` 的 **`turn/start`**（回合开始、步骤准备之前）对指挥者本人调用一次
+  `restrictExecutorToolsFor()`；保留 `user/message` 作兜底。一个 agent 只挂一次（WeakSet）。
+- `tools.restrict()` 对**任一未知工具名**整体抛错，而 `blockedTools` 是跨部署默认清单
+  （本部署没装 ssh / 桌面 / plugin_manager 等任一项时，旧实现整次失败、一个也没屏蔽）。
+  现在先按该 agent 可见工具（`agent.ctx.tools.definitions(agent)`）过滤 deny，再从
+  unknown 报错里解析未知名剔除重试（最多 4 轮）；已知的全部照常屏蔽，执行期仍由
+  `blockedTools` 兜底。
+- 新增 `test/attention-surface.test.mjs` 覆盖：未知清单剔除后继续、单数/复数解析、
+  restrict 一直失败的降级、旧运行时无 API。
+
+验证（官方运行时 + web 沙箱，真实模型一轮）：
+
+- `node --test "test/**/*.test.mjs"` → 1118 pass / 0 fail；
+- devkit 完整 E2E（`scripts/e2e-preset-ui.mjs`）：切「指挥者模式」→ 回复 `DEVKIT_E2E_OK`；
+  `--forbid-tools write,edit,pwsh,office_convert,schedule_create,devkit_sandbox_run,git_commit`
+  **全通过**；同轮 `--system-contains 指挥者精简版` 也通过（工具面与提示词面同时生效）。
+
 ## 1.93.0 — 2026-12-07
 
 ### 新增：指挥者注意力面（工具与提示词只裁指挥者本人）

@@ -17,6 +17,7 @@ import {
   COMMANDER_KEEP_TOOLS,
   DELEGATED_PROMPT_PREFIXES,
   DEVKIT_SECTION_NAME,
+  applyToolRestriction,
   computeDenyTools,
   computeHiddenTools,
   installPromptSurface,
@@ -24,8 +25,54 @@ import {
   normalizeAttentionOptions,
   shouldDropToolSection,
   transformCommanderPresentation,
+  unknownRestrictionNames,
   visibleToolNames,
 } from '../lib/attention-surface.js';
+
+test('1.93.1：未知工具名不再让整次 restrict 失败（剔除后继续，其余照常屏蔽）', () => {
+  const calls = [];
+  /** 模拟运行时：deny 里含 plugin_manager / ssh_exec 时整体抛 unknown，其余成功。 */
+  const scopedTools = {
+    restrict(filter) {
+      const unknown = filter.deny.filter((name) => name === 'plugin_manager' || name === 'ssh_exec');
+      if (unknown.length > 0) {
+        throw new Error(
+          `tools.restrict() names unknown global tool${unknown.length > 1 ? 's' : ''} ${unknown.map((name) => `"${name}"`).join(', ')}; ` +
+            'known global tools: write, edit, pwsh',
+        );
+      }
+      calls.push([...filter.deny]);
+    },
+  };
+  const outcome = applyToolRestriction(scopedTools, ['write', 'plugin_manager', 'ssh_exec', 'devkit_sandbox_run']);
+  assert.equal(outcome.applied, true);
+  assert.deepEqual(outcome.dropped.sort(), ['plugin_manager', 'ssh_exec']);
+  assert.deepEqual(calls[0], ['devkit_sandbox_run', 'write']);
+});
+
+test('1.93.1：unknownRestrictionNames 解析单数/复数/无匹配', () => {
+  assert.deepEqual(
+    unknownRestrictionNames('tools.restrict() names unknown global tools "a", "b"; known global tools: c'),
+    ['a', 'b'],
+  );
+  assert.deepEqual(unknownRestrictionNames('tools.restrict() names unknown global tool "a"; known global tools: b'), ['a']);
+  assert.deepEqual(unknownRestrictionNames('something else entirely'), []);
+  assert.deepEqual(unknownRestrictionNames(''), []);
+});
+
+test('1.93.1：restrict 一直失败时返回 applied:false 且不抛', () => {
+  const scopedTools = { restrict() { throw new Error('boom'); } };
+  const outcome = applyToolRestriction(scopedTools, ['write']);
+  assert.equal(outcome.applied, false);
+  assert.equal(outcome.error, 'boom');
+  assert.equal(typeof outcome.deny, 'object');
+});
+
+test('1.93.1：没有 restrict API 时返回 applied:false（旧运行时降级）', () => {
+  const outcome = applyToolRestriction({}, ['write']);
+  assert.equal(outcome.applied, false);
+  assert.match(outcome.error, /not available/u);
+});
 
 test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦察，且不含执行类工具', () => {
   const keep = new Set(COMMANDER_KEEP_TOOLS);
