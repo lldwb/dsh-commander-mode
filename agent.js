@@ -105,6 +105,7 @@ import {
   DEFAULT_BLOCKED_TOOLS,
   agentToolNames,
   evaluateBoardWrite,
+  evaluateAskAfterInvestigation,
   evaluateCcDelegation,
   evaluateCcExecution,
   evaluateCommanderChannels,
@@ -2815,6 +2816,16 @@ export function apply(ctx) {
       //
       // 只认正面证据：读不到 ledger / subagents / 身份一律放行（见 guard.js 的注释）。
       // 放在层级门禁之后：`done` 本来就不受层级门禁管，两者不重叠。
+      // 1.96.0：先排查再问用户。只有指挥官能问（运行时对 delegated 报 DELEGATED_CALLER），
+      // 但没有调查就提问等于把用户当搜索引擎；确定性判据 = 本回合至少 2 次工具结果。
+      if (toolName === 'ask_user_question') {
+        const askDecision = evaluateAskAfterInvestigation({ agent: exec?.agent, name: toolName });
+        if (askDecision !== undefined) {
+          ctx.logger?.info?.('commander-mode: 拒绝未排查就问用户');
+          return askDecision;
+        }
+      }
+
       if (toolName === 'commander_ticket_update') {
         const settleDecision = await evaluateTicketSettle({
           agent: exec?.agent,

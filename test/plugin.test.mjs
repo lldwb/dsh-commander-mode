@@ -1779,7 +1779,10 @@ test('7.2.0 接线：小组长子树里还有 running → 工单 done 被真实 
   // 验收已 pass + 证据齐全：这样"被拒"就只可能来自子树仍在跑（隔离被测判据）。
   ledger.updateTask(ticket.id, 'session-lead', {
     acceptanceResults: [{ id: 'ac-1', state: 'pass' }],
-    evidence: [{ kind: 'file', ref: 'docs/summary.md' }],
+    evidence: [
+      { kind: 'file', ref: 'docs/summary.md' },
+      { kind: 'review', ref: 'verifier:s-1', summary: 'VERDICT t-1: pass — 证据：docs/summary.md' },
+    ],
   });
 
   const { record } = boot({
@@ -1818,7 +1821,10 @@ test('7.2.0 接线：下级全部收尾 → 工单 done 放行（不误伤正常
   // 9.0.0：done 门禁要求验收全 pass + 至少一条可回查证据，这里先补齐再验子树判据。
   ledger.updateTask(ticket.id, 'session-lead', {
     acceptanceResults: [{ id: 'ac-1', state: 'pass' }],
-    evidence: [{ kind: 'file', ref: 'docs/summary.md' }],
+    evidence: [
+      { kind: 'file', ref: 'docs/summary.md' },
+      { kind: 'review', ref: 'verifier:s-1', summary: 'VERDICT t-1: pass — 证据：docs/summary.md' },
+    ],
   });
 
   const { record } = boot({
@@ -1851,7 +1857,10 @@ test('7.2.0 接线：没有下级的工单（自己干完的活）照常可以�
   });
   ledger.updateTask(ticket.id, 'session-lead', {
     acceptanceResults: [{ id: 'ac-1', state: 'pass' }],
-    evidence: [{ kind: 'file', ref: 'docs/single.md' }],
+    evidence: [
+      { kind: 'file', ref: 'docs/single.md' },
+      { kind: 'review', ref: 'verifier:s-1', summary: 'VERDICT t-1: pass — 证据：docs/single.md' },
+    ],
   });
   const { record } = boot({ ledger, descendants: [] });
   const listener = preExecute(record);

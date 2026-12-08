@@ -49,7 +49,11 @@ function makeTask(overrides = {}) {
       { id: 'ac-1', text: '字段对齐', state: 'pass', evidenceRefs: [] },
       { id: 'ac-2', text: '用例通过', state: 'pass', evidenceRefs: [] },
     ],
-    evidence: [{ kind: 'commit', ref: 'abc1234', summary: '' }],
+    evidence: [
+      { kind: 'commit', ref: 'abc1234', summary: '' },
+      // 1.96.0：结算必须带独立核对小组长的 VERDICT（kind=review、ref 非空、summary 含 pass）。
+      { kind: 'review', ref: 'verifier:s-1', summary: 'VERDICT t-339: pass — 证据：npm test 全绿' },
+    ],
     deps: [],
     ...overrides,
   };
@@ -126,6 +130,37 @@ test('② 没有可回查证据（只有 note）→ 拒绝；requireEvidence:fal
   allows(
     await settle({ ledger: makeLedger([flaggedEvidence]), options: { requireEvidence: false } }),
     '扁平的 requireEvidence=false 也生效',
+  );
+});
+
+// ------------------------------------------------------------ ②b 核对 VERDICT ---
+
+test('②b 只有提交证据、没有独立核对 VERDICT → 拒绝并说明怎么补', async () => {
+  const reason = denyReason(await settle({
+    ledger: makeLedger([makeTask({ evidence: [{ kind: 'commit', ref: 'abc1234' }] })]),
+  }));
+  assert.ok(reason.includes('核对'), reason);
+  assert.ok(reason.includes('VERDICT'), reason);
+});
+
+test('②b review 证据但没有 VERDICT pass → 仍然拒绝', async () => {
+  const reason = denyReason(await settle({
+    ledger: makeLedger([makeTask({
+      evidence: [
+        { kind: 'commit', ref: 'abc1234' },
+        { kind: 'review', ref: 'verifier:s-1', summary: 'VERDICT t-339: fail — 用例没过' },
+      ],
+    })]),
+  }));
+  assert.ok(reason.includes('VERDICT'), reason);
+});
+
+test('②b 有 VERDICT pass 的 review 证据 → 放行；requireEvidence:false 时跳过该项', async () => {
+  allows(await settle(), '带核对 VERDICT');
+  const noVerify = makeTask({ evidence: [{ kind: 'commit', ref: 'abc1234' }] });
+  allows(
+    await settle({ ledger: makeLedger([noVerify]), options: { requireEvidence: false } }),
+    'requireEvidence=false 时核对项一并跳过',
   );
 });
 
