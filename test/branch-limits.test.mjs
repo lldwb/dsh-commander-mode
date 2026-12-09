@@ -254,3 +254,48 @@ test('1.90.0：累计数按官方子智能体记录统计（含已完成/已回�
   assert.equal(countDirectChildrenFromRows(undefined, 'root'), 0);
   assert.equal(countDirectChildrenFromRows(rows, ''), 0);
 });
+
+// ---------------------------------------------------------------------------
+// 1.96.4：额度按父会话分区（跨会话互不消耗）——「按会话隔离」的回归用例
+// ---------------------------------------------------------------------------
+
+test('1.96.4：单个注册表同时喂两个会话时，额度互不消耗（全局监听的真实形态）', () => {
+  // 1.96.1 的接线是「每个 agent 各注册一个 global 监听、共用同一个注册表」：
+  // 注册表会同时收到**所有**会话的 agent/created。只要分区键错（例如按进程计数、
+  // 或拿活子集当累计），A 会话建满就会把 B 会话的额度吃光——这条用例钉住分区。
+  const registry = createBranchRegistry();
+  for (const child of ['a1', 'a2', 'a3']) registry.add('session-A', child, 1_000);
+  registry.add('session-B', 'b1', 2_000);
+
+  assert.equal(registry.count('session-A'), 3);
+  assert.equal(registry.count('session-B'), 1);
+  assert.equal(registry.createdCount('session-A'), 3);
+  assert.equal(registry.createdCount('session-B'), 1);
+
+  // B 的上限是 2：A 已经建了 3 个，绝不能影响 B 再建一个。
+  const decisionB = evaluateBranchLimit({
+    kind: 'lead',
+    parentSessionId: 'session-B',
+    current: registry.createdCount('session-B'),
+    limit: 2,
+    ownerLabel: '指挥官',
+  });
+  assert.deepEqual(decisionB, { kind: 'allow' });
+
+  // A 自己到顶（3 >= 3）必须被拒，且拒绝原文带的是自己的计数。
+  const decisionA = evaluateBranchLimit({
+    kind: 'lead',
+    parentSessionId: 'session-A',
+    current: registry.createdCount('session-A'),
+    limit: 3,
+    ownerLabel: '指挥官',
+  });
+  assert.equal(decisionA.kind, 'deny');
+  assert.match(decisionA.reason, /累计创建 3 个/);
+
+  // 子会话结束不归还累计额度（用户 2026-12-07 指定），且删除只影响同会话。
+  registry.remove('a1');
+  assert.equal(registry.count('session-A'), 2, '活子集减少');
+  assert.equal(registry.createdCount('session-A'), 3, '累计额度不归还');
+  assert.equal(registry.count('session-B'), 1, '别的会话不受影响');
+});
