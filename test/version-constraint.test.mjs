@@ -31,6 +31,8 @@ test('版本约束：项目自身规范优先，没有额外要求时按 dsh-plu
     '功能改造档',
     '整体变化档',
     '同一次提交',
+    '不新增工具或组件',
+    '用户必须改配置或重装',
     '0.0.1',
     'v<version>',
   ]) {
@@ -66,7 +68,7 @@ test('注意力面备忘写清版本口径（项目规范优先 → devkit 档�
   assert.ok(!COMMANDER_CONVENTIONS_MEMO.includes('{{'), '备忘不能出现 prompt 变量语法');
 });
 
-test('纪律长文不再把规则渲染成 [object Object]（9.1.0 两条规则曾被序列化成对象）', () => {
+test('纪律长文不再把规则渲染成 [object Object]（1.32.0 即重编号前的 9.1.0，两条规则曾被序列化成对象）', () => {
   assert.ok(!WORK_DISCIPLINE.includes('[object Object]'), '长文仍有 [object Object]');
   for (const phrase of ['最后一段当场做完', '同区域串行、换人先接管']) {
     assert.ok(WORK_DISCIPLINE.includes(phrase), `长文缺少被吞掉的规则：${phrase}`);
