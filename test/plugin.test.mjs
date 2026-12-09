@@ -370,13 +370,18 @@ test('注册了确定性钩子：门禁、计划清单记录、结算兜底、�
   // + 7.22.0 退化输出看门狗（agent/assistant-stream → 重复循环时中途掐断）
   // + 7.24.0 冷唤醒兜底 / 开场补投（agent/created → 记录 root 与父子链、补投积压通知）
   // + 7.16.0 `dispose`（停掉停滞看门狗的定时器，避免热重载后留下多个定时器）。
+  // + 1.96.1 分支计账的**全局**监听（agent/created / agent/disposed / session/event）——
+  //   见 `test/branch-limit-gate.test.mjs` 的说明；它们必须与主监听分开、只能做计数。
   const events = boot().record.listeners.map((item) => item.event);
   assert.deepEqual([...events].sort(), [
     'agent/assistant-stream',
     'agent/created',
+    'agent/created',
+    'agent/disposed',
     'agent/disposed',
     'agent/turn-stopping',
     'dispose',
+    'session/event',
     'session/event',
     'session/event',
     'subagent/end',

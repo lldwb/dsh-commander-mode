@@ -145,8 +145,23 @@ import {
 // 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
 import { delegationVariantOf } from './lib/mode-variant.js';
 import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
-import { createBranchRegistry, evaluateBranchLimit, evaluateOverLimitMessage, countDirectChildrenFromRows, DEFAULT_MAX_LEADS, DEFAULT_MAX_SUBAGENTS_PER_LEAD } from './lib/branch-limits.js';
-import { LIST_DESCENDANTS_TIMEOUT_MS, isSlowSession, markSlowSession, withTimeout } from './lib/with-timeout.js';
+import {
+  createBranchRegistry,
+  evaluateBranchLimit,
+  evaluateBranchLimitUnavailable,
+  evaluateOverLimitMessage,
+  countDirectChildrenFromRows,
+  DEFAULT_MAX_LEADS,
+  DEFAULT_MAX_SUBAGENTS_PER_LEAD,
+} from './lib/branch-limits.js';
+import {
+  BRANCH_SEED_FAILURE_COOLDOWN_MS,
+  BRANCH_SEED_TIMEOUT_MS,
+  LIST_DESCENDANTS_TIMEOUT_MS,
+  isSlowSession,
+  markSlowSession,
+  withTimeout,
+} from './lib/with-timeout.js';
 import { buildTicketTools } from './lib/ticket-tools.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
@@ -1641,8 +1656,8 @@ export function apply(ctx) {
     try {
       if (agent === undefined || agent === null) return;
       rememberSessionTree(agent);
-      // 1.87.0：记「谁是谁的下级」，供分支上限判定（只记活着的，disposed 时移除）。
-      noteBranchChild(agent);
+      // 1.96.1：分支计账改由**全局**监听负责（见 `branchRegistry` 旁边的说明）——
+      // 本监听是 preset 子行的 scope-filtered 监听，收不到它创建的下级。
       // 1.68.1：只给**指挥者本人**屏蔽执行类工具（小组长/子智能体必须保留执行能力）。
       restrictExecutorToolsFor(agent);
       // 1.70.0：把新建小组长的 sessionId 写进工单 owner——重启后才有"谁是活的"的确定性依据。
@@ -1692,8 +1707,7 @@ export function apply(ctx) {
   // 绝不能让会话本身出错（append 重入保护也要求这里不写会话日志）。
   ctx.on('agent/disposed', ({ agent } = {}) => {
     try {
-      // 1.87.0：下级结束 → 释放它占的分支额度。
-      forgetBranchChild(agent);
+      // 1.96.1：下级额度释放同样改由全局监听（本监听收不到下级的 disposed）。
       supervisor.untrack(agent);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 监督器 untrack 失败：%o', error);
@@ -1902,54 +1916,233 @@ export function apply(ctx) {
   const branchRegistry = createBranchRegistry();
 
   /**
-   * 1.90.0：**按官方子智能体记录统计的累计创建数**（父会话 → 数量）。
+   * 1.96.1：**分支计账必须用全局监听**——这是「上限 8 却建了 23 个小组长」的根因。
+   *
+   * 现场（session-af588779，2026-12-09）：23 个小组长全部越过了硬门禁；全库只出现过一次
+   * 「已累计创建 23 个（上限 8）」的拒绝（第 24 次尝试）。
+   *
+   * 根因：`agent/created` 是 **scope-filtered** 的（运行时契约：`agent-scoped listeners
+   * receive only that agent`），而本行是 preset 子行、活在该 agent 自己的 scope 里 ——
+   * 它只能收到**它自己**的创建事件，收不到它创建的下级。于是 `branchRegistry` 永远是空的：
+   * 累计额度恒为 0，硬门禁在真实会话里一次都没拦过。
+   *
+   * 同一原因 1.93.1 已经踩过一次：工具表屏蔽从 `agent/created` 挪到了 `turn/start`
+   * （见下面 `session/event` 监听里的注释），但分支计数没跟着改。
+   *
+   * 修法：单开两个**只做计数**的全局监听（Cordis 的 dispatch 对 `global` 钩子跳过
+   * scope filter；`dsh-api-session-controller` 就是这样收全量事件的）。
+   * ⚠️ 必须只做计数：把工具表屏蔽 / 监工跟踪 / Team 开关这类「按 agent 的动作」挂到
+   * 全局监听上，会作用到别人的 agent 上。`agent/created` 是 serial，监听器抛错会让
+   * agent 创建失败，所以这里只做 Map 操作（`noteBranchChild` 内部已 try/catch）。
+   */
+  ctx.on('agent/created', ({ agent } = {}) => { noteBranchChild(agent); }, { global: true });
+  ctx.on('agent/disposed', ({ agent } = {}) => { forgetBranchChild(agent); }, { global: true });
+
+  /**
+   * 1.90.0 / 1.96.1：**按官方子智能体目录统计的累计创建基线**（父会话 → 基线）。
    *
    * 用户 2026-12-07：「原来创建的还可以查询到」——额度不能因为重启而归还。所以首次需要判定
-   * 某个父会话的额度时，查一次 `subagents.listDescendants()`（持久化 catalog，**含已完成/已回收**的
-   * 子会话），之后用缓存 + 本进程 `branchRegistry` 的增量取 max。
+   * 某个父会话的额度时，要读一次官方目录作为**基线**；之后本进程里由 `branchRegistry`
+   * （上面的全局监听）继续累加，两者取 max。
    *
-   * 代价控制：单飞 + 2.5s 硬超时（`withTimeout`）+ 慢会话冷却（`markSlowSession`）——
-   * 读不到就 fail-open（放行），绝不能让创建/派发卡在几十秒的冷会话日志重放上。
+   * 1.96.1 的三个修正（现场 session-af588779：23 个小组长越过上限 8）：
+   * 1. **只读根目录**：原来用 `subagents.listDescendants()` 递归读整棵子树（该会话 55 个
+   *    会话、根日志 3.3–5.5MB，冷会话要重放日志），2.5s 超时后 fail-open —— 读不到就放行
+   *    等于没有上限。现在优先用 `sessionQuery.observeSession()` 的 `subagentCatalog` 投影，
+   *    **只读根会话的直属目录**（运行时 `listChildren()` 内部就是这条路径），读不到再退回
+   *    `listDescendants()`。
+   * 2. **不再静默 fail-open**：基线未知时拒绝本次新建（`evaluateBranchLimitUnavailable`
+   *    给出可恢复路径），读取失败记 30s 冷却，避免每次派发都付一次超时。
+   * 3. 基线读到一次后不用刷新：本进程内的新建都由全局监听累加（`max` 不会漏）。
    *
    * @type {Map<string, number>}
    */
   const durableBranchCounts = new Map();
-  /** @type {Map<string, Promise<number | undefined>>} */
+  /** @type {Map<string, Promise<{ known: boolean, count?: number }>>} */
   const durableBranchCountInflight = new Map();
+  /** 根目录读取超时的哨兵（与「不支持」区分：超时不再退回更慢的递归读取）。 */
+  const BRANCH_SEED_TIMEOUT = Symbol('branch-seed-timeout');
 
   /**
-   * 取某个父会话的「累计创建」数（官方记录 + 本进程增量，取较大值）。
+   * 1.96.1：**基线之后本进程的新建数**。
+   *
+   * 基线（官方目录）读到的数里已经包含「读之前就存在的下级」，所以不能再用
+   * `max(基线, 本进程累计)`——那会把基线之后的新建吃掉。正确口径是：
+   * `基线 + 基线之后的新建 + 正在派发中的预留位`。
+   *
+   * @type {Map<string, number>}
+   */
+  const createdAfterSeed = new Map();
+
+  /**
+   * 1.96.1：**并行派发的预留位**。
+   *
+   * 同一步里模型可以并行发多个 `subagent` 调用，它们都在任何 child 建成之前完成判定
+   * （现场：一次 3 个小组长同时建）。只靠 `agent/created` 计数，这一组会一起越过上限，
+   * 所以放行时先占一个预留位：child 建成（首次 created）时兑现、工具失败时归还、
+   * 30 秒没兑现自动过期。
+   *
+   * @type {Map<string, { count: number, at: number }>}
+   */
+  const branchReservations = new Map();
+  /** 预留位有效期：超过它说明这次派发没有建成 child（工具失败 / 被后续门禁拒掉）。 */
+  const BRANCH_RESERVATION_TTL_MS = 30_000;
+
+  /**
+   * 清理过期预留位并返回当前条目。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @param {number} [now] - 当前时间（测试注入）。
+   * @returns {{ count: number, at: number } | undefined} 有效条目。
+   */
+  function liveReservation(parentSessionId, now = Date.now()) {
+    const entry = branchReservations.get(parentSessionId);
+    if (entry === undefined) return undefined;
+    if (now - entry.at > BRANCH_RESERVATION_TTL_MS) {
+      branchReservations.delete(parentSessionId);
+      return undefined;
+    }
+    return entry;
+  }
+
+  /**
+   * 占一个预留位（放行时调用）。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @returns {void}
+   */
+  function reserveBranchSlot(parentSessionId) {
+    const entry = liveReservation(parentSessionId);
+    if (entry === undefined) branchReservations.set(parentSessionId, { count: 1, at: Date.now() });
+    else entry.count += 1;
+  }
+
+  /**
+   * 归还一个预留位（child 建成时兑现 / 工具失败时归还）。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @returns {void}
+   */
+  function releaseBranchReservation(parentSessionId) {
+    const entry = liveReservation(parentSessionId);
+    if (entry === undefined) return;
+    entry.count = Math.max(0, entry.count - 1);
+    if (entry.count === 0) branchReservations.delete(parentSessionId);
+  }
+
+  /**
+   * 当前未兑现的预留位数。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @returns {number} 预留位数量。
+   */
+  function pendingBranchCount(parentSessionId) {
+    const entry = liveReservation(parentSessionId);
+    return entry === undefined ? 0 : entry.count;
+  }
+
+  /**
+   * 只读**根会话的直属子目录**（1.96.1）。
+   *
+   * 与运行时 `listChildren()` 同一条路：`sessionQuery.observeSession(parent)` 的
+   * `projections.values.subagentCatalog` 即该会话的直属子行；观察对象要释放。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @param {AbortSignal} [signal] - 取消信号。
+   * @returns {Promise<{ supported: boolean, count?: number }>} 投影缺失/服务缺失时 supported=false。
+   */
+  async function readDirectChildCatalog(parentSessionId, signal) {
+    const query = getService('sessionQuery');
+    if (query === undefined || typeof query.observeSession !== 'function') return { supported: false };
+    let observation;
+    try {
+      observation = await query.observeSession(parentSessionId, signal === undefined ? {} : { signal });
+      const entries = observation?.projections?.values?.subagentCatalog;
+      if (!Array.isArray(entries)) return { supported: false };
+      return { supported: true, count: entries.length };
+    } finally {
+      try {
+        if (observation !== null && observation !== undefined && typeof observation[Symbol.dispose] === 'function') {
+          observation[Symbol.dispose]();
+        }
+      } catch {
+        // 释放失败不影响计数。
+      }
+    }
+  }
+
+  /**
+   * 记下成功读到的基线。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @param {number} count - 直属下级数。
+   * @returns {{ known: true, count: number }} 基线结果。
+   */
+  function recordBranchSeed(parentSessionId, count) {
+    const next = Math.max(durableBranchCounts.get(parentSessionId) ?? 0, Number.isFinite(count) ? count : 0);
+    durableBranchCounts.set(parentSessionId, next);
+    if (!createdAfterSeed.has(parentSessionId)) createdAfterSeed.set(parentSessionId, 0);
+    return { known: true, count: next };
+  }
+
+  /**
+   * 记一次基线读取失败（冷却期内直接按未知拒绝，不再反复付超时）。
+   *
+   * @param {string} parentSessionId - 父会话 id。
+   * @returns {{ known: false }} 未知。
+   */
+  function markBranchSeedUnavailable(parentSessionId) {
+    markSlowSession(parentSessionId, Date.now(), BRANCH_SEED_FAILURE_COOLDOWN_MS);
+    return { known: false };
+  }
+
+  /**
+   * 取某个父会话的额度基线（只读官方目录；成功一次后缓存）。
    *
    * @param {string} parentSessionId - 父会话 id。
    * @param {AbortSignal} [signal] - 取消信号（可选）。
-   * @returns {Promise<number | undefined>} 数量；读不到（超时/服务缺失）时返回 undefined（调用方 fail-open）。
+   * @returns {Promise<{ known: boolean, count?: number }>} 基线；读不到时 known=false。
    */
   async function ensureDurableBranchCount(parentSessionId, signal) {
     const cached = durableBranchCounts.get(parentSessionId);
-    if (cached !== undefined) return cached;
-    if (isSlowSession(parentSessionId)) return undefined;
+    if (cached !== undefined) return { known: true, count: cached };
+    if (isSlowSession(parentSessionId)) return { known: false };
     const inflight = durableBranchCountInflight.get(parentSessionId);
     if (inflight !== undefined) return inflight;
     const subagents = getService('subagents');
-    if (subagents === undefined || typeof subagents.listDescendants !== 'function') return undefined;
+    const query = getService('sessionQuery');
+    const canDirect = query !== undefined && typeof query.observeSession === 'function';
+    const canFallback = subagents !== undefined && typeof subagents.listDescendants === 'function';
+    if (!canDirect && !canFallback) return { known: false };
     const promise = (async () => {
+      // 1) 优先只读根目录：一个会话观察，代价与树大小无关。
+      if (canDirect) {
+        const direct = await withTimeout(
+          readDirectChildCatalog(parentSessionId, signal),
+          BRANCH_SEED_TIMEOUT_MS,
+          BRANCH_SEED_TIMEOUT,
+        );
+        if (direct === BRANCH_SEED_TIMEOUT) {
+          ctx.logger?.debug?.('commander-mode: 直属子目录读取超时（%s）', parentSessionId);
+          return markBranchSeedUnavailable(parentSessionId);
+        }
+        if (direct.supported) return recordBranchSeed(parentSessionId, direct.count);
+      }
+      // 2) 退回递归目录（旧运行时没有 subagentCatalog 投影时）。
+      if (!canFallback) return markBranchSeedUnavailable(parentSessionId);
       const rows = await withTimeout(
         subagents.listDescendants(parentSessionId, signal),
         LIST_DESCENDANTS_TIMEOUT_MS,
-        undefined,
+        BRANCH_SEED_TIMEOUT,
       );
-      if (rows === undefined) {
-        // 超时：记住「这个会话的子树读取很慢」，冷却期内不再尝试。
-        markSlowSession(parentSessionId);
-        ctx.logger?.debug?.('commander-mode: 子智能体记录读取超时（%s），本次按读不到处理', parentSessionId);
-        return undefined;
+      if (rows === BRANCH_SEED_TIMEOUT) {
+        ctx.logger?.debug?.('commander-mode: 子智能体记录读取超时（%s）', parentSessionId);
+        return markBranchSeedUnavailable(parentSessionId);
       }
-      const count = countDirectChildrenFromRows(rows, parentSessionId);
-      durableBranchCounts.set(parentSessionId, Math.max(durableBranchCounts.get(parentSessionId) ?? 0, count));
-      return durableBranchCounts.get(parentSessionId);
+      return recordBranchSeed(parentSessionId, countDirectChildrenFromRows(rows, parentSessionId));
     })().catch((error) => {
-      ctx.logger?.debug?.('commander-mode: 子智能体记录读取失败，按读不到处理：%o', error);
-      return undefined;
+      ctx.logger?.debug?.('commander-mode: 子智能体目录读取失败：%o', error);
+      return markBranchSeedUnavailable(parentSessionId);
     }).finally(() => {
       durableBranchCountInflight.delete(parentSessionId);
     });
@@ -1958,16 +2151,42 @@ export function apply(ctx) {
   }
 
   /**
-   * 1.90.0：一个父会话的「累计创建」数 = max(本进程累计, 官方记录)。
+   * 判定一次「新建下级」是否放行，放行时**当场占预留位**。
+   *
+   * 1.96.1：判定与预留必须在**同一个 await 之后同步完成**——如果分成两个 async 函数
+   * （先取数、再判定、再预留），同一步的并行调用会交错成「都读到旧计数、都放行」
+   * （实测：预留写在调用方里的第一版，两个并发 `subagent` 调用仍然一起通过）。
    *
    * @param {string} parentSessionId - 父会话 id。
-   * @param {AbortSignal} [signal] - 取消信号（可选）。
-   * @returns {Promise<number>} 数量（读不到官方记录时回落本进程累计）。
+   * @param {object} layer - `branchLayerOf()` 的口径。
+   * @param {AbortSignal} [signal] - 取消信号。
+   * @returns {Promise<{ kind: 'deny', reason: string } | undefined>} 拒绝决策或放行。
    */
-  async function cumulativeBranchCount(parentSessionId, signal) {
-    const durable = await ensureDurableBranchCount(parentSessionId, signal);
-    const memory = branchRegistry.createdCount(parentSessionId);
-    return Math.max(memory, durable ?? 0);
+  async function decideAndReserveBranch(parentSessionId, layer, signal) {
+    const seed = await ensureDurableBranchCount(parentSessionId, signal);
+    if (!seed.known) {
+      // 1.96.1：读不到基线时**不再静默放行**（那是 23 > 8 的直接原因），改为可重试的拒绝。
+      ctx.logger?.warn?.(
+        'commander-mode: 分支额度基线读不到，拒绝新建以免无限放行（%s，会话 %s）',
+        layer.kind, parentSessionId,
+      );
+      return evaluateBranchLimitUnavailable({ kind: layer.kind, limit: layer.limit, ownerLabel: layer.ownerLabel });
+    }
+    // 1.96.1：基线 + 基线之后的新建 + 正在派发中的预留位。
+    const created = createdAfterSeed.get(parentSessionId) ?? 0;
+    const pending = pendingBranchCount(parentSessionId);
+    const current = seed.count + created + pending;
+    const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
+    if (decision.kind === 'deny') {
+      ctx.logger?.info?.(
+        'commander-mode: 分支上限拒绝（%s，当前 %d / 上限 %d，会话 %s）',
+        layer.kind, current, layer.limit, parentSessionId,
+      );
+      return decision;
+    }
+    // 放行即占位：并发的下一个调用会看到这个预留位。
+    reserveBranchSlot(parentSessionId);
+    return undefined;
   }
 
   // 1.89.0：热挂载时把**已存在的活下级**补记进注册表。
@@ -1999,7 +2218,15 @@ export function apply(ctx) {
       const header = typeof agent?.session?.requestHeader === 'function' ? agent.session.requestHeader() : undefined;
       const parentSessionId = typeof header?.parentSession === 'string' ? header.parentSession : '';
       if (parentSessionId === '') return;
-      branchRegistry.add(parentSessionId, childSessionId);
+      // 1.96.1：resume 会重复触发 agent/created（同一 childId），额度只按**首次**记。
+      const firstSeen = branchRegistry.add(parentSessionId, childSessionId);
+      if (firstSeen !== true) return;
+      // 这次创建兑现了一次「预留位」（并行调用时预先占的额度）。
+      releaseBranchReservation(parentSessionId);
+      // 基线已读过：本次是基线之后的新建，单独累加（基线快照里没有它）。
+      if (durableBranchCounts.has(parentSessionId)) {
+        createdAfterSeed.set(parentSessionId, (createdAfterSeed.get(parentSessionId) ?? 0) + 1);
+      }
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录下级失败（忽略）：%o', error);
     }
@@ -2067,37 +2294,35 @@ export function apply(ctx) {
   }
 
   /**
-   * 1.87.0：**分支上限硬门禁**——指挥官最多 16 个小组长、每个小组长最多 16 个子智能体。
+   * 1.87.0 / 1.96.1：**分支上限硬门禁**——指挥官最多 `maxTeammates` 个小组长、每个小组长
+   * 最多 `maxFanoutPerLead` 个子智能体（设置页可调，0 = 不限）。
    *
-   * 用户 2026-12-04 要求把这两个数从「协议里的建议值」变成「确定性拦截」。
-   * 判定只用内存计数（不遍历树），代价 O(1)。
+   * 1.96.1 修了两个让门禁形同虚设的问题（现场 session-af588779：上限 8、实际建到 23）：
+   * - 计数来源改为「全局监听的内存计数 + 只读根目录的基线」（见上面的说明）；
+   * - 基线读不到时**不再 fail-open**：拒绝本次新建并给出可恢复路径。硬门禁的语义是
+   *   「不确定就不放行」——读不到就放行等于没有上限。
    *
    * @param {object} exec - `tools/pre-execute` 的执行上下文。
    * @returns {{ kind: 'deny', reason: string } | undefined} 拒绝决策或放行。
    */
   async function evaluateBranchGate(exec) {
+    const toolName = typeof exec?.name === 'string' ? exec.name : '';
+    if (toolName !== 'subagent' && toolName !== 'subagent_fork') return undefined;
+    const agent = exec?.agent;
+    if (agent === undefined || agent === null) return undefined;
+    const parentSessionId = sessionIdOf(agent);
+    if (parentSessionId === undefined) return undefined;
+    const layer = branchLayerOf(agent);
+    if (layer === undefined) return undefined;
+    // 0 = 不限：不用读基线，直接放行。
+    if (Number.isFinite(layer.limit) && Math.floor(layer.limit) === 0) return undefined;
     try {
-      const toolName = typeof exec?.name === 'string' ? exec.name : '';
-      if (toolName !== 'subagent' && toolName !== 'subagent_fork') return undefined;
-      const agent = exec?.agent;
-      if (agent === undefined || agent === null) return undefined;
-      const parentSessionId = sessionIdOf(agent);
-      if (parentSessionId === undefined) return undefined;
-      const layer = branchLayerOf(agent);
-      if (layer === undefined) return undefined;
-      // 1.90.0：累计创建数 = max(本进程累计, 官方持久记录)——重启后按官方记录继续累计。
-      const current = await cumulativeBranchCount(parentSessionId, exec?.signal);
-      const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
-      if (decision.kind !== 'deny') return undefined;
-      ctx.logger?.info?.(
-        'commander-mode: 分支上限拒绝（%s，当前 %d / 上限 %d，会话 %s）',
-        layer.kind, current, layer.limit, parentSessionId,
-      );
-      return decision;
+      // 1.90.0 / 1.96.1：累计创建数 = max(本进程累计, 官方目录基线)——重启后按官方记录继续累计。
+      return await decideAndReserveBranch(parentSessionId, layer, exec?.signal);
     } catch (error) {
-      // 判定失败一律放行：门禁自己出错不能把派发掐死。
-      ctx.logger?.debug?.('commander-mode: 分支上限判定失败，已放行：%o', error);
-      return undefined;
+      // 1.96.1：判定异常同样不能静默放行——按「基线未知」处理（可重试）。
+      ctx.logger?.warn?.('commander-mode: 分支上限判定异常，按额度未知拒绝：%o', error);
+      return evaluateBranchLimitUnavailable({ kind: layer.kind, limit: layer.limit, ownerLabel: layer.ownerLabel });
     }
   }
 
@@ -2210,6 +2435,17 @@ export function apply(ctx) {
       ctx.logger?.debug?.('commander-mode: 监督器会话事件观察失败：%o', error);
     }
   });
+
+  // 1.96.1：`branchRegistry` 的「最近活跃」也必须是全局的——子会话的 `session/event`
+  // 不会送到 preset 子行（同一个 scope filter），只更新自己就永远排不出「最近活跃」，
+  // 「超限存量只读」挑不出真正在用的前 n 个。只做一次 Map 查找，未知会话立即返回。
+  ctx.on('session/event', (session) => {
+    try {
+      branchRegistry.touch(session?.id);
+    } catch {
+      // 计数观测失败不影响会话。
+    }
+  }, { global: true });
 
   // 7.22.0 退化输出看门狗：模型陷入重复循环时**在生成中途掐断**。
   // 现场 `94f76704`（子智能体 docs-checklist-spec）：单次输出 322,334 字、
@@ -2550,6 +2786,10 @@ export function apply(ctx) {
   ctx.on('tools/post-execute', (exec, _result, next) => {
     try {
       const agent = exec?.agent;
+      // 1.96.1：分支预留位在工具失败时归还——这次派发没有建成 child，不能占额度。
+      if ((exec?.name === 'subagent' || exec?.name === 'subagent_fork') && _result?.isError === true) {
+        releaseBranchReservation(sessionIdOf(agent));
+      }
       // 7.17.0：记录新建小组长的**功能定位**（不依赖工单——挂 `settleObservedDispatch` 里
       // 会被"必须有 [ticket:t-N]"的前置条件挡掉，那正是本版第一次实现时的漏洞）。
       observeLeadRole(exec, _result);
@@ -2793,14 +3033,9 @@ export function apply(ctx) {
         }
       }
 
-      // 1.87.0 **分支上限硬门禁**（用户 2026-12-04）：
-      //   指挥官最多 16 个活小组长、每个小组长最多 16 个活子智能体。
-      // 改动前 `maxTeammates` / `maxFanoutPerLead` 只是写进协议的建议值，开多少都没人拦。
-      // 判定只用内存计数（O(1)，不遍历子会话树），且读不到身份时放行。
-      {
-        const branchDecision = await evaluateBranchGate(exec);
-        if (branchDecision !== undefined) return branchDecision;
-      }
+      // 1.96.1：**分支上限硬门禁不在这里**——它挪到「计划授权/工单门禁之后」（见本监听尾部）。
+      // 原因：被授权门禁拒掉的尝试并没有真的派出去，不能占额度；而放行时的预留位必须在
+      // 「一定会执行工具」之后才占。
 
       // 1.88.0 **超限存量只读规则**（用户 2026-12-07）：活子数 > 上限时，前 n 个（按最近活跃）
       // 仍可 `send_message` 派活/续做，其余为只读；新建仍由上一条分支门禁拒绝。
@@ -3076,6 +3311,14 @@ export function apply(ctx) {
           ctx.logger?.info?.('commander-mode: 派发被计划授权/工单门禁拒绝（%s）', toolName);
           return mandateDecision;
         }
+      }
+      // 1.96.1：**分支上限硬门禁**放在授权/工单门禁**之后**——被授权门禁拒掉的尝试没有真的
+      // 派出去，不能占额度；这个位置之后只剩「记 Assignment」与 `next()`，放行即代表真要建人。
+      {
+        const branchDecision = await evaluateBranchGate(exec);
+        if (branchDecision !== undefined) return branchDecision;
+      }
+      if (ledgerEnabled()) {
         // 门禁通过后记一次 Assignment（写失败不影响派发）。
         observeAssignment(exec);
       }

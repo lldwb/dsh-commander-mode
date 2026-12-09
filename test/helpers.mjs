@@ -84,17 +84,21 @@ export function defaultRoster() {
 /**
  * `subagents` 服务的替身：记录 `startActivation`，`result` 返回给定结算。
  *
+ * 1.96.1：补 `listDescendants`（分支上限门禁读额度基线时要回调它）。
+ *
  * @param {object} record - 记录对象（写入 `activations`）。
  * @param {Promise|object} [settlement] - 结算结果（可以是 Promise）。
+ * @param {object[]} [descendants] - 目录行（默认空）。
  * @returns {object} 服务替身。
  */
-function makeSubagents(record, settlement) {
+function makeSubagents(record, settlement, descendants = []) {
   return {
     resolveMaxDepth: (depth) => depth,
     startActivation: async (request) => {
       record.activations.push(request);
       return { childId: 'child-1', result: Promise.resolve(settlement), dispose: async () => {} };
     },
+    listDescendants: async () => descendants,
   };
 }
 
@@ -127,6 +131,7 @@ export function makeCtx({
   withCommanderSettings = true,
   settings = makeSettings(),
   settlement = { output: [{ type: 'text', text: '子代理答复' }], stopReason: 'completed' },
+  descendants = [],
   preRegisteredPresets = [],
 } = {}) {
   const record = {
@@ -168,7 +173,7 @@ export function makeCtx({
           };
         },
       },
-      subagents: makeSubagents(record, settlement),
+      subagents: makeSubagents(record, settlement, descendants),
       agentPresets: {
         register: async (definition) => {
           if (record.presetIds.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`);
