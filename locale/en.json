@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Commander Mode",
-    "description": "DSH mode with a three-tier chain (commander → team lead → subagent): the commander plans, delegates and verifies, never executes. A durable task register keeps state, acceptance criteria, evidence and next actions across turns, compaction and restarts; a supervisor nudges, resumes, digests waiting items and gates completion. Legacy ledgers migrate automatically at startup with a backup and write protection. Hard gates on execution and waiting, plus an on-demand six-stage workflow skill."
+    "description": "A DSH mode with a three-tier chain (commander to leads to subagents): the commander takes the request, splits it by task shape, dispatches, and verifies each item without doing the work itself. A persisted task register keeps state, acceptance criteria, evidence and next actions across turns, compaction and restarts; a deterministic supervisor nudges, resumes and gates completion. Workflow orchestration decomposes work into dependency-linked nodes and dispatches them serially or in parallel into independent sessions, treating an on-disk report as the completion criterion; a sidebar board shows per-workspace progress. Legacy ledgers migrate at boot (backup first, write-protected on failure). Includes execution boundaries and a no-waiting hard gate, plus an on-demand six-stage workflow skill."
   },
   "settings": {
     "title": "Commander mode settings",

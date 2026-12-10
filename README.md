@@ -25,7 +25,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 ## 加载方式
 
-加载方式：按需（挂载点：声明「指挥者模式」agent preset——4 个任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets` + 执行者窄回报 `commander_ticket_report`）、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
+加载方式：按需（挂载点：声明「指挥者模式」agent preset——任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets` + 执行者窄回报 `commander_ticket_report`）、工作流编排工具 `commander_workflow`、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁与工作区级编排引擎，未选中该模式时不加载这些工具。左侧栏「指挥官看板」是全局界面入口（root 槽位，不绑会话，任何模式都能看见；它只读工作区里的 `.commander/run.json`））
 
 > 加载方式是 DSH 插件开发的必答项（工作区约定 §10.0）：按需的必须有入口与退路，
 > 常驻的必须写理由。这条标记行供人工审阅与将来做门禁。
@@ -678,6 +678,56 @@ attention 摘要里，等用户确认。
 去对（领域、产出类型、需要的技能）：落在定位内就派，差距大就换人或新开一位小组长
 （`subagent` / `subagent_fork`），一个任务里混着两种定位就拆成两个任务。
 **"这是另一类工作"必须换人**；顺带多做一点同领域的小事可以接受。
+
+## 工作流编排（工作区级）
+
+除了"派给小组长"，本模式还有一条**工作流编排**通道：把一件大活拆成有依赖的节点，
+由引擎按图**串行 / 并行**派发，并用磁盘上的交票判完成。
+
+它与子代理通道的区别是**状态存在工作区里而不是某个会话里**：`.commander/run.json`
+记节点表、状态与执行会话绑定，关掉会话、压缩上下文、重启宿主都不会丢；换一个会话打开
+同一工作区也能接着看。
+
+```
+<workspace>/.commander/
+  run.json                    当前运行（节点 / 依赖 / 状态 / 执行会话 / 交票）
+  nodes/<node-id>/brief.md    派发时交给执行会话的任务书（冻结）
+  nodes/<node-id>/report.json 执行会话交的票（**完成判据**）
+  runs/<run-id>.json          历史运行（归档）
+  run.lock                    跨进程写锁
+```
+
+模型侧只有一个工具 `commander_workflow{verb}`（指挥者本人可见）：
+
+| 动词 | 作用 |
+|---|---|
+| `plan` | 提交节点表（每节点 `deps[]` 表示依赖；坏行 / 成环 / 同写作用域未排序会**整批拒绝**） |
+| `start` / `advance` | 启动 / 推进一轮（按并发上限派发可跑节点） |
+| `status` | 读当前运行、统计与下一步 |
+| `pause` / `resume` / `cancel` | 暂停 / 继续 / 终止整条运行 |
+| `node`（`reason=retry\|skip\|cancel`） | 处理单个节点 |
+| `attach` | 把已有会话挂到一个 `todo` 节点上 |
+
+节点执行体是**独立会话**（不是当前会话的子代理）：引擎建会话、把任务书写进磁盘、发提示，
+执行会话按任务书干活并调用 `commander_node_report` 交票，引擎收到 `turn/end` 后按票结算。
+
+三条需要知道的判据：
+
+- **回合结束不算完成**：只有 `report.json`（且 `status` / `summary` 合法）才算；没有票的节点
+  变 `needs_attention`，要人重试或取消。
+- **重试会清掉旧票**：否则重试会被旧票"秒完成"。
+- **重启对账**：`running` 但执行会话已不在的节点标 `interrupted`（可重试）；
+  "已交票但没写状态"的节点直接按票结算。
+
+### 指挥官看板
+
+左侧栏的「指挥官看板」是这条通道的界面：概览（运行 / 模式 / 并发 / 进度 / 下一步）、
+节点表（状态 / 依赖 / 执行会话 / 交票摘要 / 重试 / 跳过）、历史运行、设置（记录目录与可用动作）。
+
+- 入口是**全局**的（不绑会话、任何模式都能打开），因为看板看的是工作区而不是会话；
+- 它**只读** `run.json`，动作只发引擎已支持的那几个（`advance / pause / resume / cancel /
+  retry / skip`），不直接写记录——所有状态变更都过引擎，否则会绕过幂等与写保护；
+- 数据通路是 Host 的 `/commander-board` 路由（3 秒轮询，页面隐藏时不发请求）。
 
 ## 六段工作流（可选组件）
 
