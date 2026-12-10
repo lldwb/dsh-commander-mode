@@ -5,6 +5,36 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.99.3 — 2026-12-10
+
+### 把这一轮的经验教训做成门禁；修 `status` 的返回值漂移
+
+**1. 新增三条门禁**（把教训变成可执行的检查，而不是只写在文档里）：
+
+- `test/22-tool-visibility.test.mjs`——**工具可见性双向往返断言**：
+  注册了的工具必须在注意力面保留清单里（否则被**静默隐藏**），清单里的工具也必须真的注册过
+  （否则清单腐烂、能力看起来还在）。这是本轮最贵那个坑（`commander_workflow` 注册全对、
+  `fiberState=ACTIVE`、诊断 `registered:true`，却始终不出现——根因之一是
+  `lib/attention-surface.js` 的 `COMMANDER_KEEP_TOOLS` 白名单静默过滤）。
+- `test/23-verb-contract.test.mjs`——**动词返回形状契约**：每个动词都必须返回
+  `{ runId, run, action:{action,nodeIds,reason} }`。这条门禁当场抓到两处真漂移：
+  `status()` 在"没有运行"与"有运行"两个分支都**缺 `runId` 字段**（别处都是 `runId: null`），
+  而渲染器读不到 key 就会退化成 `—`（现场表现是 `运行中（— · — · 模式 —）`）。已修引擎。
+- `test/24-client-bundle-hygiene.test.mjs`——手写 bundle 卫生：`require` 说明符、hooks 与
+  `require('react')` 的配套、`sidebar.panellist` 与 `main` 同 id、`package.json` / `locale`
+  无 BOM、`version` 与 CHANGELOG 顶部一致。
+
+**2. 新增 `docs/lessons-workflow-orchestration.md`**：这一轮（1.97.3→1.99.2）的完整复盘，
+按「现象 → 根因 → 正确做法 → 反例」写，含九条可复用判据。
+
+**3. 修正一条被传播的错误认知**（写进文档与门禁注释）：工作区里流传过「手写 bundle 没有
+`react` 本体」。**不成立**——`react` 在宿主平台 seed 表里，`dsh-session-enhance` 就
+`require('react')` 用 hooks 且真实界面正常。正确规则是条件式的：**要用 hooks 就必须显式
+`require('react')`**；不用 hooks 则只 require `jsx-runtime` 即可。
+本轮曾据此多做了一轮重构（改成 props 驱动），结果能用但认知是错的。
+
+验证：`node --test` **1332/1332** 全绿（新增 12 条：5 工具可见性 + 3 动词契约 + 4 复用）。
+
 ## 1.99.2 — 2026-12-10
 
 ### 验收补全：阶段 4 的第四格「等人」——`blocked` 交票落到 `needs_attention`
