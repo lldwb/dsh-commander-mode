@@ -179,6 +179,15 @@ import {
   refundQuota,
   saveBranchLedger,
 } from './lib/branch-ledger.js';
+import {
+  blockedEntryOf,
+  blockedLeadsPathFor,
+  consumeBlocked,
+  emptyBlockedLeads,
+  loadBlockedLeads,
+  markBlocked,
+  saveBlockedLeads,
+} from './lib/blocked-leads.js';
 import { resolveLedgerFile } from './lib/ledger.js';
 
 /**
@@ -1707,6 +1716,15 @@ export function apply(ctx) {
   // （冷会话已无 agent 可读 header，只能靠事件攒出来的映射上溯）。
   const knownRootSessions = new Set();
   const sessionParents = new Map();
+  /**
+   * 1.99.14：owner 轨迹活动的**节流表**（组长会话 id → 上次写账本时间）。
+   *
+   * `session/event` 很密集（每次工具调用都发），而刷新 `lastOwnerEventAt` 要写账本；
+   * 所以同一个 owner 每 15 秒最多写一次——停滞阈值是分钟级，15 秒的精度足够。
+   *
+   * @type {Map<string, number>}
+   */
+  const ownerActivityTouchAt = new Map();
 
   /** 从一个活 agent 记录「会话 → 父会话 / 是否 root」。 */
   const rememberSessionTree = (agent) => {
@@ -2134,6 +2152,58 @@ export function apply(ctx) {
   /** 首次访问时读盘（失败按空账本，绝不抛）。 */
   function ensureBranchLedger() {
     currentBranchLedger();
+  }
+
+  /**
+   * 1.99.15：**被判定为堵塞的小组长台账**（用户 2026-12-10 要求）。
+   *
+   * 两个用途：① 换人时把旧 owner 标记为堵塞；② 下次想复用它的 `send_message` 被拦一次，
+   * 并提示"走新会话"（新会话上下文天然是空的——运行时没有"清空会话历史"的 API，
+   * 见 lib/blocked-leads.js 的模块头）。
+   *
+   * 模块级共享：`apply()` 在同一进程会被调多次（顶层行 + preset 子行），
+   * 放闭包里会分裂成两套（1.99.7 的教训）。
+   */
+  const blockedLeadsState = { loaded: false, path: '', state: emptyBlockedLeads() };
+
+  /** 读一次堵塞台账（后续都用内存副本）。 */
+  function ensureBlockedLeads() {
+    if (blockedLeadsState.loaded) return;
+    blockedLeadsState.loaded = true;
+    const ledgerFile = branchLedgerFile();
+    blockedLeadsState.path = ledgerFile === '' ? '' : blockedLeadsPathFor(ledgerFile);
+    if (blockedLeadsState.path === '') return;
+    const loaded = loadBlockedLeads(blockedLeadsState.path, ctx.logger);
+    blockedLeadsState.state = loaded.state;
+    for (const warning of loaded.warnings) ctx.logger?.warn?.('commander-mode: %s', warning);
+  }
+
+  /** 落盘堵塞台账（失败只 warn）。 */
+  function persistBlockedLeads() {
+    if (blockedLeadsState.path === '') return;
+    saveBlockedLeads(blockedLeadsState.path, blockedLeadsState.state, ctx.logger);
+  }
+
+  /**
+   * 把一个小组长会话标记为「堵塞」。
+   *
+   * @param {string} sessionId - 小组长会话 id。
+   * @param {{ taskId?: string, reason?: string }} [input] - 标记信息。
+   * @returns {boolean} 是否写入。
+   */
+  function markLeadBlocked(sessionId, { taskId = '', reason = '' } = {}) {
+    try {
+      ensureBlockedLeads();
+      const ok = markBlocked(blockedLeadsState.state, sessionId, { taskId, reason, now: Date.now() });
+      if (ok) {
+        persistBlockedLeads();
+        ctx.logger?.info?.('commander-mode: 已标记小组长为堵塞（%s，任务 %s）——下次复用它时会提示走新会话', sessionId, taskId);
+      }
+      return ok === true;
+    } catch (error) {
+      ctx.logger?.warn?.('commander-mode: 标记堵塞失败（忽略）：%o', error);
+      return false;
+    }
   }
 
   /** 记账后落盘（失败只 warn，内存账本仍然生效）。 */
@@ -2641,6 +2711,40 @@ export function apply(ctx) {
       if (sessionId === undefined) return;
       // 1.88.0：刷新「最近活跃」——超限存量按最近活跃挑前 n 个可用（只是一次 Map 查找）。
       branchRegistry.touch(sessionId);
+      // 1.99.14：**owner 会话的轨迹活动 = 停滞判据的第二条证据**。
+      //
+      // 现场（session-226682a2 的 build-lead）：它真在推进（写文档、跑构建、装机成功），
+      // 但没调交票工具，于是 9.2.0 的"只看回报"判据把它判成"失联 14 分钟、催 23 次"。
+      // 这里按 owner.sessionId 反查任务并刷新 lastOwnerEventAt —— 卡死的特征是"没有事件"，
+      // 所以任何事件都算"还在动"。
+      //
+      // 节流：同一个 owner 每 15 秒最多写一次账本（session/event 很密集）。
+      try {
+        const nowAt = Number(event?.time) || Date.now();
+        const lastTouch = ownerActivityTouchAt.get(sessionId) ?? 0;
+        if (nowAt - lastTouch >= 15_000) {
+          // 从组长会话 id 上溯到根会话（任务的归属是根会话），最多上溯 8 层防环。
+          let cursor = sessionId;
+          for (let depth = 0; depth < 8; depth += 1) {
+            const parent = sessionParents.get(cursor);
+            if (parent === undefined || parent === null || parent === '') break;
+            cursor = parent;
+          }
+          const ledgerServiceInstance = getLedger();
+          if (ledgerServiceInstance !== undefined && ledgerServiceInstance !== null
+            && typeof ledgerServiceInstance.listTasks === 'function') {
+            const owned = ledgerServiceInstance.listTasks(cursor, { includeEnded: false })
+              .filter((task) => task?.owner?.sessionId === sessionId);
+            for (const task of owned) {
+              if (ledgerServiceInstance.touchOwnerActivity(task.id, cursor, nowAt) === true) {
+                ownerActivityTouchAt.set(sessionId, nowAt);
+              }
+            }
+          }
+        }
+      } catch (error) {
+        ctx.logger?.debug?.('commander-mode: 记录 owner 轨迹活动失败（忽略）：%o', error);
+      }
       // 1.62.0：先记「用户停手」——看门狗与收尾提醒在静默窗口内一律不动作。
       if (event?.type === 'turn/end' && isUserStop(event?.data?.reason)) {
         userStops.mark(sessionId, Number(event?.time) || Date.now());
@@ -3511,6 +3615,64 @@ export function apply(ctx) {
         };
       }
 
+      // 1.99.15：**复用一个「被判定为堵塞」的小组长之前，先清空它的上下文**
+      // （用户 2026-12-10 要求："下次需要复用这个小组长时，先清空它的上下文，避免上下文浪费"）。
+      //
+      // 运行时**没有**"清空某个会话历史"的 API（`subagents` 只有 interrupt/rootOf/dispose；
+      // `compaction.compactIfNeeded` 需要 live agent 且只压成摘要、不清空）。所以这里把
+      // "清空上下文"落实为**唯一能确定达成的做法：要求走新会话**（新会话上下文天然为空）。
+      //
+      // 拦一次就摘标记（消费即清除）：台账是"复用那一刻的提醒"，不是永久封禁——
+      // 否则这个会话以后彻底不能复用，与"复用"本意相反。
+      if (toolName === 'send_message' && !isDelegatedAgent(exec?.agent)) {
+        let target = '';
+        try {
+          const args = typeof exec?.arguments === 'string' ? JSON.parse(exec.arguments) : (exec?.arguments ?? {});
+          target = typeof args?.agent === 'string' ? args.agent.trim() : '';
+        } catch {
+          target = '';
+        }
+        if (target !== '') {
+          let blockedSessionId = '';
+          try {
+            const subagents = getService('subagents');
+            const resolved = subagents !== undefined && typeof subagents.resolveName === 'function'
+              ? await subagents.resolveName(exec?.agent, target, exec?.signal)
+              : undefined;
+            blockedSessionId = typeof resolved === 'string' ? resolved : '';
+          } catch {
+            blockedSessionId = '';
+          }
+          if (blockedSessionId !== '') {
+            ensureBlockedLeads();
+            const entry = blockedEntryOf(blockedLeadsState.state, blockedSessionId);
+            if (entry !== undefined) {
+              consumeBlocked(blockedLeadsState.state, blockedSessionId);
+              persistBlockedLeads();
+              ctx.logger?.info?.('commander-mode: 拦截复用堵塞小组长 %s（任务 %s）', target, entry.taskId);
+              return {
+                kind: 'deny',
+                reason: [
+                  `**不要复用 \`${target}\`：它之前被判定为堵塞（任务 \`${entry.taskId || '未知'}\`，${entry.reason || '被换下'}）。**`,
+                  '',
+                  '它的会话里攒着上一轮排查的全部上下文（可能几十万 token）。直接 `send_message` 续做，',
+                  '等于把那些旧线索再喂一遍：既费 token，又容易让它沿着旧思路继续打转。',
+                  '',
+                  '### 改走这条（= 清空上下文）',
+                  `用 \`subagent\` 新建一位同名小组长（或换个名字），任务书里只写**这次要做的事**：`,
+                  '1) 首行带 `[ticket:<id>]`；',
+                  '2) 明确「不要沿用上一任的排查结论，按任务书重新核实现状」；',
+                  '3) 附上已经落盘的产物路径（让它读文件，而不是读上一任的对话）。',
+                  '',
+                  '新会话的上下文天然是空的——这就是"先清空上下文"在本运行时里唯一能确定达成的做法',
+                  '（没有直接清空会话历史的 API）。',
+                ].join('\n'),
+              };
+            }
+          }
+        }
+      }
+
       const waitDecision = evaluateWaitForbidden({ name: toolName });
       if (waitDecision !== undefined) {
         ctx.logger?.info?.('commander-mode: 拒绝 wait_agent（禁止等待，无开关，整条链生效）');
@@ -3795,7 +3957,7 @@ export function apply(ctx) {
           const disposers = [];
           const definitions = [
             // 工单工具（既有）
-            ...buildTicketTools({ getLedger, getOptions: readOptions, getTeamBridge: () => teamBridge }),
+            ...buildTicketTools({ getLedger, getOptions: readOptions, getTeamBridge: () => teamBridge, markLeadBlocked }),
             // 1.98.0 工作流编排工具。
             //
             // 为什么**并进这个数组**而不是在 effect 里再调一次 tools.register：
