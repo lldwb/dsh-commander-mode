@@ -319,8 +319,10 @@ test('1.97.0 owner：未绑定 → 首次绑定（名字保留）；重复回报
   ledger.setOwner(task.id, ROOT, { sessionId: null, name: 'impl-lead', alive: null });
   ledger.ownerCalls.length = 0;
   const tool = makeTool({ ledger });
+  // 1.97.1：未绑定 + 具体 owner 名时，调用者名字必须对得上（防抢绑）。
+  const leadAgent = () => ({ name: 'impl-lead', session: { id: CHILD, header: { parentSession: ROOT } } });
 
-  const first = await tool.execute({ ticket: task.id, status: 'progress' }, { agent: childAgent() });
+  const first = await tool.execute({ ticket: task.id, status: 'progress' }, { agent: leadAgent() });
   assert.equal(ledger.ownerCalls.length, 1, '未绑定时应首次绑定');
   assert.equal(ledger.ownerCalls[0].sessionId, ROOT, 'setOwner 也走根会话');
   assert.equal(ledger.ownerCalls[0].owner.sessionId, CHILD, '绑到调用者子会话');
@@ -330,13 +332,15 @@ test('1.97.0 owner：未绑定 → 首次绑定（名字保留）；重复回报
   assert.equal(first.task.owner.session_id, CHILD);
 
   // 同一执行者再报一次：允许，且不再调 setOwner（只绑一次）。
-  await tool.execute({ ticket: task.id, status: 'progress' }, { agent: childAgent() });
+  await tool.execute({ ticket: task.id, status: 'progress' }, { agent: leadAgent() });
   assert.equal(ledger.ownerCalls.length, 1, '重复回报不得改绑');
   assert.equal(ledger.reportCalls.length, 2);
 
   // 另一个执行者会话来报同一个任务：拒绝，owner 不变。
   await assert.rejects(
-    tool.execute({ ticket: task.id, status: 'progress' }, { agent: childAgent('session-stranger') }),
+    tool.execute({ ticket: task.id, status: 'progress' }, {
+      agent: { name: 'other-lead', session: { id: 'session-stranger', header: { parentSession: ROOT } } },
+    }),
     /impl-lead/u,
   );
   assert.equal(ledger.getTask(task.id, ROOT).owner.sessionId, CHILD, 'owner 不得被换');
@@ -384,6 +388,23 @@ test('1.97.0 owner：未绑定但登记了具体 owner 名 → 只允许同名�
   });
   assert.equal(ledger.getTask(task.id, ROOT).owner.sessionId, CHILD);
   assert.equal(ledger.reportCalls.length, 1);
+
+  // 1.97.1：调用者名字读不到或只是泛名时，也不能绕过防抢绑（匿名不等于 owner）。
+  const another = makeTask(ledger, '实现 Y');
+  ledger.setOwner(another.id, ROOT, { sessionId: null, name: 'impl-lead-2', alive: null });
+  await assert.rejects(
+    tool.execute({ ticket: another.id, status: 'progress' }, {
+      agent: { name: 'lead', session: { id: CHILD, header: { parentSession: ROOT } } },
+    }),
+    /impl-lead-2/u,
+  );
+  await assert.rejects(
+    tool.execute({ ticket: another.id, status: 'progress' }, {
+      agent: { session: { id: CHILD, header: { parentSession: ROOT } } },
+    }),
+    /impl-lead-2/u,
+  );
+  assert.equal(ledger.getTask(another.id, ROOT).owner.sessionId, null);
 });
 
 // ------------------------------------------------------------ blocked / attention ---
