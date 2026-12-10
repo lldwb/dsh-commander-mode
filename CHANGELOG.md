@@ -5,6 +5,46 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.97.3 — 2026-12-10
+
+### 文档：新增「指挥官看板 + 工作流编排」设计方案，并完成 P0 可行性验证
+
+无行为变更（不新增工具、不新增组件、不改既有默认行为）。本次只落一份设计与验证记录：
+`docs/workflow-orchestration-plan.md`。
+
+**方案要点**（详见文档）：
+
+- 事实源从会话级提升到**工作区级** `<workspace>/.commander/`（`run.json` / `nodes/<id>/{brief.md,report.json}` /
+  `sessions.json` / `runs/` / `locks/`），与本插件现有 profile 级、按 `sessionId` 分区的账本**分工**：
+  前者管编排运行，后者继续管临时任务。
+- 看板用 `sidebar.panellist` + `main`（同一 id）两个槽位，与 `dsh-lldwb-api` / `dsh-usage-stats` 同款；
+  另可用 `sidebar.panellist.trailing` 做「运行中 N」徽标。
+- 拆解 / 串行 / 并行 / 等待的**强制点**在引擎：DAG 整批校验、ready 集、并发上限当场占位、
+  完成判据看磁盘交票而不是「回合结束」、plan 说 wait 不 override。
+
+**P0 验证结论（真机，已通过）**：在 devkit **web 模板**沙箱 + 临时探针插件里实测，
+`sessionController` 可从 Host 插件直接驱动，编排循环四块拼图成立：
+
+```
+sessionController=ok
+created=session-86b5c593-…   live_session=yes   preset=standard
+prompt_accepted=true   wait_reason=idle   output_records=1
+saw_user_message=true  saw_turn_end=true
+```
+
+即 `create({cwd})` / `prompt(request, signal)` / `wait(request, signal)` 均无需 gateway/peer 上下文，
+且跨会话 `session/event` 配 `{ global: true }` 可观察到别人会话的 `turn/end`（relay 自动推进的基础）。
+
+**记录两条实现约束**（P0 现场踩到，后续实现必须遵守）：
+
+- `tools.register` 的 `output` 必须是 `{ schema, render }`，不是裸 JSON Schema；
+- `render(args, value)` 必须返回 `ContentBlock[]`（如 `[{ type:'text', text }]`），返回字符串会得到
+  `Error: content.some is not a function`；
+- headless 沙箱模板不装配 API 层（合成树无 `session-controller` 行），`sessionController` 为 `undefined`；
+  验证该类能力必须用 **web 模板**。
+
+下一步按文档「分阶段实施」从**阶段 1（引擎）**开工；实现完成后按功能改造档发 `1.98.0`。
+
 ## 1.97.2 — 2026-12-10
 
 ### 修复：真实运行时 `agent.name` 不可信，1.97.1 的防抢绑会误拒合法 owner（最终 E2E 发现）
