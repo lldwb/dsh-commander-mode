@@ -320,6 +320,15 @@ test('mergePlan：允许丢弃从未开始过的 todo 节点', () => {
   assert.deepEqual(merged.run.nodes.map((node) => node.id), ['n-1']);
 });
 
+test('mergePlan：改已派发节点的验收判据要给警告（旧任务书不会变）', () => {
+  const run = makeRun([input('n-1')]);
+  const running = { ...run, nodes: [toRunning(run.nodes[0])] };
+  const next = validateNodes([input('n-1', { acceptance: ['新的判据'] })]).nodes;
+  const merged = mergePlan(running, next, { now: 5000 });
+  assert.equal(merged.warnings.length, 1);
+  assert.match(merged.warnings[0], /不会影响已经在跑的那一轮/u);
+});
+
 // ------------------------------------------------------------ 统计 / 状态 ---
 
 test('runSummary：计数与百分比（看板与工具共用一份）', () => {

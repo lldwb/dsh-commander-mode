@@ -115,7 +115,7 @@ ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register(
 
 | 能力 | 机制 | 谁强制 |
 |---|---|---|
-| **拆解** | 模型调 `commander_workflow{verb:'plan', nodes:[…], edges:[…]}`；引擎校验：id 唯一、依赖存在、**无环**、每节点必须有 `acceptance[]` 与 `scope[]`、同写作用域必须连先后边 | **代码**：坏行 / 未知依赖 / 成环 / 重名 → **整批拒绝，一个字节不落盘** |
+| **拆解** | 模型调 `commander_workflow{verb:'plan', nodes:[…]}`（依赖写在**每个节点的** `deps[]` 里，不是单独的边表）；引擎校验：id 唯一、依赖存在、**无环**、每节点必须有 `acceptance[]`、同写作用域必须连先后边 | **代码**：坏行 / 未知依赖 / 成环 / 重名 / 同作用域未排序 → **整批拒绝，一个字节不落盘** |
 | **串行** | 节点 `dependencies: string[]`；`readyNodes()` = 状态 `todo` 且所有依赖 `done`；依赖 `failed` → 下游 `blocked` | **代码**：调度器只从 ready 集取，非 ready 节点无派发通道 |
 | **并行** | `policies.parallel`（默认 3）是**上限**；实际并行度 = min(需求, 上限, 可用额度) | **代码**：派发前 `running.length < parallel` 才**当场占位**；占位→建会话之间不 await（防并发越限） |
 | **等待** | 订阅每个执行会话的 `turn/end` 与 `session/disposed`；**完成判据 = `nodes/<id>/report.json` 存在且 `status: completed`** | **代码**：没有凭据 → `needs_attention`，**绝不**因为"回合结束了"就标 `done` |
@@ -269,6 +269,18 @@ output_records=1
 | **写保护期间不派发** | 派发要落盘会话认领；落不了盘就会**重复派发**（写保护用例撞出来的真实缺陷） |
 | **`parallel = 0` 表示不限**（展开成 `MAX_PARALLEL`） | 与指挥者模式既有 `maxTeammates: 0 = 不限` 的口径一致 |
 | **同写作用域必须有序**这条门禁生效 | 复用 `task-register.js` 的 `sharedWriteArea`，不重写判据 |
+
+### 8.2 阶段 1 收到工具面反馈后补的四处（2026-12-10，按 §14.8「文案与能力一致」）
+
+工具面实现者实测后报了几个 API 缺口，已修在引擎里（不改工具文案就能对上）：
+
+| 缺口 | 修法 |
+|---|---|
+| **运行结束后无法开新运行**（`plan` 会被"不能丢弃已开始节点"拒绝，工具面实测撞死） | `plan` 发现**上一轮全终态**时：先归档该轮 → 自动 mint 新 runId 开新运行，并在 `warnings` 里说明。模型不需要学"怎么重置" |
+| **`action` 两种形状**（`plan`/`status` 是对象，`advance`/`pause` 是字符串） | 统一成 `{ action, nodeIds, reason }`；`advance`/`pause`/`resume`/`cancel`/`retry`/`node`/`attach` 一并返回 `runId`（少一次 `status` 往返） |
+| **`idle` 被当成 `blocked`** | 新增 `PLAN_ACTION.IDLE`：没有运行 ≠ 阻塞 |
+| **`mode` / `parallel` 非法时静默回退默认值** | 改成 **fail-closed**：显式给了但不合法直接报错（静默回退会让"我设成 2 了"变成假话）；且**先校验再动磁盘**，不留归档了半截的状态 |
+| 改已派发节点的验收判据不会生效 | `mergePlan` 给出警告：旧任务书不会变，要让新判据生效先 `node reason=cancel` 再重试 |
 
 **live 目录纪律**：阶段 1–3 在 `E:\dsh-worktrees\commander-workflow-1.98.0` 做；
 live 的 `E:\dsh-plugins\dsh-commander-mode` 始终保持可加载的 1.97.2，合并前跑完全量测试与真实 Loader 回归。

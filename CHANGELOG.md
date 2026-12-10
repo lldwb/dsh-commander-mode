@@ -5,6 +5,34 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.97.7 — 2026-12-10
+
+### 修复：工具面实测暴露的 5 处引擎 API 缺口（阶段 1 收口）
+
+工具面实现者用**真 store + 真 engine** 探针跑完 `plan → status → cancel → plan` 后报回缺口，
+其中一条是**死路**：运行结束（done / cancelled）后再 `plan` 新任务，会被 `mergePlan` 的
+「不能丢弃已开始节点」拒绝，而工具面**没有重置动词**——于是"再做一件新活"根本无法开始。
+
+修复（都在引擎，工具文案不用改就能对上）：
+
+- **新运行入口**：`plan` 发现上一轮**全终态**时，先归档该轮、自动 mint 新 runId 开新运行，
+  并在 `warnings` 里说明；返回 `fresh: true`。模型不需要学"怎么重置"。
+- **`action` 形状统一**：`plan` / `status` / `advance` / `pause` / `resume` / `cancel` /
+  `retry` / `node` / `attach` 全部返回 `{ action, nodeIds, reason }`（原来是对象与字符串两套，
+  看板与 CLI 会踩）；并给 `advance` / `pause` / `resume` / `cancel` / `retry` / `node` / `attach`
+  补上 `runId`（少一次 `status` 往返）。
+- **`idle ≠ blocked`**：新增 `PLAN_ACTION.IDLE`；没有运行记录时返回 `idle`，
+  `blocked` 只留给"依赖断链 / 等人"。
+- **配置 fail-closed**：`mode` / `parallel` 显式给了但不合法时**直接报错**（原来静默夹取或回退默认值
+  ——那会让"我设成 2 了"变成假话）；并且**先校验再动磁盘**，无效配置不会留下"归档了半截"的状态。
+- **改已派发节点要给警告**：`plan` 覆盖一个已派发节点的验收判据 / 写作用域 / 目标时提示
+  「旧任务书不会变，要生效先 cancel 再重试」，避免模型以为改了判据就生效了。
+
+另修一处文档漂移：方案里 `plan` 的入参写成 `nodes + edges`，与契约的**每节点 `deps[]`** 不一致，已改正。
+
+验证：`node --test` **1285/1285 全绿**（新增 8 条：auto-fresh / fail-closed / action 统一 / IDLE /
+字段变更警告）。
+
 ## 1.97.6 — 2026-12-10
 
 ### 修复：`package.json` 被写入 UTF-8 BOM，发版门禁判为不可读

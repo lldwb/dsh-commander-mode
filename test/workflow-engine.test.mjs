@@ -293,7 +293,7 @@ test('暂停：不派发新节点，恢复后继续', async () => {
   await engine.start();
   await engine.pause('用户要求');
   const paused = await engine.advance();
-  assert.equal(paused.action, PLAN_ACTION.PAUSED);
+  assert.equal(paused.action.action, PLAN_ACTION.PAUSED);
   assert.equal(dispatcher.started.length, 1);
 
   // 暂停期间第一个节点交票完成：名额空出来了，但**不应该**自动派下一个。
@@ -371,4 +371,74 @@ test('写保护：更高 schemaVersion 的记录只读，绝不降级覆盖', as
   await engine.start();
   assert.equal(dispatcher.started.length, 0, '写保护期间不应派发（派发要落盘会话绑定）');
   assert.equal(JSON.stringify(store.current), before, '写保护期间磁盘内容必须保持原样');
+});
+
+// ------------------------------------------------------------ 新运行 / 配置校验 ---
+
+test('plan：上一轮全终态后自动归档并开新运行（模型不需要学"怎么重置"）', async () => {
+  const { engine, store, dispatcher } = makeEngine();
+  const first = await engine.plan([input('n-1')], { parallel: 1 });
+  await engine.start();
+  store.putReport('n-1', { status: 'completed', summary: '做完了', outputs: {}, at: 2000 });
+  await engine.onSessionEvent(dispatcher.started[0].sessionId, { type: 'turn/end' });
+  assert.equal(store.current.nodes[0].state, NODE_STATE.DONE);
+  const firstRunId = store.current.runId;
+
+  // 再做一件全新的活：不该被"不能丢弃已开始节点"卡住。
+  const second = await engine.plan([input('a-1'), input('a-2')], { title: '第二轮' });
+  assert.equal(second.fresh, true);
+  assert.notEqual(second.runId, firstRunId, '必须开一条新运行');
+  assert.equal(second.summary.total, 2);
+  assert.equal(store.archived.length, 1, '上一轮必须被归档');
+  assert.ok(second.warnings.some((line) => line.includes(firstRunId)), '要说明上一轮已归档');
+});
+
+test('plan：上一轮还有未结束节点时不会被当成新运行', async () => {
+  const { engine, store } = makeEngine();
+  await engine.plan([input('n-1')], { parallel: 1 });
+  const runId = store.current.runId;
+  const again = await engine.plan([input('n-1'), input('n-2')]);
+  assert.equal(again.fresh, false);
+  assert.equal(again.runId, runId);
+});
+
+test('plan：mode / parallel 显式给错 → fail-closed 报错（不静默回退默认值）', async () => {
+  const { engine } = makeEngine();
+  await assert.rejects(() => engine.plan([input('n-1')], { mode: 'wild' }), /mode 不合法/u);
+  await assert.rejects(() => engine.plan([input('n-1')], { parallel: 99 }), /parallel 越界/u);
+  await assert.rejects(() => engine.plan([input('n-1')], { parallel: 1.5 }), /必须是整数/u);
+});
+
+test('plan：上一轮已全终态 + 无效配置 → 不归档（先校验再动磁盘）', async () => {
+  const { engine, store } = makeEngine();
+  await engine.plan([input('n-1')], { parallel: 1 });
+  await engine.cancel('结束');
+  const archivedBefore = store.archived.length;
+  await assert.rejects(() => engine.plan([input('x-1')], { mode: 'nope' }), /mode 不合法/u);
+  assert.equal(store.archived.length, archivedBefore, '校验失败不能留下已归档的半截状态');
+});
+
+test('action 形状统一：plan / status / advance / pause 都返回 { action, nodeIds, reason }', async () => {
+  const { engine } = makeEngine();
+  const planned = await engine.plan([input('n-1')], { parallel: 1 });
+  assert.equal(planned.action.action, PLAN_ACTION.DISPATCH);
+  assert.ok(Array.isArray(planned.action.nodeIds));
+
+  const advanced = await engine.advance();
+  assert.equal(advanced.action.action, PLAN_ACTION.WAIT);
+  assert.equal(advanced.runId, planned.runId, 'advance 必须带 runId（否则要再查一次 status）');
+
+  const paused = await engine.pause('停');
+  assert.equal(paused.action.action, PLAN_ACTION.PAUSED);
+  assert.equal(paused.runId, planned.runId);
+
+  const status = await engine.status();
+  assert.equal(status.action.action, PLAN_ACTION.PAUSED);
+});
+
+test('status：没有运行时 action=idle（空闲不是阻塞）', async () => {
+  const { engine } = makeEngine();
+  const status = await engine.status();
+  assert.equal(status.status, RUN_STATUS.IDLE);
+  assert.equal(status.action.action, PLAN_ACTION.IDLE);
 });
