@@ -261,3 +261,46 @@
 
 **下一步（如果要做）**：新口径需要的断言是"**放行两次后，第三次被拒**"（不依赖 child 事件），
 以及"失败 refund 后恢复放行"。这批用例应**新建**而不是改写旧的——旧的是回退路径的回归。
+
+## 十、新口径的正确验收方式：**真机回归脚本**（`scripts/quota-regression.mjs`）
+
+1.99.12 证明了「在 mock ctx 里改断言去测新口径」走不通：额度记账和**预留位 / `finally` 释放 /
+`refund` / 跨实例共享账本**耦合，真实时序由工具执行流水线决定，mock 里拿不到。
+所以验收方式改成**对一次真实会话做断言**——不模拟运行时，只读它的产物。
+
+### 用法（三步）
+
+```powershell
+# 1) 建 web 沙箱、装插件、把上限压到 2（改沙箱自己的 cordis.patch.yml）
+node -e "..."   # 或直接用 devkit_sandbox_create + devkit_sandbox_install
+#    <sandbox>/dsh-home/profiles/<profile>/cordis.patch.yml:
+#    - id: 'commander-mode'
+#      config: { maxTeammates: 2, maxFanoutPerLead: 2 }
+
+# 2) 在指挥者模式里发一条"分步建 4 个小组长"的提示词（devkit_ui_open + devkit_ui_act，
+#    或 devkit 的 scripts/e2e-preset-ui.mjs）
+
+# 3) 断言
+node scripts/quota-regression.mjs --sandbox <沙箱目录> --cap 2
+```
+
+### 四条判据（每条都对应一次真实事故）
+
+| 断言 | 不满足意味着 |
+|---|---|
+| 拒绝样本里 `已累计创建 N 个小组长（上限 cap）` 且 `N === cap` | 门禁没生效，或计数不准 |
+| 成功创建数 `=== cap` | **上限被越过**（原始 bug：8 却建 10 个） |
+| 落盘账本额度 `=== cap` | 额度没落盘 / 落盘少算（重启后会多放行） |
+| 账本 key 都是 `session-<uuid>` 形态 | 测试混进了真实数据（1.99.9 的污染事故） |
+
+### 实测（1.99.13）
+
+- **通过场景**：沙箱上限 2、分步建 4 个 → `成功创建 = 2`、`拒绝样本 2/2`、`落盘 = 2` → ✅
+- **反证**：`--cap 3`（与实际配置不符）→ 红；`--expect-created 4`（模拟越限）→ 红。
+  说明脚本不是"永远绿"。
+
+### 为什么这条经验值得复用
+
+**验收要挑"能分辨真相的那一层"**：纯函数用单测、接线用真实 Loader、时序耦合的行为用
+"对真实运行产物做断言"。选错层不是"测得不够"，而是会给出**方向相反的结论**
+（mock 里新口径全红、真机全绿）。

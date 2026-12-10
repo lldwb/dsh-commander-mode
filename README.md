@@ -729,6 +729,20 @@ attention 摘要里，等用户确认。
   retry / skip`），不直接写记录——所有状态变更都过引擎，否则会绕过幂等与写保护；
 - 数据通路是 Host 的 `/commander-board` 路由（3 秒轮询，页面隐藏时不发请求）。
 
+## 分支额度上限的真机回归
+
+额度记账同时依赖预留位、`finally` 释放、失败 `refund` 与跨模块实例的落盘账本，
+**真实时序由工具执行流水线决定**，所以在 mock ctx 里写单测会得到与真机相反的结论。
+验收方式是「跑一次真实会话，再对它的产物做断言」：
+
+```powershell
+node scripts/quota-regression.mjs --sandbox <沙箱目录> --cap 2
+```
+
+四条判据：拒绝样本计数准确（`N === cap`）、成功创建数 `=== cap`、落盘额度 `=== cap`、
+账本 key 都是真实会话 id。用法与实测记录见
+[`docs/lessons-quota-and-config.md`](./docs/lessons-quota-and-config.md) 第十节。
+
 ## 六段工作流（可选组件）
 
 本模式附带可选组件 `dsh-commander-mode/workflow`：它**只注册一个 skill**——
