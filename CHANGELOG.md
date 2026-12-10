@@ -5,6 +5,17 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.97.6 — 2026-12-10
+
+### 修复：`package.json` 被写入 UTF-8 BOM，发版门禁判为不可读
+
+1.97.5 的版本号是用 PowerShell 改的（`Set-Content -Encoding utf8`），**PS 5.1 会写 BOM**
+ ——`check-plugin-release` 当场报 `manifest-unreadable: Unexpected token '﻿'`。
+ 本次用 Node 重写去掉 BOM，并顺手把「改 `package.json` 一律用 `write`/`edit` 工具或 Node 脚本、
+ 不用 PowerShell 重定向」记进工作区约定的 §9（同一类事故 2026-11-26 已在文档里出现过一次）。
+
+验证：`node scripts/check-plugin-release.mjs` 通过；`package.json` 首字节不是 `EF BB BF`。
+
 ## 1.97.5 — 2026-12-10
 
 ### 测试：补两条「plan 是合并语义」的断言
