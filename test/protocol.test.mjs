@@ -204,14 +204,22 @@ test('9.0.0：七态全部出现（queued / working / waiting_person / blocked /
   );
 });
 
-test('9.0.0：六态回报 + 六→七映射逐条出现（契约 §3.3）', () => {
+test('9.0.0：六态回报 + 五种非终态映射逐条出现（契约 §3.3；1.97.0 report 收紧）', () => {
   for (const report of SIX_REPORTS) {
     assert.ok(SECTION.includes(report), `section 缺六态之一：${report}`);
   }
-  assert.ok(SECTION.includes('`progress / waiting / ready / blocked / failed / dropped`'));
-  for (const [from, to] of REPORT_MAPPING) {
+  // 六态清单（分隔符可能是 `/` 或 `|`）；只要求六项按序出现，不钉分隔符。
+  assert.match(
+    SECTION,
+    /progress[\s/|]+waiting[\s/|]+ready[\s/|]+blocked[\s/|]+failed[\s/|]+dropped/u,
+    'section 必须按序给出六态清单',
+  );
+  for (const [from, to] of REPORT_MAPPING.filter(([from]) => from !== 'dropped')) {
     assert.ok(SECTION.includes(`\`${from}→${to}\``), `section 缺映射 ${from}→${to}`);
   }
+  // 1.97.0：report 工具只收非终态五种；dropped→cancelled 只能由指挥官用 update 结算。
+  assert.ok(SECTION.includes('不在该工具里'), '必须写清 dropped 不在 report 工具里');
+  assert.ok(SECTION.includes('`dropped`（→`cancelled`）'), 'dropped 的终态映射要说明由指挥官做');
   // ready 的特殊语义：记成"可验收"但不新造状态。
   assert.ok(SECTION.includes('另记"可验收"，不新造状态'), 'ready 的语义要写清（不新造状态）');
 });

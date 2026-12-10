@@ -351,7 +351,13 @@ test('noteSessionEvent：turn/end 后空闲超宽限且有可推进任务 → �
     makeTask({ id: 't-2', state: 'queued', assignment: { ...makeTask().assignment, dispatchedAt: null }, nextAction: '先写测试' }),
   ]);
   const agent = makeAgent('session-a');
-  const { supervisor } = makeSupervisor({ ledger, clock });
+  // 1.97.0：规则 8 只在「读到成员快照」时才敢说"没有下级在跑"。本用例测的是空闲续跑本身，
+  // 所以显式给一个**已知空**的下级名册（而不是让 members 缺失——缺失现在按"未知"处理，不唤醒）。
+  const { supervisor } = makeSupervisor({
+    ledger,
+    clock,
+    services: { subagents: { listDescendants: async () => [] } },
+  });
   supervisor.track(agent);
 
   supervisor.noteSessionEvent({ agent, event: { type: 'turn/end' } });

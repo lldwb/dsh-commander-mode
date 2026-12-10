@@ -162,7 +162,8 @@ import {
   markSlowSession,
   withTimeout,
 } from './lib/with-timeout.js';
-import { buildTicketTools } from './lib/ticket-tools.js';
+import { buildTicketTools, ticketReportTool } from './lib/ticket-tools.js';
+import { resolveRootSessionId } from './lib/root-session.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
 import { liveSessionsByName, planOwnerBackfill } from './lib/owner-backfill.js';
@@ -1632,6 +1633,28 @@ export function apply(ctx) {
     }
   };
 
+  /**
+   * 1.97.0：解析一个 agent 所属的**根会话**（指挥者会话）。
+   *
+   * 执行者的 `commander_ticket_report` 要写进按指挥者会话分区的账本，必须先上溯到根。
+   * 上溯实现抽在 `lib/root-session.js`（纯函数、可单测）：当前 header → 活祖先 header →
+   * `sessionParents` 冷祖先兜底；成环 / 超深 / 读不到一律 `undefined`（写路径 fail-closed）。
+   *
+   * @param {object} agent - 任意 agent。
+   * @returns {string | undefined} 根会话 id。
+   */
+  function rootSessionIdOf(agent) {
+    return resolveRootSessionId({
+      agent,
+      sessionId: sessionIdOf(agent),
+      sessionParents,
+      getAgent: (id) => getService('agents')?.get?.(id),
+      // 断链保护：已知根集合非空时，没有父会话却不认识的会话按"断链"处理（fail-closed）；
+      // 集合为空（插件还没见过任何根）时无法判定，交给解析器按根接受。
+      isRootSession: knownRootSessions.size === 0 ? undefined : (id) => knownRootSessions.has(id),
+    });
+  }
+
   try {
     const agentsService = getService('agents');
     const liveAgents = agentsService !== undefined && typeof agentsService.list === 'function' ? agentsService.list() : [];
@@ -2752,7 +2775,7 @@ export function apply(ctx) {
    * 1.65.0：把小组长的一次「发消息」当作一次进度回报落进父会话登记册。
    *
    * 只更新 `assignment.lastReportAt` 与 `report='progress'`（若原本为空），
-   * **不动状态**：什么时候 done 仍由小组长自己用 `commander_ticket_update` 决定。
+   * **不动终态**：done / cancelled 仍由指挥官用 `commander_ticket_update` 结算（心跳只记 progress）。
    *
    * @param {object} agent - 发出消息的 agent（小组长 / 子智能体）。
    * @returns {void}
@@ -2770,7 +2793,12 @@ export function apply(ctx) {
         if (task?.owner?.name !== name) continue;
         if (task?.assignment?.report === 'ready') continue;
         ledger.recordReport(task.id, parentSession, {
-          report: 'progress',
+          // 1.97.0 修：`recordReport` 期望 `{status}`（applyReport 按六态映射七态）；
+          // 旧代码写成 `{report:'progress'}`，`status` 为 undefined → applyReport 抛
+          // 「未知的回报状态」→ 被本函数 catch 成 debug 日志吞掉。于是 1.65.0 的
+          // 「小组长发消息 = 一次进度回报」**从未生效**，lastReportAt 一直是 null，
+          // 监督器每轮误报停滞（session-3d42f633 里反复出现的"尚未回报"就有它一份）。
+          status: 'progress',
           summary: '（小组长发来消息，自动记为一次进度回报）',
         });
         ctx.logger?.debug?.('commander-mode: 已把 %s 的消息记为一次进度回报（%s）', name, task.id);
@@ -3493,6 +3521,24 @@ export function apply(ctx) {
               toolCtx.logger?.warn?.('commander-mode: 注册工单工具 %s 失败：%o', definition.name, error);
             }
           }
+          // 1.97.0：**执行者窄回报通道**（`commander_ticket_report`）。
+          //
+          // 只对 delegated 可见（`when`）；指挥者仍用 `commander_ticket_update` 结算/验收。
+          // 工具执行体里还有第二道角色闸门（防止 when 被部署差异绕过）。
+          // `getRootSessionId` 由本文件注入：账本按指挥者会话分区，子会话必须上溯到根。
+          try {
+            disposers.push(toolCtx.tools.register(
+              ticketReportTool({
+                getLedger,
+                getOptions: readOptions,
+                getTeamBridge: () => teamBridge,
+                getRootSessionId: (agent) => rootSessionIdOf(agent),
+              }),
+              { when: ({ agent } = {}) => (agent === undefined ? true : isDelegatedAgent(agent) === true) },
+            ));
+          } catch (error) {
+            toolCtx.logger?.warn?.('commander-mode: 注册 commander_ticket_report 失败：%o', error);
+          }
           return () => {
             for (const dispose of disposers.splice(0).reverse()) {
               try {
@@ -3503,7 +3549,7 @@ export function apply(ctx) {
             }
           };
         }, 'commander-mode: ticket tools');
-        toolCtx.logger?.info?.('commander-mode: 工单工具已注册（commander_ticket_create/update/list）');
+        toolCtx.logger?.info?.('commander-mode: 工单工具已注册（commander_ticket_create/update/list + 执行者窄回报 commander_ticket_report）');
       } catch (error) {
         ctx.logger?.warn?.('commander-mode: 工单工具接线失败，本会话没有工单通道：%o', error);
       }

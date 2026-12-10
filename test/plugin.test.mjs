@@ -112,6 +112,8 @@ function makeCtx({ withSkills = true, withSpecialistServices = true, settings = 
     warnings: [],
     effects: [],
     tools: [],
+    /** 1.97.0：记录 `tools.register(def, options)` 的第二个参数（`when` 门控在它上面）。 */
+    toolOptions: [],
     presets: [],
     activations: [],
     settingsPolicies: [],
@@ -136,10 +138,12 @@ function makeCtx({ withSkills = true, withSpecialistServices = true, settings = 
     } : {}),
     ...(withSpecialistServices ? {
       tools: {
-        register: (definition) => {
+        register: (definition, options) => {
           record.tools.push(definition);
+          record.toolOptions.push({ name: definition?.name, options });
           return () => {
             record.tools = record.tools.filter((entry) => entry !== definition);
+            record.toolOptions = record.toolOptions.filter((entry) => entry.name !== definition?.name);
           };
         },
       },
@@ -995,15 +999,70 @@ test('空名册不注册任何 specialist preset 或工具', async () => {
   assert.equal(record.presets.length, 0);
   assert.deepEqual(record.tools.map((tool) => tool.name).filter((name) => name.startsWith('subagent_')), []);
   // 0.6.0：工单工具与名册无关，空名册也应注册（它们是模式自身的能力）。
+  // 1.97.0：新增执行者窄回报工具 commander_ticket_report（与名册同样无关）。
   assert.deepEqual(
     record.tools.map((tool) => tool.name).filter((name) => name.startsWith('commander_ticket')).sort(),
-    ['commander_ticket_create', 'commander_ticket_update', 'commander_tickets'],
+    ['commander_ticket_create', 'commander_ticket_report', 'commander_ticket_update', 'commander_tickets'],
   );
   // 7.0.1：Worker Session 实现已删除 —— 任何配置下都不会注册 Worker 工具。
   assert.deepEqual(
     record.tools.map((tool) => tool.name).filter((name) => name.startsWith('commander_worker_')),
     [],
   );
+});
+
+test('1.97.0：commander_ticket_report 注册带 when —— 执行者可见、指挥者不可见、读不到放行', () => {
+  const { record } = boot();
+  const entry = record.toolOptions.find((item) => item.name === 'commander_ticket_report');
+  assert.ok(entry, '1.97.0 必须注册执行者窄回报工具');
+  const when = entry.options?.when;
+  assert.equal(typeof when, 'function', '必须在 register 时带 when 门控');
+  assert.equal(when({ agent: TEAMMATE }), true, '小组长可见');
+  assert.equal(when({ agent: SUBAGENT }), true, '子智能体可见');
+  assert.equal(when({ agent: LEAD }), false, '指挥官不可见');
+  assert.equal(when({}), true, '读不到 agent 时放行（与既有 when 惯例一致，执行体还有角色闸门）');
+});
+
+test('1.97.0：小组长 send_message 会被记为一次进度回报（心跳字段名是 status）', async () => {
+  // 现场（1.65.0 起）：noteLeadHeartbeat 用 { report:'progress' } 调 recordReport，
+  // 而 applyReport 只认 status → 抛「未知的回报状态」并被 catch 吞掉，心跳从未生效。
+  // 这条接线级用例直接驱动 tools/post-execute 监听器，断言账本真的被写。
+  let state = emptyLedger();
+  const ledger = new CommanderLedger({
+    file: 'memory.json',
+    now: () => 1_700_000_000_000,
+    load: () => ({ state }),
+    save: (_file, next) => {
+      state = JSON.parse(JSON.stringify(next));
+    },
+  });
+  ledger.load();
+  const { record } = boot({ ledger });
+  const task = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '心跳验证',
+    acceptance: ['心跳能落账'],
+    scope: ['reports/'],
+  });
+  ledger.recordAssignment(task.id, 'session-lead', { channel: 'team', toolName: 'subagent', ref: 'hb-lead' });
+  ledger.setOwner(task.id, 'session-lead', { sessionId: null, name: 'hb-lead', alive: null });
+  assert.equal(ledger.getTask(task.id, 'session-lead').state, 'working');
+
+  const agent = {
+    name: 'hb-lead',
+    session: {
+      id: 'session-child',
+      header: { id: 'session-child', parentSession: 'session-lead', origin: 'subagent', delegationDepth: 1 },
+      requestHeader: () => ({ parentSession: 'session-lead' }),
+    },
+  };
+  const post = listenerOf(record, 'tools/post-execute');
+  await post({ name: 'send_message', agent, arguments: { agent: 'lead', message: '进度：还在做' } }, { isError: false }, () => Promise.resolve({ kind: 'allow' }));
+  await flush();
+
+  const after = ledger.getTask(task.id, 'session-lead');
+  assert.equal(after.assignment.report, 'progress', '心跳必须真的落账（旧代码这里永远是 null）');
+  assert.equal(after.assignment.lastReportAt, 1_700_000_000_000);
 });
 
 test('名册里每个 specialist 注册一个 preset 与一个前台工具', async () => {

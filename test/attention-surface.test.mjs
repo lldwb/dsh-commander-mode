@@ -96,6 +96,8 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
     'terminal_open', 'ssh_exec', 'git_commit', 'annex_add',
     'devkit_sandbox_run', 'devkit_ui_open',
+    // 1.97.0：执行者窄回报通道只对 delegated 可见，指挥者用 commander_ticket_update 记录回报。
+    'commander_ticket_report',
   ]) {
     assert.ok(!keep.has(tool), `${tool} 不应保留（执行类/与指挥无关）`);
   }
@@ -237,13 +239,21 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
 
 test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工具（前缀保留动态名）', () => {
   const keep = new Set(EXECUTOR_KEEP_TOOLS);
-  for (const tool of ['read', 'write', 'edit', 'pwsh', 'bash', 'office_convert', 'team_task_create', 'subagent', 'present']) {
+  for (const tool of [
+    'read', 'write', 'edit', 'pwsh', 'bash', 'office_convert', 'team_task_create', 'subagent', 'present',
+    // 1.97.0：执行者唯一的登记册写入口（窄回报，不能结算）。
+    'commander_ticket_report',
+  ]) {
     assert.ok(keep.has(tool), `${tool} 应保留给执行者`);
   }
   for (const tool of ['session_lookup', 'schedule_create', 'create_goal', 'commander_tickets', 'wait_agent', 'ralph', 'preset_audit', 'ask_user_question']) {
     assert.ok(!keep.has(tool), `${tool} 不应保留给执行者`);
   }
-  const names = ['read', 'write', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal'];
+  // 指挥者专属的工单工具（建单 / 结算 / 查册）不留给执行者；窄回报工具单列。
+  for (const tool of ['commander_ticket_create', 'commander_ticket_update', 'commander_tickets']) {
+    assert.ok(!keep.has(tool), `${tool} 是指挥者专属，不应保留给执行者`);
+  }
+  const names = ['read', 'write', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal', 'commander_ticket_report', 'commander_ticket_update'];
   const hidden = computeHiddenTools(names, { keep: EXECUTOR_KEEP_TOOLS, keepPrefixes: EXECUTOR_KEEP_PREFIXES });
-  assert.deepEqual(hidden, ['create_goal', 'schedule_create', 'session_lookup']);
+  assert.deepEqual(hidden, ['commander_ticket_update', 'create_goal', 'schedule_create', 'session_lookup']);
 });

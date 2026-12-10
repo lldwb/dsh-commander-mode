@@ -112,7 +112,8 @@ test('规则 1 task-stale：working 超过阈值 → wake，点名 owner 与空�
   assert.ok(actions[0].text.includes('30 分钟'), actions[0].text);
   assert.ok(actions[0].text.includes('export-lead'), actions[0].text);
   // 1.64.0：夹具已回报过（report='progress'）→ 走心跳文案：要求它回报，而不是让指挥官催办/自查。
-  assert.ok(actions[0].text.includes('commander_ticket_update'), actions[0].text);
+  // 1.97.0：回报通道是执行者窄工具 commander_ticket_report（没有该工具时退化为回 STATUS 文本）。
+  assert.ok(actions[0].text.includes('commander_ticket_report'), actions[0].text);
   assert.ok(actions[0].text.includes('心跳'), actions[0].text);
 });
 
@@ -327,6 +328,8 @@ test('规则 8 idle-open-work：空闲 + 无下级在跑 + 有可推进任务 �
     agent: { idle: true, turnRunning: false, depth: 0 },
     tasks: [makeTask({ id: 't-2', state: 'queued', owner: { name: '' }, assignment: { ...makeTask().assignment, dispatchedAt: null }, nextAction: '先写测试' })],
     runtime: { lastActivityAt: NOW - 2 * MIN },
+    // 1.97.0：只有「读到了成员快照」才敢说"没有下级在跑"；空数组 = 确实没有下级。
+    sources: { members: [] },
   }));
   const [action] = actionsOf(result, 'idle-open-work');
   assert.ok(action !== undefined);
@@ -352,6 +355,24 @@ test('规则 8：宽限内 / 有下级在跑 / 有回合在跑 / 没活 / 活动
   assert.equal(actionsOf(evaluateSupervisorRules(makeInput({ ...base, tasks: [makeTask({ state: 'waiting_person' })] })), 'idle-open-work').length, 0);
   // 空闲时间未知（刚启动）
   assert.equal(actionsOf(evaluateSupervisorRules(makeInput({ ...base, runtime: { lastActivityAt: 0 } })), 'idle-open-work').length, 0);
+});
+
+test('1.97.0 规则 8：成员快照读不到（undefined）≠ 没有下级在跑 → 不产出误判提醒', () => {
+  // 现场 session-3d42f633：17:20:47 注入「没有下级在跑，不会有完成通知来叫醒你」，
+  // 但 upstreamquota-lead 当时正在跑（17:29:24 才结束）——慢会话 listDescendants 超时
+  // 会让 sources.members 变成 undefined，旧代码把"未知"当成了"没有下级"。
+  const task = makeTask({ state: 'queued' });
+  const base = {
+    agent: { idle: true, turnRunning: false, depth: 0 },
+    tasks: [task],
+    runtime: { lastActivityAt: NOW - 2 * MIN },
+  };
+  const unknown = evaluateSupervisorRules(makeInput({ ...base, sources: {} }));
+  assert.equal(actionsOf(unknown, 'idle-open-work').length, 0);
+  // 不产出该提醒，自然也不会出现"没有下级在跑"这句误判文本
+  assert.equal(unknown.actions.some((action) => typeof action.text === 'string' && action.text.includes('没有下级在跑')), false);
+  // 对照组：明确读到「空数组」= 确实没有下级 → 仍然提醒（功能没有退化）
+  assert.equal(actionsOf(evaluateSupervisorRules(makeInput({ ...base, sources: { members: [] } })), 'idle-open-work').length, 1);
 });
 
 // ------------------------------------------------------------ 规则 9 ---
@@ -572,5 +593,5 @@ test('1.64.0：有 progress 回报的线静默 → 按心跳超时处理（要�
   assert.ok(action !== undefined);
   assert.ok(!action.text.includes('单回合静默'), action.text);
   assert.ok(action.text.includes('心跳'), action.text);
-  assert.ok(action.text.includes('commander_ticket_update'), action.text);
+  assert.ok(action.text.includes('commander_ticket_report'), action.text);
 });

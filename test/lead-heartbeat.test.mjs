@@ -39,3 +39,23 @@ test('1.65.0：没有匹配 owner 的任务 → 不动作（不猜）', () => {
   const tasks = [{ id: 't-1', state: 'working', owner: { name: 'someone-else' }, assignment: { report: null } }];
   assert.equal(pickTaskToMark(tasks, 'unknown-lead'), null);
 });
+
+test('1.97.0：心跳落账用 status（不是 report）——旧写法会被 applyReport 抛错吞掉', async () => {
+  const { applyReport } = await import('../lib/task-register.js');
+  const task = {
+    id: 't-1',
+    sessionId: 'session-a',
+    state: 'working',
+    owner: { sessionId: null, name: 'lead-a', alive: null },
+    assignment: { report: null, lastReportAt: null, reportSummary: '', question: '' },
+    history: [],
+    updatedAt: 1000,
+  };
+  // 正确写法：status → 落 lastReportAt + report='progress'
+  const next = applyReport(task, { status: 'progress', summary: '在做', at: 2000 });
+  assert.equal(next.assignment.report, 'progress');
+  assert.equal(next.assignment.lastReportAt, 2000);
+  assert.equal(next.assignment.reportSummary, '在做');
+  // 旧写法（report 字段）必须抛错——这正是线上被 catch 吞掉的形态
+  assert.throws(() => applyReport(task, { report: 'progress', summary: '在做', at: 2000 }), /未知的回报状态/u);
+});

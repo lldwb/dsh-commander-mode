@@ -5,6 +5,89 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.97.0 — 2026-12-10
+
+### 功能改造：新增执行者窄回报工具 `commander_ticket_report`（修「小组长回报通道不存在」）
+
+事故（`session-3d42f633`，指挥者模式，E:\lldwb-api）：34 个下级会话、14 张工单、25 次
+`subagent`、9 次 `interrupt_agent`；12 个下级会话的输入里出现过「用 `commander_ticket_update`
+回报」的要求，实际调用 **0 次**。根因不是模型不听话，而是这条通道在执行者侧根本不存在：
+
+1. **工具表**：`EXECUTOR_KEEP_TOOLS` 不含工单工具，执行者看不见；
+2. **工具内**：`requireCommander()` 硬拒非指挥者；
+3. **账本**：任务按指挥者会话分区，子会话 `getTask()` 会得到「任务不属于当前会话」；
+4. **文案相反**：监督器 / 协议 / 层级拒绝阶梯三处要求执行者用 `commander_ticket_update` 回报；
+5. **心跳从未生效**：1.65.0 的「小组长发消息 = 一次进度回报」把参数写成 `report:'progress'`，
+   而 `recordReport` / `applyReport` 只认 `status`，每次心跳抛「未知的回报状态」并被 catch 成
+   debug 日志——`lastReportAt` 长期为 null，监督器反复误报「尚未回报 / 停滞」。
+
+本版修复：
+
+- **新增 `commander_ticket_report`**（执行者窄通道）：只接受 `ticket` + **非终态五种** `status` +
+  `summary` / `question` / `next_action`；**不接受** `done` / `cancelled` / `dropped` / 证据 /
+  描述 / owner（schema 层就不给）。由 `agent.js` 单独注册，`when` 只对 delegated 放行
+  （指挥者工具表不含它），执行体再做一次角色闸门；写账前从子会话沿 `parentSession` 上溯
+  **根会话**（读不到 / 断链 fail-closed 不写）；owner 已绑定他人则拒绝，未绑定则首次绑定
+  （名字按调用者真名修正、具体名下防抢绑）；后台同步任务板投影。
+- **修 `noteLeadHeartbeat`**：`report:'progress'` → `status:'progress'`，并补接线级用例钉住
+  字段名（旧写法必须抛错）。
+- **修空闲误判**：`supervisor-rules.js` 规则 8 不再把「读不到成员快照」（慢会话
+  `listDescendants` 超时）当成「没有下级在跑」——`members === null` 时不产出该提醒。
+  现场：17:20:47 注入「没有下级在跑」，而 upstreamquota-lead 当时正在跑（17:29 才结束），
+  指挥官据此把 t-1682 提前结算 cancelled。
+- **统一文案**：`supervisor-rules.js` / `protocol.js` / `guard.js` / `discipline.js` /
+  `config.js` 里要求执行者回报的文本全部指向 `commander_ticket_report`，并保留「没有该工具
+  就回 `STATUS:` 三行」的退化说明；README 工具表与注意力清单同步。设计与边界见
+  `docs/ticket-report-channel.md`。
+- **自审 / 独立审查修正（定稿前）**：
+  - 报告工具的 `status` 枚举去掉 `dropped`（它在登记册里映射为 `cancelled` 终态，放给执行者
+    等于允许**自取消**，与「终态只能由指挥官写」冲突）；执行者仍可写 `STATUS: dropped` 文本，
+    由指挥官决定是否用 `commander_ticket_update` 取消。
+  - **owner 名字按调用者真名修正**：E2E 发现 `bindOwnerSession` 可能把 `owner.name` 记成泛名
+    （现场 `lead`）而 sessionId 正确；回报时若名字不一致且调用者有真名，落一次 `setOwner`
+    修正（sessionId 只绑一次、泛名不采用）。
+  - **根会话解析抽成 `lib/root-session.js`**（纯函数）并补 9 条单测：1 层 / 2 层 / 冷祖先
+    `sessionParents` 兜底 / 成环 / 超深 / 断链（没有父会话但不是已知根）/ sessionId 缺失 /
+    header 抛错 → `undefined`（写路径 fail-closed）。`agent.js` 只做接线。
+  - **owner 防误绑**：未绑定、但登记册里已写具体 owner 名时，只允许同名执行者绑定并落账；
+    别的会话先报不会把任务"抢绑"到自己名下。
+  - **模型可见文案同步五态**（独立审查 M1）：`protocol.js` 的 `state-seven` / `register-report` /
+    `report-format`、`discipline.js` 的 §2.9、`guard.js` 的层级拒绝阶梯、README 的回报段落
+    全部改成「STATUS 六态；report 工具只收非终态五种；`dropped` 只写在 STATUS、由指挥官
+    结算」，不再声称 report 会映射 `dropped→cancelled`。
+  - 补**接线级测试**：`when` 门控（执行者可见 / 指挥官不可见 / 读不到放行）；
+    `send_message` 心跳真的落账（钉住 `status` 字段名，防 1.65.0 那类"字段名写错被 catch
+    吞掉"的假绿）。
+  - 报告工具返回值带 `write_protected`（写到写保护账本时与其它工单工具一致）。
+- **顺带修正派发标记文案**：建单返回与工具描述里的 `[commander:ticket=t-N]` 改为门禁实际
+  认的 `[ticket:t-N]`（`[commander:ticket=` 只用于**任务板描述**）。现场：`session-3d42f633`
+  seq 207 模型照抄这个错误标记派发，seq 209 被门禁拒绝「首行任务标记格式不对（要
+  `[ticket:t-1666]`）」，多烧了一轮。
+
+验证：
+
+- `node --test`：**1179/1179**（基线 1149 + 新增 30）。
+- 真实 Loader E2E（devkit web 沙箱，指挥者模式，真实模型），lead 自己做的一轮：
+  根会话 `request/header` 24 个工具（含 create/update/tickets，**不含** `commander_ticket_report`）；
+  派出的 `report-lead` 会话（preset commander / origin subagent）工具表 30 个、**含**
+  `commander_ticket_report`；真实调用 `{ticket:"t-1",status:"progress",summary:三行}` 成功，
+  返回 `assignment.report=progress` 与 `lastReportAt`；账本 `t-1` → `working` /
+  `owner=report-lead`（sessionId 已绑定）/ `report=progress` / `lastReportAt` 已写 /
+  `board=task-1`（投影已建）。
+- 独立验证者的一轮 E2E（另一个 web 沙箱）：小组长**两次**调用成功（`progress` 与 `ready`），
+  tool result 原文、账本 `history` 两条 `kind:"report"`、任务板投影、指挥官 24 工具表不含该
+  工具、执行者表不含 update/create、schema `additionalProperties:false`；之后指挥官按 `done`
+  结算并由独立核对小组长出 `VERDICT pass`。两轮 E2E 的构建早于「去掉 dropped」「owner
+  名字修正」「根解析断链保护」三项收紧；这三项是**语义收紧 + 纯函数重构**，不改变
+  「工具可见性 / 根会话落账 / 投影」这条 E2E 验证的接线，最终构建的枚举由单测钉住：
+  `test/ticket-report-tool.test.mjs` 断言 `status` 恰为非终态五种（progress / waiting / ready /
+  blocked / failed），`dropped` 直传 execute 必须被拒。收紧**之后未重跑真实 E2E**（时间盒内
+  的明确取舍，如实记录；若要补跑，用同一沙箱脚本即可）。
+- 反证（工具可见性）：`test/attention-surface.test.mjs` 断言执行者保留清单含该名字、指挥者
+  保留清单不含；独立验证者用插件自己的 `computeHiddenTools` 喂真实 Loader 抓到的 30 个
+  小组长工具名验证：含该条目 → 不隐藏，删掉 → 进 deny（会被 `tools.restrict` 摘掉）。
+  真实 Loader 的「删掉后重跑变 unknown tool」未做（时间盒内降级，已如实标注）。
+
 ## 1.96.4 — 2026-12-10
 
 ### 测试：补「额度按父会话分区」的跨会话用例（1.96.1 全局监听接线的回归门禁）
