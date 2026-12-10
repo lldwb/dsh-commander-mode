@@ -5,6 +5,57 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.98.0 — 2026-12-10
+
+### 新增：工作流编排接线（阶段 3）——**真实 Loader 端到端跑通**
+
+把阶段 1 的引擎接进真实运行时：按工作区持有引擎、把节点派发成**独立会话**、订阅全局
+`session/event` 做 relay、重启对账；并给出模型可见工具 `commander_workflow` 与节点交票工具
+`commander_node_report`。
+
+#### 端到端实测（devkit web 沙箱，真实会话）
+
+指挥者会话调用 `commander_workflow{verb:'plan'}` + `{verb:'start'}` 后，磁盘上得到：
+
+```
+.commander/run.json                 运行 r-20261210-065157-c4b（manual，parallel 1）
+.commander/nodes/n-1/brief.md        任务书（目标 / 验收判据 / 写作用域 / 交票格式）
+.commander/nodes/n-1/report.json     执行会话交的票（status=completed + 证据）
+```
+
+节点 `n-1` 被派发到**独立会话** `session-28ab6a2b-…`；该会话按任务书写了 `n1.txt`、自己调用
+交票工具落 `report.json`；relay 收到 `turn/end` 后按票结算为 `done`，历史两条迁移齐全
+（`dispatch` → `report:completed`）。工作区里 `n1.txt` 内容为 `ok`。
+
+#### 接线结构（含四条实测教训）
+
+- **根行 `commander-workflow`（profile 顶层）**：按工作区持有引擎（`Map<workspace, engine>`）、
+  全局 relay、启动对账、提供 `commanderWorkflow` 服务；注册 `commander_node_report`
+  （`when` = 该会话是不是正在跑节点，用进程内派发索引判定）。
+  **不注册** `commander_workflow` —— profile 顶层行注册的工具**不会**被指挥者 agent 看见
+  （同部署的 `session_lookup` 在标准模式可见、在指挥者模式不可见）。
+- **`commander_workflow` 由 `agent.js`（指挥者 preset 的模式行）注册**，且必须**并入既有
+  工单工具那一批 `definitions` 一起注册**：同一个 effect 里"之后再注册一次"（连一个极简探针）
+  **不生效**——注册调用成功、不抛错，但工具永远不出现在 agent 工具表里。
+- **`lib/attention-surface.js` 的 `COMMANDER_KEEP_TOOLS` 白名单会把不在清单里的工具静默隐藏**
+  ——这是本次最贵的坑：工具注册全对、诊断 `registered:true`、`fiber=ACTIVE`，但 agent 工具表
+  里始终没有，最后定位到这份注意力面清单。已把 `commander_workflow` 加进去。
+- **`advance`/`start` 的返回补上完整 `run`**：此前只回 `runId`，渲染摘要退化成
+  「运行中（— · — · 模式 —）」。
+
+#### 新增
+
+- `workflow-host.js`（根行）+ `lib/workflow-service.js`（引擎注册表 / 派发 / relay / 对账 /
+  真实 `sessionController` 派发通道）。
+- `workflow-orchestrator.js`（preset 子行，作用域即判据）——**当前不挂在组合里**，作为
+  备用独立入口保留并有用例覆盖（见上：在 preset 子行里注册工具未能送达指挥者）。
+- `test/workflow-service.test.mjs`（15 条）与 `test/workflow-host-wiring.test.mjs`（12 条）：
+  钉住「按工作区隔离不串台」「事件只送对应引擎」「交票只能由节点自己的会话写」
+  「派发失败要取消刚建的会话」「P0 禁区的三条结构断言」。
+
+验证：`node --test` **1312/1312**；真实 Loader E2E 见上。尚未做的：看板（阶段 2）、
+多节点并行/串行的真实 E2E（阶段 4）。
+
 ## 1.97.7 — 2026-12-10
 
 ### 修复：工具面实测暴露的 5 处引擎 API 缺口（阶段 1 收口）

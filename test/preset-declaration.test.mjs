@@ -28,6 +28,7 @@ import {
   declarePreset,
 } from '../lib/preset-declaration.js';
 import { CAPABILITY_ROWS } from '../lib/capabilities.js';
+import { MODE_ROWS } from '../lib/preset-plugins.js';
 import { apply as applyCommander, name as commanderName, packageSkillsDir } from '../preset-commander.js';
 import { apply as applyCc, name as ccName } from '../preset-cc.js';
 
@@ -106,7 +107,7 @@ test('5.0.0：声明模块注入 plugins（能力行 + 模式行 + 可选工作�
   assert.equal(definition.name, config.name);
   // plugins 不再来自 YAML，而是由 lib/preset-plugins.js 拼装：
   // 能力行（18）+ 模式行 + 可选工作流行。
-  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + 2, '行数不对');
+  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + MODE_ROWS.length, '行数不对');
   assert.deepEqual(
     definition.plugins.slice(-2).map((entry) => entry.id),
     ['commander-mode-agent', 'project-dev-workflow'],
@@ -147,7 +148,8 @@ test('7.26.0：CC 模式的声明行 —— id 正确、组合与原生模式逐
     native.record.registrations[0].plugins.map((entry) => entry.id),
     'CC 模式的能力行/模式行必须与原生模式逐行一致',
   );
-  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + 2);
+  // 不写死模式行条数：`MODE_ROWS` 是单一来源（1.98.0 加了工作流编排子行，从 2 变 3）。
+  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + MODE_ROWS.length);
 
   assert.equal(record.disposers.length, 1);
   assert.equal(record.disposers[0].label, 'preset-cc: preset commander-cc');

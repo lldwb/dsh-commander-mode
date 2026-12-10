@@ -57,7 +57,11 @@ test('3.7.0：patch 只插入声明行（配置行 + 模式声明行），能力
   // 能力行改由 lib/preset-plugins.js 从 lib/capabilities.js 拼装（单一来源）。
   // 这条断言防止有人把能力行块复制回 YAML —— 那样单一来源就又变成两份。
   // 7.26.0：第二个模式（CC 变体）加了一行模式声明行。
-  assert.deepEqual(allRowIds().sort(), ['commander-mode', 'preset-commander', 'preset-commander-cc']);
+  // 1.98.0：再加一行工作流编排 Host 行（`commander-workflow`，顶层，非 preset）。
+  assert.deepEqual(
+    allRowIds().sort(),
+    ['commander-mode', 'commander-workflow', 'preset-commander', 'preset-commander-cc'],
+  );
 });
 
 test('3.7.0：模式声明行不再写 plugins，只留声明元数据', () => {

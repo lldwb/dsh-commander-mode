@@ -65,7 +65,9 @@ test('3.7.0：YAML 里不再出现任何能力行 id（能力行只在 lib/capab
     .filter((id) => id !== undefined);
   // 5.0.0：patch 只插入两行 —— 配置行 + 唯一的模式声明行。
   // 7.26.0：新增第二个模式（CC 变体），所以是三行：配置行 + 两个模式声明行。
-  assert.deepEqual(declared.sort(), ['commander-mode', 'preset-commander', 'preset-commander-cc']);
+  // 1.98.0：新增工作流编排 Host 行（`commander-workflow`，顶层行，因为 relay 要收全局
+  //         `session/event`、引擎要跨会话持有），所以是四行。
+  assert.deepEqual(declared.sort(), ['commander-mode', 'commander-workflow', 'preset-commander', 'preset-commander-cc']);
   for (const id of allCapabilityRowIds()) {
     assert.ok(!declared.includes(id), `YAML 不应再声明能力行 ${id}`);
   }
@@ -338,7 +340,7 @@ test('specialistPresetPlugins 是完整组合：能力行 + 执行者注意力�
   // specialist preset 是完整组合，不是叠加层。漏一行 = 子代理少一项能力，
   // 而人设行必须在最后 —— 它是 `./specialist` 出口的 Loader 行，name 写错就 import 失败。
   const plugins = specialistPresetPlugins({ personaSectionName: 'dsh-commander-mode/specialist', persona: '你是审查者。' });
-  assert.equal(plugins.length, CAPABILITY_ROWS.length + 2);
+  assert.equal(plugins.length, CAPABILITY_ROWS.length + MODE_ROWS.length);
   assert.deepEqual(plugins.slice(0, -2), CAPABILITY_ROWS.map((row) => toEntry(row)));
   assert.deepEqual(plugins.at(-2), { id: 'executor-attention', name: 'dsh-commander-mode/executor' });
   assert.deepEqual(plugins.at(-1), {
@@ -373,7 +375,7 @@ test('specialistPresetPlugins 每次返回独立的数组与对象', () => {
   first.push({ id: 'junk', name: 'junk' });
 
   const second = specialistPresetPlugins({ personaSectionName: 'x', persona: 'a' });
-  assert.equal(second.length, CAPABILITY_ROWS.length + 2);
+  assert.equal(second.length, CAPABILITY_ROWS.length + MODE_ROWS.length);
   assert.equal(second[0].config.maxBytes, 65536);
   assert.equal(second.at(-1).config.persona, 'a');
 });

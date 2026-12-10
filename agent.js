@@ -163,6 +163,7 @@ import {
   withTimeout,
 } from './lib/with-timeout.js';
 import { buildTicketTools, ticketReportTool } from './lib/ticket-tools.js';
+import { createWorkflowTool } from './lib/workflow-tool.js';
 import { resolveRootSessionId } from './lib/root-session.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
@@ -3519,12 +3520,41 @@ export function apply(ctx) {
       try {
         toolCtx.effect(() => {
           const disposers = [];
-          const definitions = buildTicketTools({ getLedger, getOptions: readOptions, getTeamBridge: () => teamBridge });
+          const definitions = [
+            // 工单工具（既有）
+            ...buildTicketTools({ getLedger, getOptions: readOptions, getTeamBridge: () => teamBridge }),
+            // 1.98.0 工作流编排工具。
+            //
+            // 为什么**并进这个数组**而不是在 effect 里再调一次 tools.register：
+            // 2026-12-10 E2E 实测，同一个 effect 里「第二批」注册（连一个极简探针）**不生效**
+            // ——工具永远不出现在 agent 工具表里，而第一批（本数组）全部正常。
+            // 也就是说可用的注册路径是"随这批一起注册"，不是"之后再注册一次"。
+            // 引擎由根行（workflow-host）通过 commanderWorkflow 服务提供。
+            createWorkflowTool({
+              getEngine: (agent) => {
+                const service = typeof toolCtx.get === 'function' ? toolCtx.get('commanderWorkflow') : undefined;
+                if (service === undefined || service === null) {
+                  throw new Error(
+                    '工作流服务没有就绪（commander-workflow 行未激活或加载失败）：编排能力暂时不可用。'
+                      + '请联系用户检查「设置 → 插件」里 commander-workflow 这一行。',
+                  );
+                }
+                return service.engineForAgent(agent);
+              },
+            }),
+          ];
           for (const definition of definitions) {
             try {
-              disposers.push(toolCtx.tools.register(definition));
+              // 编排工具只给指挥者本人（小组长不该自己开工作流）；工单工具保持原样不带 when。
+              const isWorkflowTool = definition.name === 'commander_workflow';
+              disposers.push(toolCtx.tools.register(
+                definition,
+                isWorkflowTool
+                  ? { when: ({ agent } = {}) => (agent === undefined ? false : isDelegatedAgent(agent) !== true) }
+                  : undefined,
+              ));
             } catch (error) {
-              toolCtx.logger?.warn?.('commander-mode: 注册工单工具 %s 失败：%o', definition.name, error);
+              toolCtx.logger?.warn?.('commander-mode: 注册工具 %s 失败：%o', definition.name, error);
             }
           }
           // 1.97.0：**执行者窄回报通道**（`commander_ticket_report`）。
@@ -3545,6 +3575,7 @@ export function apply(ctx) {
           } catch (error) {
             toolCtx.logger?.warn?.('commander-mode: 注册 commander_ticket_report 失败：%o', error);
           }
+
           return () => {
             for (const dispose of disposers.splice(0).reverse()) {
               try {
@@ -3556,6 +3587,7 @@ export function apply(ctx) {
           };
         }, 'commander-mode: ticket tools');
         toolCtx.logger?.info?.('commander-mode: 工单工具已注册（commander_ticket_create/update/list + 执行者窄回报 commander_ticket_report）');
+
       } catch (error) {
         ctx.logger?.warn?.('commander-mode: 工单工具接线失败，本会话没有工单通道：%o', error);
       }
