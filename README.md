@@ -25,7 +25,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 ## 加载方式
 
-加载方式：按需（挂载点：声明「指挥者模式」agent preset——3 个任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets`）、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
+加载方式：按需（挂载点：声明「指挥者模式」agent preset——4 个任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets` + 执行者窄回报 `commander_ticket_report`）、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁，未选中该模式时不加载这些工具）
 
 > 加载方式是 DSH 插件开发的必答项（工作区约定 §10.0）：按需的必须有入口与退路，
 > 常驻的必须写理由。这条标记行供人工审阅与将来做门禁。
@@ -70,13 +70,13 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 2. **出现分歧或不确定时**——小组长之间结论冲突、需求有歧义、必须做取舍、
    要动高风险的东西、小组长报回 BLOCKER，都交回用户选。
 
-**验收交给独立核对小组长（1.96.0）**：指挥官自己没有核验工具（Office 解包 / `pdf_inspect` /
+**验收交给独立核对小组长**：指挥官自己没有核验工具（Office 解包 / `pdf_inspect` /
 `git_status` / 跑测试都被执行边界拦着），所以 `done` 前必须由**专职核对小组长**（建议名字
 `verifier`，整会话复用、批量核对）给出逐单结论 `VERDICT t-N: pass|fail — 证据：<命令/文件/行号>`，
 并把它记成 `evidence` 里 `kind: "review"`、`ref` 非空、`summary` 含该 VERDICT 的一条；
-**没有核对 VERDICT 的工单结算会被门禁拒绝**。核对者只核对、不改产物；fail 返工给原执行者。
+**没有核对 VERDICT 的工单结算会被门禁拒绝**。核对者只核对、不改产物；`fail` 的任务退回原执行者重做。
 
-**问用户前先排查（1.96.0）**：只有指挥官能问用户——执行者调用 `ask_user_question` 会被运行时
+**问用户前先排查**：只有指挥官能问用户——执行者调用 `ask_user_question` 会被运行时
 直接拒绝（`DELEGATED_CALLER`），必须把歧义与证据报给指挥官。指挥官问之前，本回合至少要有
 **2 次工具结果**（门禁硬性检查），并写清「已确认 / 已尝试 / 为什么必须由用户决定」；
 选库、命名、目录结构、先做哪一半这类**设计选择不许问**，只有用户偏好/取舍、授权与风险、
@@ -277,7 +277,7 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 | 3 | 禁止轮询（`evaluatePollingGuard`） | 同一回合内反复读状态：`list_agents` / `team_task_list` / `team_task_get` / `commander_tickets` 累计超过 4 次即拒绝 | 无开关 |
 | 4 | 派发通道硬门禁（`evaluateCommanderChannels`） | 指挥者调用 `workflow`、专家模板里的 `subagent_<id>`（一次性专家）、`commander_worker_*` 前缀 | 无开关（`delegationHierarchy: false` 也拦） |
 | 5 | 任务板写入（`evaluateBoardWrite`） | 指挥者调 `team_task_update` 的 `claim` / `release` / `complete` / `reopen` / `set_dependencies`（`reassign` / `edit` / `delete` 仍由指挥官做） | `delegationHierarchy` |
-| 6 | 工单推进状态（`evaluateTicketWrite`） | 指挥者用 `commander_ticket_update` 报 `progress` / `waiting` / `ready` / `blocked` / `failed`（`done` / `cancelled` 仍是指挥官的验收动作） | `delegationHierarchy` |
+| 6 | 工单推进状态（`evaluateTicketWrite`） | 指挥者用 `commander_ticket_update` 报 `progress` / `waiting` / `ready` / `blocked` / `failed`（`done` / `cancelled` 仍是指挥官的验收动作）；执行者的正常进度走 `commander_ticket_report`（同一投影路径，只对 delegated 可见） | `delegationHierarchy` |
 | 7 | 结算门禁（`evaluateTicketSettle`） | 工单 `done` 时小组长子树里还有 `running` | 无开关 |
 | 8 | 派发门禁（`evaluateDispatchGate`） | 没有计划授权 / 不带工单 / 工单不属于本会话或建立在旧授权下 / Team 通道缺任务板投影 | `requireMandate` / `requireTicket` / `requireTeamTask` / `requireTeamTaskMarker` |
 | 9 | 重复建小组长（`evaluateDuplicateLead`） | `subagent` 的定位与已知小组长定位最长公共子串 ≥ 4 字（同功能的活应 `send_message` 复用，inactive 也能冷恢复） | 无单独开关 |
@@ -329,8 +329,10 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 - **小组长 / 子智能体（delegated）**：`attention.leanDelegated`（默认开）。使用**执行者保留
   清单**：读写/命令/job/Office/git/annex/情境工具包（ssh/浏览器/桌面/安卓/视频，skill 门控）/
   动态 `subagent_<id>` / devkit / 任务板都保留；只摘掉纯指挥向的 `session_*`、`schedule_*`、
-  goal、ralph、`preset_audit`、`orphan_recovery_*`、`wait_agent`、`commander_ticket_*`、
-  `ask_user_question` 等。**执行者不叠加 `blockedTools`**（那是"指挥官不许执行"的边界）。
+  goal、ralph、`preset_audit`、`orphan_recovery_*`、`wait_agent`、
+  `commander_ticket_create` / `commander_ticket_update` / `commander_tickets`（**保留
+  `commander_ticket_report`** 作为执行者的窄回报通道）、`ask_user_question` 等。**执行者不叠加
+  `blockedTools`**（那是"指挥官不许执行"的边界）。
 - L2 专家 preset 里由轻量行 `dsh-commander-mode/executor` 承载同一套限制（专家 preset 不挂
   模式行，原先覆盖不到）。
 
@@ -546,16 +548,23 @@ attention 摘要里，等用户确认。
 
 ## 任务工具与计划授权
 
-把"派活"从一段文本变成**有状态、可审计、可恢复**的任务。三个工具：
+把"派活"从一段文本变成**有状态、可审计、可恢复**的任务。四个工具（3 个指挥者 + 1 个执行者窄回报）：
 
 | 工具 | 用途 | 关键参数 |
 |---|---|---|
 | `commander_ticket_create` | 建任务 | `title`（必填）、`objective`、`acceptance`（**必填**，字符串数组 ≥1）、`scope`（**必填**，写作用域数组 ≥1）、`deps`、`priority` |
 | `commander_ticket_update` | 改状态 / 结算 / 改描述 | `ticket`（必填）、`status`（六态 + `done` / `cancelled`）、`summary`、`question`、`reason`、`evidence[]`、`next_action`、`acceptance_results[]`、`confirmed_by_user`、描述字段 |
+| `commander_ticket_report` | 执行者窄回报（只对小组长 / 子智能体可见） | `ticket`（必填）、`status`（**非终态五种**：progress / waiting / ready / blocked / failed，不含 `done` / `cancelled` / `dropped`）、`summary`、`question`、`next_action`；不能改描述 / 证据 / owner / 结算 |
 | `commander_tickets` | 只读查看登记册 | 返回当前会话的任务视图（状态 / owner / 下一步 / 证据 / attention / legacy 标记）、授权与迁移信息；`include_ended` 可含已结束 |
 
 刚建任务的返回里 `note` 会明确写「下一步必须派活」，因为**建单不等于派活**；
 同目标的未结束任务会以 `duplicate_of` 提示（优先改派/推进已有任务，而不是并行开新的一份）。
+
+**执行者回报通道**：`commander_ticket_report` 只接受**非终态五种**（`done` / `cancelled` /
+`dropped` 会改变任务终态，只能由指挥官结算），也不接受证据 / 描述字段（schema 层就没有这些
+参数）。它把回报写进**指挥者会话**的登记册（插件从子会话沿 `parentSession` 上溯到根），并
+同步任务板投影；`lastReportAt` 随之更新，监督器不再误报"尚未回报"。没有该工具的部署（如 CC
+变体）退化为回消息写 `STATUS:` 三行——`send_message` 本身也会被插件自动记一次 progress。
 
 **闭环**：
 
@@ -566,8 +575,10 @@ attention 摘要里，等用户确认。
    **建单后必须在同一回合内完成派活**（`team_task_update action:"reassign"` + `send_message`，
    prompt 首行写 `[ticket:t-N]`）；做不到就在回复里说明为什么先不派。
 3. **回报必须结构化**：执行者（小组长）最终答复最后一行写
-   `STATUS: progress|waiting|ready|blocked|failed|dropped`，并用 `commander_ticket_update`
-   回报推进状态（可同时带 `evidence` 与 `next_action`）；指挥官只核对、验收后才 `done` / `cancelled`。
+   `STATUS: progress|waiting|ready|blocked|failed|dropped`，并用 `commander_ticket_report`
+   回报推进状态（该工具只收**非终态五种**；`dropped` 只写在 STATUS 行、由指挥官决定是否取消；
+   没有该工具就回 `STATUS:` 文本；`send_message` 也会被自动记一次 progress）；
+   指挥官只核对、验收后才 `done` / `cancelled`。
 4. **Team 通道**可另带 `[task:task-N]` marker（`requireTeamTaskMarker` 默认关，
    投影已由插件自动建立，强制模型复述 task id 只会增加一轮重试）。
 
@@ -585,8 +596,8 @@ attention 摘要里，等用户确认。
 - **自动绑定 owner**：`subagent` 成功后插件把投影任务 `reassign` 给该队友。
 - **写作用域清洗**：任务的 `writeScopes` 经清洗后才进板上 `writeScopes`——只接受工作区相对
   路径，绝对路径 / 空段 / `.` / `..` 段丢弃（运行时会拒绝这些值并抛 `TEAM_INVALID_WRITE_SCOPE`）。
-- **对照**：登记册与板不一致时以板为权威回写并记 drift；任务的进度用
-  `commander_ticket_update` 改，直接改投影任务会被下次同步覆盖。
+- **对照**：登记册与板不一致时以板为权威回写并记 drift；任务的进度由执行者用
+  `commander_ticket_report` 写、指挥者只写终态与描述，直接改投影任务会被下次同步覆盖。
 - **降级**：没有 `agentTeams` 服务 / 当前 agent 不是 Team 成员 / 方法缺失 → 全部 no-op，
   登记册、门禁、派发照常工作。
 
@@ -935,7 +946,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `blockedTools` | 56 项（见「执行边界」） | 指挥者不许自己调用的工具；传 `[]` 可只留协议约束。别把唯一的派发通道一起禁掉（禁掉也不会死锁，执行边界会放行你自己动手） |
 | `attention` | `{ leanTools: true, leanPrompt: true, leanDelegated: true, keepTools: [], hideTools: [] }` | 三层注意力面：根会话用指挥者保留清单、小组长/子智能体用执行者保留清单；devkit 约定换精简备忘；Office section 只从根会话摘；被隐藏工具的 guidance 摘除。`leanDelegated: false` 只恢复执行者完整工具集与约定 |
 | `registerSkill` | `true` | 是否把长文协议注册成 `commander-mode` skill |
-| `ledger` | `true` | 任务登记册（`commander_ticket_*` + 登记册上下文 + 计划授权门禁）；关掉退化为"只有协议" |
+| `ledger` | `true` | 任务登记册（`commander_ticket_create` / `commander_ticket_report` / `commander_ticket_update` / `commander_tickets` + 登记册上下文 + 计划授权门禁）；关掉退化为"只有协议" |
 | `stateDir` | `''` | 账本位置；空 = `<DSH_HOME>/commander/<profile>.json`。相对路径以 `DSH_HOME` 为基准 |
 | `requireMandate` | `true` | 派发新工作前必须有用户确认的计划授权（`commander-plan`） |
 | `requireTicket` | `true` | 每次派发必须带任务（Team 的 `[ticket:t-N]` / 小组长的 `ticket` 参数） |
