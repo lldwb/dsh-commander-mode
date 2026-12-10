@@ -106,6 +106,7 @@ import {
   agentToolNames,
   evaluateBoardWrite,
   evaluateAskAfterInvestigation,
+  evaluateOneQuestionAtATime,
   evaluateCcDelegation,
   evaluateCcExecution,
   evaluateCommanderChannels,
@@ -3415,6 +3416,18 @@ export function apply(ctx) {
         if (askDecision !== undefined) {
           ctx.logger?.info?.('commander-mode: 拒绝未排查就问用户');
           return askDecision;
+        }
+        // 1.99.17：**一次只问一个问题**（`questions` 只放 1 个）。用户反馈一次抛多个问题会漏答、
+        // 答错，方向修正成本更高；默认开，`oneQuestionAtATime: false` 可关（逃生阀）。
+        const oneQuestionDecision = evaluateOneQuestionAtATime({
+          agent: exec?.agent,
+          name: toolName,
+          args: exec?.arguments,
+          enabled: readOptions().oneQuestionAtATime,
+        });
+        if (oneQuestionDecision !== undefined) {
+          ctx.logger?.info?.('commander-mode: 拒绝一次问多个问题（一次只问一个）');
+          return oneQuestionDecision;
         }
       }
 

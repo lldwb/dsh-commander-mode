@@ -142,10 +142,10 @@ test('紧凑版把"必须问用户"的七个触发条件都写进去了', () => 
     ESCALATION_TRIGGERS.map((trigger) => trigger.id),
     ['plan', 'conflict', 'ambiguity', 'leader-ambiguity', 'tradeoff', 'risk', 'blocker'],
   );
-  // 歧义链路三要点：只报指挥官、指挥官汇总后一次性问、答复回给小组长。
+  // 歧义链路三要点：只报指挥官、按优先级一次只问一个问题、答复回给小组长。
   const leaderAmbiguity = ESCALATION_TRIGGERS.find((trigger) => trigger.id === 'leader-ambiguity');
   assert.ok(leaderAmbiguity, '缺少「小组长上报歧义」这条触发条件');
-  for (const phrase of ['只报给你', '一次性', '小组长']) {
+  for (const phrase of ['只报给你', '一次只问一个', '小组长']) {
     assert.ok(leaderAmbiguity.detail.includes(phrase), `歧义链路缺少：${phrase}`);
   }
   for (const trigger of ESCALATION_TRIGGERS) {

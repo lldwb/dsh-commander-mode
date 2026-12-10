@@ -87,9 +87,9 @@ test('九条规则各自覆盖用户 2026-11-11 / 2026-11-14 的一条要求（�
   assert.match(byId.get('continuous-intake').detail, /不要推翻已有排期/u);
   assert.match(byId.get('continuous-intake').detail, /排期变化/u);
 
-  // 规则 1：歧义链路——小组长报指挥官、指挥官汇总后一次性问用户。
+  // 规则 1：歧义链路——小组长报指挥官、指挥官汇总后按优先级一次只问一个。
   assert.match(byId.get('ambiguity-chain').detail, /只报给你/u);
-  assert.match(byId.get('ambiguity-chain').detail, /一次性/u);
+  assert.match(byId.get('ambiguity-chain').detail, /一次只问一个/u);
 
   // 规则 4：只有小组长能改进度与排期，指挥官只建任务 / reassign / 读板。
   for (const action of ['claim', 'release', 'complete', 'reopen', 'set_dependencies']) {

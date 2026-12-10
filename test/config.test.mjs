@@ -314,6 +314,8 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
   assert.deepEqual(resolveConfig({}), {
     options: {
       confirmPlan: true,
+      // 1.99.17：一次只问一个问题的硬门禁（默认开）。
+      oneQuestionAtATime: true,
       escalateOnConflict: true,
       registerSkill: true,
       // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
@@ -425,6 +427,7 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
   // truthy 对象会被当成配置值：布尔开关永远为 true，数字字段变成 NaN。
   const { options, warnings } = resolveConfig({
     confirmPlan: { get: () => false },
+    oneQuestionAtATime: { get: () => false },
     escalateOnConflict: { get: () => false },
     registerSkill: { get: () => false },
     taskAdvisor: {
@@ -444,6 +447,8 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
   });
   assert.deepEqual(options, {
     confirmPlan: false,
+    // 1.99.17：一次只问一个问题的硬门禁（ref 也要解引用）。
+    oneQuestionAtATime: false,
     escalateOnConflict: false,
     registerSkill: false,
     taskAdvisor: {
@@ -765,7 +770,7 @@ test('3.1.0 禁止等待：配置里不存在 maxWaitMs（不设开关）', () =
   assert.ok(warnings.some((line) => line.includes('maxWaitMs')), '旧配置键应被报成未知键');
 });
 
-test('3.1.0 / 7.0.1：resolveConfig 恰好输出 28 个键（1.94.0 起 attention 增 leanDelegated），且等待/Worker 读取器已删除', () => {
+test('3.1.0 / 7.0.1：resolveConfig 恰好输出 31 个键（1.94.0 起 attention 增 leanDelegated），且等待/Worker 读取器已删除', () => {
   // 21 = 3.0.0 的 27 个加载期键去掉 maxWaitMs（specialists 本来就不进 options），
   // 7.0.1 再去掉 5 个 Worker 键（workerSessions / workRoot / maxWorkers /
   // prepareCommand / workerPermission —— 实现已删除，schema 保留仅为兼容旧配置）。
@@ -778,7 +783,8 @@ test('3.1.0 / 7.0.1：resolveConfig 恰好输出 28 个键（1.94.0 起 attentio
   // 1.99.4：新增 relaxListAgents（list_agents 的实验放宽开关）→ 28。
   // 1.99.6：新增 countQuotaOnAllow（放行即记账，默认关）→ 29。
   // 1.99.11：新增 degenerationGuard（此前 schema 有、options 漏读，看门狗从没启用）→ 30。
-  assert.equal(Object.keys(options).length, 30);
+  // 1.99.17：新增 oneQuestionAtATime（一次只问一个问题门禁，默认开）→ 31。
+  assert.equal(Object.keys(options).length, 31);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');

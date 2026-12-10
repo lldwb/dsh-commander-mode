@@ -283,10 +283,24 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 | 9 | 重复建小组长（`evaluateDuplicateLead`） | `subagent` 的定位与已知小组长定位最长公共子串 ≥ 4 字（同功能的活应 `send_message` 复用，inactive 也能冷恢复） | 无单独开关 |
 | 10 | CC 委派门禁（`evaluateCcDelegation`） | **只拦子级**：CC 模式下小组长调用 `subagent` / `subagent_fork` / `workflow` / 专家模板里的 `subagent_<id>` | 仅 CC 模式，无开关 |
 | 11 | CC 执行归属（`evaluateCcExecution`） | CC 模式下小组长的 `write` / `edit` / `apply_patch`；`read` / `grep` / `glob` / `pwsh`（只读命令、跑测试、看 diff）**仍放行** | 仅 CC 模式，无开关 |
+| 12 | 一次只问一个问题（`evaluateOneQuestionAtATime`） | 指挥者调 `ask_user_question` 时 `questions` 数组 ≥ 2 个 | `oneQuestionAtATime`（默认开） |
 
 `delegationHierarchy: false` 只关闭第 5、6 两条（回到"只靠协议"），**放不开**第 4 条。
 第 1 条另有一条逃生门：如果真的一件可用派发工具都没有（连 `subagent` / `subagent_fork` /
 `send_message` 都被禁），执行边界会放行你自己动手，避免"既不能动手也不能派活"的死锁。
+
+### 面向用户的沟通
+
+每轮注入的协议带三条固定规则：
+
+- **动手前先复述对齐**：收到实质性新需求（不是追问/确认/纯执行）时，第一段固定三行
+  「我理解的目标 / 要解决的问题 / 明确不做的」，复述完再规划、派活。
+- **一次只问一个问题**：澄清一律用 `ask_user_question`，`questions` **只放 1 个**；多个疑点先问
+  最影响方向的那个。`questions` ≥ 2 会被门禁 `evaluateOneQuestionAtATime` 直接拒绝（默认开，
+  `oneQuestionAtATime: false` 可关），拒因会点明问题数并给出「先问第 1 个 / 合并成一个决策」的出路。
+- **说人话，并写清需要你拍板什么**：面向用户的汇报固定三段——**进展**（一句人话，不写实现黑话；
+  工具名与日志原文只放"证据"）→ **需要你拍板**（最多 1 项，2–3 个选项 + 推荐；没有写"不需要"）
+  → **不需要你做什么**（可选）。
 
 ### 执行边界：什么算「执行操作」
 
