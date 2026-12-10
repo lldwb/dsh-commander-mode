@@ -147,6 +147,8 @@ import { delegationVariantOf } from './lib/mode-variant.js';
 import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
 import {
   createBranchRegistry,
+  estimateSubtreeSize,
+  LIST_AGENTS_NODE_BUDGET,
   evaluateBranchLimit,
   evaluateBranchLimitUnavailable,
   evaluateOverLimitMessage,
@@ -666,6 +668,51 @@ export function apply(ctx) {
   };
 
   /**
+   * 只读**直属下级**目录（1.99.4）：一次 `observeSession(root)`，不递归。
+   *
+   * `subagents.listDescendants()` 会对树里**每个节点**各做一次 `observeSession`；
+   * 而快照只需要 L1 小组长，所以大树场景改走这条：**只读根会话一次**，
+   * 取 `projections.values.subagentCatalog`（与运行时 `listChildren()` 同源）。
+   *
+   * 读不到时返回 `undefined`（调用方按"未知"处理，不当作"没有下级"）。
+   *
+   * @param {string} sessionId - 父会话 id。
+   * @returns {Promise<object[] | undefined>} 直属下级行（形状与 `listDescendants` 的 child 行兼容）。
+   */
+  const readDirectChildrenCatalog = async (sessionId) => {
+    const query = getService('sessionQuery');
+    if (query === undefined || typeof query.observeSession !== 'function') return undefined;
+    let observation;
+    try {
+      observation = await query.observeSession(sessionId);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 读取直属下级目录失败（按未知处理）：%o', error);
+      return undefined;
+    }
+    try {
+      const entries = observation?.projections?.values?.subagentCatalog;
+      if (!Array.isArray(entries)) return undefined;
+      // 归一成与 `listDescendants()` 一致的行形状，好让下游（成员映射 / 可续做分组）不用分支。
+      return entries
+        .filter((row) => row !== null && typeof row === 'object')
+        .map((row) => ({
+          id: typeof row.sessionId === 'string' ? row.sessionId : row.id,
+          kind: 'child',
+          parentId: sessionId,
+          depth: 1,
+          path: typeof row.name === 'string' ? row.name : undefined,
+          activity: row.status === 'running' ? 'running' : 'inactive',
+        }));
+    } finally {
+      try {
+        observation?.[Symbol.dispose]?.();
+      } catch {
+        // 观测释放失败不影响快照。
+      }
+    }
+  };
+
+  /**
    * 异步刷新某个指挥者的团队成员快照。
    *
    * @param {object} agent - 指挥者 agent。
@@ -679,7 +726,21 @@ export function apply(ctx) {
     if (sessionId === undefined) return;
     refreshingTeams.add(agent);
     try {
-      const rows = await subagents.listDescendants(sessionId);
+      // 1.99.4：**超大树的快照不要走全树遍历**。
+      //
+      // 这个修复和 `list_agents` 是同一个病根：`listDescendants` 逐节点 `observeSession`，
+      // 325 个节点时 p50 518 秒。它是后台刷新（不阻塞回合），但每 15 秒重复一次同样昂贵，
+      // 而且会把 `refreshingTeams` 占住——用户真正需要快照时反而拿不到新的。
+      //
+      // 超预算时降级为「只读直属下级」：`sessionQuery.observeSession(root)` **只读一次**，
+      // 拿到的 `subagentCatalog` 恰好就是 L1 小组长（快照本来就只展示这一层）。
+      const estimate = estimateSubtreeSize(branchRegistry, sessionId);
+      let rows;
+      if (estimate.total > LIST_AGENTS_NODE_BUDGET) {
+        rows = await readDirectChildrenCatalog(sessionId);
+      } else {
+        rows = await subagents.listDescendants(sessionId);
+      }
       const members = (Array.isArray(rows) ? rows : [])
         .filter((row) => row !== null && typeof row === 'object' && row.kind === 'child')
         .map((row) => ({
@@ -3217,13 +3278,61 @@ export function apply(ctx) {
       // - `commander_tickets` 给出每张单的 owner / 状态 / alive；
       // - Resume Brief 会点名失联 owner；
       // - `send_message` 本身就是投递（成功即说明那个小组长可达）。
+      //
+      // ## 1.99.4：从「无条件拒绝」改为「**按估算规模**放行」
+      //
+      // 背景：1.96.1 起已用累计额度硬门禁限制新建（`maxTeammates` / `maxFanoutPerLead`，
+      // 默认 8 / 4 → 默认树 ≤ 1 + 8 + 32 = 41 个节点）。但**上限生效 ≠ 这条拦截可以去掉**：
+      //
+      // 1. **历史大树不会缩**：额度是累计口径（只增不减），升级前建过的 325 个永远在树里；
+      // 2. **用户可以调大上限**（0–64 / 0–64），调到 64/64 时理论树 4161 个节点；
+      // 3. 代价模型是「**每个节点各读一次会话**」（`listDescendants` → 逐节点
+      //    `observeSession`），冷子会话要重放日志——单节点成本与规模无关。
+      //
+      // 所以判据换成**估算节点数**（`estimateSubtreeSize`，纯内存 Map 查找、零 IO）：
+      // 预算内（默认 40）放行，超预算仍走缓存快照。这样默认配置下的正常会话恢复使用
+      // `list_agents` 的能力，而历史 325 的会话与"调大上限"的会话仍被挡住。
       if (toolName === 'list_agents' && !isDelegatedAgent(exec?.agent)) {
-        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 list_agents（遍历整棵子代理树，实测 p50 518 秒）；改为附上小组长快照');
+        // 门禁自己绝不能把工具打挂：估算失败时按"超预算"处理（保守拒绝 + 快照），
+        // 而不是把异常抛进工具结果（那会变成 `Error: Cannot read properties of ...`）。
+        let estimate = { total: Number.POSITIVE_INFINITY, direct: 0, byLead: [] };
+        try {
+          estimate = estimateSubtreeSize(branchRegistry, sessionIdOf(exec?.agent) ?? '');
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 估算子树规模失败（按超预算处理）：%o', error);
+        }
+        // 1.99.4：**默认关**（relaxListAgents）。真机验证发现指挥者模式下放行会抛
+        // `Cannot read properties of undefined (reading 'kind')`（标准模式正常），
+        // 说明这条工具在指挥者环境里还有一处未定位缺陷——旧硬拦把它掩盖了。
+        // 修掉那个缺陷前保持现状：能力不退化（快照 + 登记册照常可用）。
+        const relaxed = readOptions()?.relaxListAgents === true;
+        if (relaxed && estimate.total <= LIST_AGENTS_NODE_BUDGET) {
+          ctx.logger?.info?.(
+            'commander-mode: 放行 list_agents（估算后代 %d 个 ≤ 预算 %d）',
+            estimate.total,
+            LIST_AGENTS_NODE_BUDGET,
+          );
+          return undefined;
+        }
+        // 两种情形给两套文案：开关关着时不该拿"预算"说事（用户会看不懂
+        // 「0 个也超预算？」），只讲代价与替代路径。
+        const overBudget = estimate.total > LIST_AGENTS_NODE_BUDGET;
+        ctx.logger?.info?.(
+          'commander-mode: 拒绝指挥者的 list_agents（估算后代 %d 个，预算 %d，开关=%s）',
+          estimate.total,
+          LIST_AGENTS_NODE_BUDGET,
+          relaxed ? '开' : '关',
+        );
         return {
           kind: 'deny',
           reason: [
-            '**不要用 `list_agents`**：它要遍历整棵子代理树，大会话上 **p50 518 秒**、',
-            '而且子代理越多越慢（本会话建过 325 个）——跑的时候你的回合发不出任何东西。',
+            overBudget
+              ? `**这次不要用 \`list_agents\`**：本会话的后代估算有 **${estimate.total} 个**`
+                + `（预算 ${LIST_AGENTS_NODE_BUDGET}），而它要对**每个节点**各读一次会话日志`
+                + '（冷子会话要重放日志），大会话上实测 **p50 518 秒**——跑的时候你的回合发不出任何东西。'
+              : '**不要用 `list_agents`**：它要遍历整棵子代理树，'
+                + '而它要对**每个节点**各读一次会话日志（冷子会话要重放日志），'
+                + '大会话上实测 **p50 518 秒**、子代理越多越慢——跑的时候你的回合发不出任何东西。',
             '',
             '### 你要的信息在这里（缓存快照，毫秒级）',
             renderLeadSnapshot(exec?.agent),

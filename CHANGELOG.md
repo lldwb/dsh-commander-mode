@@ -5,6 +5,43 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.99.4 — 2026-12-10
+
+### `list_agents` 拦截重新评估：按规模放宽（默认关），`session_resume_subagents` 保持硬拦
+
+用户问：分支上限生效后，1.80.0/1.73.0 的无条件硬拦还需不需要、能放宽多少。结论基于
+**读运行时源码 + 真机 A/B**，完整评估见 `docs/list-agents-policy.md`。
+
+**代价模型**（读 `app.asar` 确认）：`list_agents` → `subagents.listDescendants` →
+**每个节点各一次** `sessionQuery.observeSession`（冷会话要重放日志）。所以代价 ≈
+Σ(节点读取成本)——这既解释了 325 节点时 p50 518 秒，也说明"上限生效"不能直接解禁：
+
+- **历史大树不缩**（额度累计、只增不减）；
+- **用户可把上限调到 64/64**（理论 4161 节点）；
+- **单节点成本与节点数无关**。
+
+**改动**：
+- 判据从"无条件拒绝"改为**零 IO 的规模估算**：`createdCount(root) + Σ createdCount(下级)`，
+  全部是 Map 查找，不遍历树。≤ 40（默认 8×4 的树正好 40）放行，超预算仍拒绝并附快照。
+- 新增 `lib/branch-limits.js` 的 `estimateSubtreeSize()` / `LIST_AGENTS_NODE_BUDGET` / 注册表 `createdIds()`。
+- **后台快照刷新也受同一预算保护**：`refreshTeamMembers` 每 15 秒的全树遍历，超预算时降级为
+  **单次** `observeSession(root)`（`readDirectChildrenCatalog`）——快照本来只显示 L1 小组长。
+
+**为什么默认关**（新增 `relaxListAgents: false`，**故意不 volatile**）：真机 A/B 发现一个
+被旧硬拦掩盖的缺陷——放行后 `list_agents` 在**指挥者模式**抛
+`Cannot read properties of undefined (reading 'kind')`，而**标准模式同一调用正常**。
+竖着的拒绝反而比一条报错的工具结果好（模型会重试、会困惑），所以放宽先挂开关、
+默认行为与 1.99.3 完全一致；缺陷定位后再翻默认值。
+
+**保留不动**：`session_resume_subagents`（不止遍历，还会恢复 agent，p50 530s / max 1279s）、
+`wait_agent` 整链硬禁、`team_task_update reassign`、反轮询规则、缓存快照。
+
+**顺带修一处文档漂移**：`lib/branch-limits.js` 与 `lib/config.js` 的注释写「1.92.0 起默认 8 → 16」，
+而代码与测试一直是 **8**。已按实际值修正注释（§14.1 同一事实多处副本必漂移）。
+
+验证：`node --test` **1343/1343**（新增 8 条，含"估算器零 IO"与两条防回退接线断言）；
+真机 A/B：开关关 = 拒绝 + 快照（与 1.99.3 一致），`session_resume_subagents` 始终拒绝。
+
 ## 1.99.3 — 2026-12-10
 
 ### 把这一轮的经验教训做成门禁；修 `status` 的返回值漂移
