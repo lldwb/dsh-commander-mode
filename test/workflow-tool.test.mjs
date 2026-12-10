@@ -20,7 +20,9 @@ import test from 'node:test';
 
 import {
   LIMITS,
+  RUN_FILE,
   RUN_MODE,
+  WORKFLOW_DIR,
   WORKFLOW_VERBS,
 } from '../lib/workflow-contract.js';
 import { TOOL_NAME, createWorkflowTool } from '../lib/workflow-tool.js';
@@ -291,6 +293,9 @@ test('description：覆盖全部 9 个动词，并写明「完成判据看交票
   assert.ok(tool.description.includes(String(LIMITS.DEFAULT_PARALLEL)));
   assert.ok(tool.description.includes(String(LIMITS.MAX_PARALLEL)));
   assert.ok(tool.description.includes(String(LIMITS.MAX_NODES)));
+  // plan 是合并语义：必须提醒把已开始的旧节点一起列回去，否则模型会以为 plan 一下就能重来。
+  assert.ok(tool.description.includes('旧节点'));
+  assert.ok(tool.description.includes(`${WORKFLOW_DIR}/${RUN_FILE}`));
   assert.equal(tool.description.includes('undefined'), false);
 });
 
@@ -687,6 +692,42 @@ test('render(status 空闲)：run 为 null 时给 plan 指引，不输出「共 
   assert.match(text, /下一步：verb=plan/);
 });
 
+test('render(status 完成 / 取消)：给的是真实可行的重做路径（plan 是合并语义，没有重置动词）', () => {
+  const tool = createWorkflowTool({ getEngine: () => ({}) });
+
+  const doneValue = {
+    run: runView({ nodes: [{ id: 'n-1', state: 'done' }] }),
+    summary: makeSummary({ total: 1, done: 1, percent: 100 }),
+    status: 'done',
+    action: { action: 'finish', nodeIds: [], reason: '全部节点已结束' },
+    warnings: [],
+    archived: [],
+  };
+  const doneText = tool.output.render({ verb: 'status' }, doneValue)[0].text;
+  assert.match(doneText, /已结束：全部节点已结束/);
+  assert.match(doneText, /下一步：这条运行已全部结束/);
+  assert.match(doneText, /已完成的旧节点一起列进 nodes/);
+  assert.ok(doneText.includes(`${WORKFLOW_DIR}/${RUN_FILE}`), '要给出「全新运行」的真实做法（清 run 文件）');
+  assert.equal(doneText.includes('重新提交节点表'), false);
+
+  const cancelledValue = {
+    run: runView({
+      cancelled: true,
+      nodes: [{ id: 'n-1', state: 'done' }, { id: 'n-2', state: 'cancelled' }],
+    }),
+    summary: makeSummary({ total: 2, done: 1, cancelled: 1, percent: 50 }),
+    status: 'cancelled',
+    action: { action: 'finish', nodeIds: [], reason: '运行已取消' },
+    warnings: [],
+    archived: [],
+  };
+  const cancelledText = tool.output.render({ verb: 'status' }, cancelledValue)[0].text;
+  assert.match(cancelledText, /下一步：这条运行已取消/);
+  assert.match(cancelledText, /已开始的旧节点一起列进 nodes/);
+  assert.ok(cancelledText.includes(`${WORKFLOW_DIR}/${RUN_FILE}`));
+  assert.equal(cancelledText.includes('重新提交节点表'), false);
+});
+
 test('render(pause / cancel)：原因与恢复 / 重做指引', () => {
   const tool = createWorkflowTool({ getEngine: () => ({}) });
 
@@ -700,7 +741,11 @@ test('render(pause / cancel)：原因与恢复 / 重做指引', () => {
   assert.match(cancelled, /已取消整条运行：未结束的节点全部标记为已取消，运行已归档。/);
   assert.match(cancelled, /共 3 个节点：完成 0 \/ 运行中 0 \/ 待派发 2 \/ 已取消 1/);
   assert.match(cancelled, /原因：—/);
-  assert.match(cancelled, /下一步：要重做就用 verb=plan/);
+  // 文案必须与真实引擎一致：plan 是合并语义（不是「重新提交节点表」就能重来）。
+  assert.match(cancelled, /下一步：要在同一运行里继续，用 verb=plan 追加节点并把已开始的旧节点一起列进 nodes/);
+  assert.ok(cancelled.includes(`${WORKFLOW_DIR}/${RUN_FILE}`));
+  assert.match(cancelled, /这条运行已归档/);
+  assert.equal(cancelled.includes('重新提交节点表'), false);
 
   // 原因来自参数兜底（引擎没回 reason 时）。
   const withArgs = tool.output.render({ verb: 'cancel', reason: '用户改需求' }, FIXTURES.cancel)[0].text;
