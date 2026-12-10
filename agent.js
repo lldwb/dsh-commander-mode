@@ -3312,7 +3312,14 @@ export function apply(ctx) {
             estimate.total,
             LIST_AGENTS_NODE_BUDGET,
           );
-          return undefined;
+          // ⚠️ 必须 `return next()`，**不能** `return undefined`。
+          // 运行时（`dsh-tools/lib/pipeline.js` 的 `prepare`）把 waterfall 的结果**直接当决策对象**
+          // 读 `decision.kind`（`if (decision.kind === "cancel")`）：监听器返回 undefined 会让它抛
+          // `Cannot read properties of undefined (reading 'kind')`，模型看到的就是"工具报错"。
+          // 2026-12-10 真机现场：本插件自己制造的缺陷——放宽 `list_agents` 时写了 `return undefined`，
+          // 于是每次放行都变成一条报错的工具结果（比干净的拒绝更糟）。
+          // 返回 next() 还有第二个好处：下游门禁（别的插件的 pre-execute）照常执行，不短路。
+          return next();
         }
         // 两种情形给两套文案：开关关着时不该拿"预算"说事（用户会看不懂
         // 「0 个也超预算？」），只讲代价与替代路径。

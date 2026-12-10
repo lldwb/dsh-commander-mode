@@ -5,6 +5,46 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.99.5 — 2026-12-10
+
+### 定位并修掉 `reading 'kind'`：pre-execute 的"放行"不能返回 undefined；`relaxListAgents` 默认开
+
+1.99.4 放宽 `list_agents` 后真机报 `Cannot read properties of undefined (reading 'kind')`，
+本轮查清并修复。
+
+**根因（本插件自己制造的）**：`tools/pre-execute` 是 **waterfall**，运行时
+（`dsh-tools/lib/pipeline.js` 的 `prepare`）把它的返回值**直接当决策对象**用：
+
+```js
+const gate = await this.ctx.waterfall(carrier, "tools/pre-execute", exec,
+  () => Promise.resolve({ kind: "allow" }));   // 默认值是 { kind: 'allow' }
+...
+if (decision.kind === "cancel") ...            // 监听器返回 undefined 就在这里崩
+```
+
+而放宽分支写的是 `return undefined` → `decision` 变 undefined → 读 `.kind` 抛错 → 模型看到
+"工具报错"。**标准模式正常，是因为没有本插件的监听器**（用默认值 `{kind:'allow'}`）。
+
+修法：放行改为 `return next()`（顺带保证下游门禁照常执行，不短路）。
+
+**定位手段（值得复用）**：`tools/execute` 与 `tools/post-execute` 探针都抓不到 →
+说明错误在 **pre-execute**；把探针包在 `next()` 外侧即拿到栈。
+（中间绕过一轮：探针里写了 `JSON.stringify(x).slice()`，而 `JSON.stringify(undefined)`
+是 undefined，探针自己先抛了，把真异常挡在后面。）
+
+**默认值翻成 `true`**：缺陷已修、真机通过，所以 `list_agents` 在子树规模 ≤ 40 时默认放行；
+`relaxListAgents` 保留为运维逃生阀（**故意不 volatile**，不上设置页）。
+
+**顺带修一个配置读取漏洞**：`resolveConfig` 是**显式白名单**——schema 里声明了但没在那里读的键，
+调用方永远拿到 `undefined`（开关会永远不生效）。本次就是靠"开关开了却没起作用"现场发现的。
+已补进 `options` 并把键数断言从 27 更新到 28。
+
+**真机验证**（devkit web 沙箱、指挥者模式、默认配置）：
+- `list_agents({})` → ✅ `lead [running] — root agent`（与标准模式一致）；
+- `session_resume_subagents` → 仍不可用（它不在注意力面保留清单里，比 pre-execute 拒绝更早）。
+
+验证：`node --test` **1343/1343**；client bundle / 工具名 / 发版门禁全绿。
+
 ## 1.99.4 — 2026-12-10
 
 ### `list_agents` 拦截重新评估：按规模放宽（默认关），`session_resume_subagents` 保持硬拦

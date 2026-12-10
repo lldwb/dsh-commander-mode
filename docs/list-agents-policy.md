@@ -51,23 +51,39 @@ list_agents
 40 是"默认上限算出来的树规模"，所以规则可以一句话说清：
 **树在默认配置容量之内就放行，超了就拦。**
 
-### 为什么默认关（`relaxListAgents: false`）
+### 一个自己制造的缺陷，以及它教会的事
 
-真机 A/B（devkit web 沙箱）发现一个**被旧硬拦长期掩盖的缺陷**：
+1.99.4 首次放宽（默认关）后，真机出现：
 
 | 模式 | `list_agents({})` 结果 |
 |---|---|
 | 标准模式 | ✅ `lead [running] — root agent` |
 | 指挥者模式（放行后） | ❌ `Error: Cannot read properties of undefined (reading 'kind')` |
 
-同一调用、同一进程、同一 DSH 版本，**只有指挥者模式失败**。已排除的：
-- 不是本插件的门禁（该分支包在 try/catch 里，且拒绝/放行两条路径都有日志）；
-- 不是 `project()`（它先读 `entry.path`，若 `entry` 为空会先抛 `'path'`）；
-- 不是 `listDescendants` 的构造段（该区间内没有 `.kind` 读取）。
+**根因是本插件自己的"放行"分支写错了**：`tools/pre-execute` 是 **waterfall**，运行时
+（`dsh-tools/lib/pipeline.js` 的 `prepare`）把它的返回值**直接当决策对象**读：
 
-也就是说：**一旦放开，指挥者会拿到一条报错的工具结果**——比被拦更糟（模型会重试、会困惑）。
-所以本版把放宽放在 `relaxListAgents`（默认 `false`，**故意不 volatile**、不上设置页），
-行为与 1.99.3 完全一致；等那个缺陷定位修复后，再把默认值翻成 `true`。
+```js
+const gate = await this.ctx.waterfall(carrier, "tools/pre-execute", exec,
+  () => Promise.resolve({ kind: "allow" }));   // ← 默认值是 { kind: 'allow' }
+...
+if (decision.kind === "cancel") ...            // ← 监听器返回 undefined 就在这里炸
+```
+
+放行时写 `return undefined` → `decision` 变 undefined → 读 `.kind` 抛错 → 模型看到"工具报错"。
+**标准模式正常是因为没有本插件的监听器**（用默认值 `{kind:'allow'}`）。
+
+修法：放行必须 `return next()`（顺带保证下游门禁照常执行、不短路）。1.99.5 起默认开。
+
+**可迁移判据**（比缺陷本身值钱）：
+- waterfall 监听器**永远返回契约对象**，不要靠"返回 undefined 表示不干预"——
+  先读运行时的消费端代码（`decision.kind`）确认默认值与返回值约定；`next()` 的默认值
+  就是那个契约对象，直接借它最稳。
+- "标准模式正常、目标模式报错"是**极强的作用域线索**：几乎必然是目标模式独有的监听器/
+  过滤器造成的，先怀疑自己注册的那一层。
+- 定位手段：`tools/execute`、`tools/post-execute` 探针都没抓到 → 错误在 **pre-execute**；
+  把探针包在 `next()` 外面即可拿到栈（注意探针自己别写 `JSON.stringify(x).slice()`——
+  `JSON.stringify(undefined)` 是 undefined，会把真异常挡在自己后面，本次就多绕了一轮）。
 
 ## 四、哪些保护必须保留
 
@@ -107,10 +123,7 @@ list_agents
 5. **后台快照降级**：在超预算会话里观察快照仍能刷新（走单次 `observeSession`），
    且不再每 15 秒跑一次全树遍历。
 
-## 七、遗留（下一步）
+## 七、遗留
 
-- **定位** `list_agents` 在指挥者模式下的 `reading 'kind'`：下一步用「在 `tools/pre-execute` / post-execute
-  各包一层 try/catch 并写盘」的最小探针拿栈（本次已确认不在门禁与本插件已排查的几个函数里）。
-  修好后把 `relaxListAgents` 默认值翻成 `true`，并按第 6 节第 3 条重跑 A/B。
 - `LIST_AGENTS_NODE_BUDGET = 40` 与默认上限 8×4 是**耦合**的。若将来默认上限变化，
   预算要同步（测试里已有一条断言钉住 40，会逼着改的人一起想）。

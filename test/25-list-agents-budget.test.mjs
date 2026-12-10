@@ -119,7 +119,10 @@ test('接线：list_agents 的拒绝是**条件式**的，且用的是规模估�
   const block = source.slice(start, start + 4000);
   assert.match(block, /estimateSubtreeSize\(branchRegistry/, '必须用零 IO 的规模估算做判据');
   assert.match(block, /estimate\.total <= LIST_AGENTS_NODE_BUDGET/, '预算内必须放行');
-  assert.match(block, /return undefined;/, '放行要 return undefined（不拦）');
+  // 放行必须 `return next()`：运行时把 pre-execute 的返回值直接当决策对象读 `.kind`，
+  // 返回 undefined 会抛 `Cannot read properties of undefined (reading 'kind')`（2026-12-10 现场）。
+  assert.match(block, /return next\(\);/, '放行要 return next()（不是 return undefined）');
+  assert.equal(/return undefined;/.test(block), false, '不允许 return undefined：运行时读 decision.kind 会崩');
   // 拒绝文案要带真实估算值，而不是写死 518 / 325。
   assert.match(block, /本次会话的后代估算有|后代估算有/, '拒绝文案要给出本次的估算数');
   assert.equal(/本会话建过 325 个/.test(block), false, '拒绝文案不该写死历史会话的 325');

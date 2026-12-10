@@ -346,6 +346,7 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       // 1.92.0：schema 默认是 16；这里的 16 是 `readMaxTeammates()` 对"完全没给
       // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
       maxTeammates: 8,
+      relaxListAgents: true,
       // 3.0.0：三层指挥链门禁（只有小组长改进度/排期、指挥官不直调子智能体）默认开启。
       delegationHierarchy: true,
       blockedTools: [...DEFAULT_BLOCKED_TOOLS],
@@ -470,6 +471,7 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
     maxTeammates: 9,
+    relaxListAgents: true,
     delegationHierarchy: false,
     blockedTools: ['read'],
     attention: { leanTools: true, leanPrompt: true, leanDelegated: true, keepTools: [], hideTools: [] },
@@ -769,7 +771,8 @@ test('3.1.0 / 7.0.1：resolveConfig 恰好输出 28 个键（1.94.0 起 attentio
   // 1.57.0：回合吞吐新增 minTurnAdvances（23 → 24）；1.58.0：分工新增 maxFanoutPerLead（24 → 25）。
   // 1.93.0：注意力面新增 attention（26 → 27）。
   // 1.93.0：注意力面新增 attention（26 → 27）；1.94.0 增 leanDelegated 字段（键数不变仍是 27）。
-  assert.equal(Object.keys(options).length, 27);
+  // 1.99.4：新增 relaxListAgents（list_agents 的实验放宽开关，默认关）→ 28。
+  assert.equal(Object.keys(options).length, 28);
   // 等待门禁的旧读取器与常量必须彻底删除，而不是留着当"隐藏开关"。
   assert.equal('readWaitCap' in configModule, false, 'readWaitCap 应已删除');
   assert.equal('MIN_MAX_WAIT_MS' in configModule, false, 'MIN_MAX_WAIT_MS 应已删除');
