@@ -28,14 +28,17 @@
 
 ```
 <workspace>/.commander/                 ← 工作区级唯一事实源（可提交/可 gitignore）
-  run.json                              ← 当前运行：节点表 + 依赖 + 状态 + 策略
+  run.json                              ← 当前运行：节点表 + 依赖 + 状态 + 策略 + 会话绑定
   nodes/<node-id>/
     brief.md                            ← 派发时交给执行会话的任务书（冻结）
     report.json                         ← 执行会话交回的凭据（完成判据）
-  sessions.json                         ← node → sessionId（含 startedAt / host / pid）
   runs/<run-id>.json                    ← 历史运行归档（只读）
-  locks/ledger.lock                     ← 跨进程单写者锁
+  run.lock                              ← 跨进程单写者锁
 ```
+
+> **阶段 1 实现修正**：原计划的 `sessions.json` 已**删除**，`node.sessionId` 直接并入
+> `run.json`。理由：同一事实（哪个节点跑在哪个会话）只应有一份副本——单独一个
+> `sessions.json` 迟早会和 `run.json` 打架（工作区约定 §14.1）。
 
 | 部件 | 形态 | 职责 |
 |---|---|---|
@@ -120,17 +123,26 @@ ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register(
 | **防重复派发** | 派发成功才写 `sessions.json` 条目；派发前先查 | **代码**：同 node 第二次 → `already_running` |
 | **怎么切、切多大** | 节点质量标准、`light/standard` 分级、是否值得进图 | **提示词**（技能正文），引擎不猜 |
 
-### 4.1 状态机（节点）
+### 4.1 状态机（节点，阶段 1 定稿）
 
 ```
 todo ──dispatch──> running ──report(completed)──> done
   │                   │
   │                   ├──report(failed)────────> failed ──retry──> todo
-  │                   └──turn/end 无凭据──────> needs_attention
-  └──依赖 failed────> blocked
+  │                   ├──report(blocked)───────> needs_attention ─┐
+  │                   ├──turn/end 但无交票─────> needs_attention ─┤
+  │                   └──reconcile 会话没了────> interrupted ─────┴─retry──> todo
+  └──cancel──────────> cancelled（终态）    done（终态）
 ```
 
-终态：`done` / `cancelled`。`failed` / `needs_attention` 可人工重试。
+**`blocked` 不是节点状态**：它是派生事实（依赖失败/取消/不存在），由 `blockedNodes()` 现算。
+把它落盘会变成第二份真相——依赖一完成就得回头改，漏改一次看板就永远显示"卡住"。
+
+三条与"完成"相关的硬规则（都有单测）：
+
+1. **回合结束 ≠ 完成**：`turn/end` 到达时只读 `report.json`，读不到就 `needs_attention`；
+2. **重试必须清旧票**：`retry` 调 `store.clearReport()`，否则旧票会让重试"秒完成"；
+3. **交票三种状态**：`completed → done` / `failed → failed` / `blocked → needs_attention`。
 
 ### 4.2 三个必须由代码兜住的失败路径
 
@@ -240,10 +252,23 @@ output_records=1
 | 阶段 | 内容 | 产出 | 状态 |
 |---|---|---|---|
 | **0. P0 可行性** | 验证 `sessionController` 可驱动（create/prompt/wait + 跨会话事件）、两个槽位存在、RPC 通道有同款成品 | 结论见 §5.1；探针已删除 | ✅ **2026-12-10 通过** |
-| **1. 引擎** | `workflow-graph.js`（纯函数 + 单测）、`workflow-store.js`（IO/锁/清洗）、`workflow-engine.js`（调度器，**假派发器**驱动状态机）、工具面 `commander_workflow` | 单测全绿 + 状态机全部迁移可复现 | 待开工 |
+| **1. 引擎** | `workflow-contract.js` / `workflow-graph.js` / `workflow-store.js` / `workflow-engine.js` / `workflow-tool.js` + 5 个单测文件 | 96 条用例全绿（含真文件系统集成） | ✅ **2026-12-10 完成** |
 | **2. 看板** | `client.js` 两个槽位 + 4 页签；`board-rpc.js`；UI 沙箱截图验收 | 面板可见、数据可读、动作可点 | 待开工 |
 | **3. 贯通** | 真派发接 `sessionController`；relay 接 `turn/end`；E2E：2 并行 + 1 串行 + 1 等待人工 | 真实运行跑通 | 待开工 |
 | **4. 收尾** | locale（中英）、README/CHANGELOG、版本 `1.98.0`、tag、三道门禁、真实桌面版回归 | 可交付 | 待开工 |
+
+### 8.1 阶段 1 落地时的实现决定（与原方案的差异）
+
+| 决定 | 理由 |
+|---|---|
+| **删掉 `sessions.json`**，会话绑定并入 `run.json` 的 `node.sessionId` | 同一事实只留一份副本（§14.1）；两文件必然漂移 |
+| **`blocked` 不落盘**，由 `blockedNodes()` 现算 | 派生事实落盘 = 第二份真相，漏改一次看板就永远"卡住" |
+| **`needs_attention` 新增**（交票说 blocked / 回合结束无交票 都落到它） | 它既不是完成也不是失败，需要人看一眼；`failed` 留给"确实失败了" |
+| **`retry` 必须调 `store.clearReport()`** | 否则旧票让重试"秒完成"（已加成用例） |
+| **`schemaVersion` 更高时进入写保护**（`foreignSchema` → 引擎拒写、拒派发） | 直接降级回写会毁掉更高版本的现场；与 `ledger.js` 的 v1 写保护同口径 |
+| **写保护期间不派发** | 派发要落盘会话认领；落不了盘就会**重复派发**（写保护用例撞出来的真实缺陷） |
+| **`parallel = 0` 表示不限**（展开成 `MAX_PARALLEL`） | 与指挥者模式既有 `maxTeammates: 0 = 不限` 的口径一致 |
+| **同写作用域必须有序**这条门禁生效 | 复用 `task-register.js` 的 `sharedWriteArea`，不重写判据 |
 
 **live 目录纪律**：阶段 1–3 在 `E:\dsh-worktrees\commander-workflow-1.98.0` 做；
 live 的 `E:\dsh-plugins\dsh-commander-mode` 始终保持可加载的 1.97.2，合并前跑完全量测试与真实 Loader 回归。

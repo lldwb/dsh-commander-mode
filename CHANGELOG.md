@@ -5,6 +5,46 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.97.4 — 2026-12-10
+
+### 新增：工作流编排引擎（阶段 1，**尚未接线到 live**）
+
+按 `docs/workflow-orchestration-plan.md` 的阶段 1 落地了「工作区级工作流编排」的内核。
+**本次不改变插件任何既有行为**：新模块没有被 `index.js` / `cordis.patch.yml` 引用，
+`commander_workflow` 工具也还没有注册到任何 preset（接线在阶段 3）——所以发补丁档；
+等接线完成、工具可见时再发功能档 `1.98.0`。
+
+新增模块：
+
+- `lib/workflow-contract.js`：共享契约（节点/运行/交票状态、上限、清洗、视图）。
+- `lib/workflow-graph.js`：**纯函数内核**——图校验（id 唯一 / 依赖存在 / 无环 / 同写作用域必须有序）、
+  `readyNodes`、`blockedNodes`（派生，不落盘）、`nextAction`（唯一决策入口）、状态迁移。
+- `lib/workflow-store.js`：工作区记录存储（`<workspace>/.commander/`）——原子写、跨进程锁（含心跳与
+  陈旧锁抢占）、读时清洗、损坏备份、归档裁剪、`clearReport`。
+- `lib/workflow-engine.js`：调度器 / relay——按名额派发、写任务书、按 `report.json` 结算、
+  重试清旧票、重启对账、按 `mode` 自动推进；进程内串行化，事件回调里**不派发**（推迟到宏任务）。
+- `lib/workflow-tool.js`：单一动词工具 `commander_workflow`（9 个动词，`output` 为 `{schema, render}`，
+  `render` 返回 `ContentBlock[]`）。
+
+三条被单测钉住的硬判据：
+
+1. **依赖没完成不派发**、**`parallel=2` 只派 2 个**（串行 / 并发上限）；
+2. **回合结束但没交票 → `needs_attention`，绝不标 done**；**重试必须清旧票**（否则旧票让重试秒完成）；
+3. **重启对账**把"running 但会话已不在"标 `interrupted`（可重试），"交完票但没写状态"直接按票结算。
+
+实现时修正了方案里的两处设计（已回写文档 §8.1）：
+
+- 删掉 `sessions.json`，会话绑定并入 `run.json`（同一事实不留两份副本）；
+- `schemaVersion` 更高时进入**写保护**（引擎拒写、**拒派发**）——写保护用例撞出一个真实缺陷：
+  不落盘却继续派发会**重复派发**同一个节点（已修并加用例）。
+
+验证：
+
+- `node --test` **1277/1277 全绿**（新增 96 条：graph 26 / engine 20 / store 17 / tool 29 / 集成 4）。
+- 集成用例用**真 store + 真引擎 + 临时目录**跑通 `run.json` / `brief.md` / `report.json` 的真实路径，
+  并用**真工具面**走完 `plan → status` 一整圈（含中文渲染）。
+- 尚无真实 Loader 回归：本阶段没有接线，接线后按 §4 补沙箱 + web 模板验证。
+
 ## 1.97.3 — 2026-12-10
 
 ### 文档：新增「指挥官看板 + 工作流编排」设计方案，并完成 P0 可行性验证
