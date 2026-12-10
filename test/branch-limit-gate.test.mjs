@@ -75,9 +75,6 @@ function makeSettings(overrides = {}) {
     // 额度账本按「账本文件路径」分区缓存，而路径由 stateDir 决定 —— 这样每条用例
     // 拿到自己的账本，不会因为固定父会话 id + 进程内共享而互相吃额度。
     stateDir: join(tmpdir(), 'dsh-quota-test-' + String(++settingsSeq)),
-    // 额度口径有两条（新的「放行即记账」与旧的「agent/created 计数」）。夹具默认走**旧口径**，
-    // 专门验证新口径的用例在 overrides 里显式写 countQuotaOnAllow: true。
-    countQuotaOnAllow: false,
     ...resolveConfig(undefined).options,
     requireTicket: false,
     requireMandate: false,
@@ -224,11 +221,13 @@ function boot(options) {
 // ---------------------------------------------------------------- 用例 ---
 
 test('1.96.1：同一步的并行调用不能一起越限（放行时先占预留位）', async () => {
+  // 1.99.9：这条验证的是**旧口径**（agent/created 增量 + 预留位）的机制，
+  // 而默认口径已换成「放行即记账」——显式声明，保留旧行为回归价值。
   resetSlowSessions();
   // 1.99.6：额度账本进程内共享，用**独立父会话**起干净额度（否则被前面的用例喂大）。
   const parallelLead = makeAgent('session-lead-parallel');
   const { gate } = boot({
-    settings: makeSettings({ maxTeammates: 1 }),
+    settings: makeSettings({ maxTeammates: 1, countQuotaOnAllow: false }),
     sessionQuery: makeCatalogQuery([]),
   });
   // 两个 `subagent` 调用在同一个模型步里并发发出：都在任何 child 建成之前判定。
@@ -247,9 +246,11 @@ test('1.96.1：同一步的并行调用不能一起越限（放行时先占预�
 });
 
 test('1.96.1：工具失败时归还预留位（这次派发没有建成 child）', async () => {
+  // 1.99.9：这条验证的是**旧口径**（agent/created 增量 + 预留位）的机制，
+  // 而默认口径已换成「放行即记账」——显式声明，保留旧行为回归价值。
   resetSlowSessions();
   const { gate, record } = boot({
-    settings: makeSettings({ maxTeammates: 1 }),
+    settings: makeSettings({ maxTeammates: 1, countQuotaOnAllow: false }),
     sessionQuery: makeCatalogQuery([]),
   });
   assert.deepEqual(await gate({ name: 'subagent', agent: LEAD, arguments: {} }, allowNext), { kind: 'allow' });
@@ -328,11 +329,13 @@ test('1.96.1 回归：下级事件只送给全局监听，第 cap+1 个创建被
 });
 
 test('1.96.1：只读根目录就能拿到基线（21 > 8 直接拒），不递归读整棵子树', async () => {
+  // 1.99.9：这条验证的是**旧口径**（agent/created 增量 + 预留位）的机制，
+  // 而默认口径已换成「放行即记账」——显式声明，保留旧行为回归价值。
   resetSlowSessions();
   let listCalls = 0;
   let observeCalls = 0;
   const { gate } = boot({
-    settings: makeSettings({ maxTeammates: 8 }),
+    settings: makeSettings({ maxTeammates: 8, countQuotaOnAllow: false }),
     subagents: makeSubagentsStub({ onList: () => { listCalls += 1; } }),
     sessionQuery: makeCatalogQuery(catalogRows(21), { onObserve: () => { observeCalls += 1; } }),
   });

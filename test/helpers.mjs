@@ -15,6 +15,9 @@
  * 本文件不是 `*.test.mjs`，不会被 `node --test "test/**\/*.test.mjs"` 当成用例。
  */
 
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { resolveConfig } from '../lib/config.js';
 import { cloneDefaultSpecialists } from '../lib/presets.js';
 
@@ -52,8 +55,14 @@ export const SUBAGENT = Object.freeze({
  * @param {{ options?: object, specialists?: object[] }} [initial] - 初始选项与名册。
  * @returns {object} 服务替身。
  */
+let quotaSettingsSeq = 0;
+
 export function makeSettings(initial = {}) {
-  let options = { ...resolveConfig(undefined).options, ...(initial.options ?? {}) };
+  // 1.99.9：**每次调用给一个独立 stateDir**。
+  // 额度账本按「账本文件路径」分区缓存，而路径由 stateDir 决定；不给唯一目录的话，
+  // 同一测试文件里的用例会共用一份额度（固定父会话 id 时互相吃），断言就与执行顺序耦合。
+  const options0 = { ...resolveConfig(undefined).options, ...(initial.options ?? {}) };
+  let options = { ...options0, stateDir: options0.stateDir || join(tmpdir(), 'dsh-quota-settings-' + String(++quotaSettingsSeq)) };
   let roster = initial.specialists ?? [];
   const listeners = new Set();
   return {
