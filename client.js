@@ -1385,8 +1385,74 @@ window.__ModuleLoader__.load({
      */
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
-      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'commander-mode: 词典');
+      // 看板与设置卡片共用同一个命名空间：合并两份词典（键名不冲突）。
+      ctx.effect(
+        () => ctx.locale.register(NS, {
+          zh: Object.assign({}, zh, BOARD_ZH),
+          en: Object.assign({}, en, BOARD_EN),
+        }),
+        'commander-mode: 词典',
+      );
       ctx.effect(() => registerItemArtwork(), 'commander-mode: 卡片插画');
+
+      // ---- 指挥官看板：左栏入口 + 中央面板（同一个 id）----
+      //
+      // 看板是**全局**的（不绑会话）：关掉会话再打开也要能看见工作区进度。
+      // 数据由插件侧控制器轮询（3 秒，页面隐藏时不发），渲染侧只读 store。
+      try {
+        const boardStore = createBoardStore();
+        const boardController = createBoardController({
+          store: boardStore,
+          // 工作区来源：客户端 `workspaces` 服务的快照（`getSnapshot()` 与面板的
+          // useWorkspaces 同源）。面板打开时还会把它自己看到的工作区传进来覆盖。
+          getWorkspaces: () => {
+            try {
+              const workspaces = typeof ctx.get === 'function' ? ctx.get('workspaces') : undefined;
+              return workspaces !== null && workspaces !== undefined && typeof workspaces.getSnapshot === 'function'
+                ? workspaces.getSnapshot()
+                : undefined;
+            } catch {
+              return undefined;
+            }
+          },
+        });
+        ctx.effect(() => () => boardController.dispose(), 'commander-mode: 看板轮询');
+        boardController.start();
+
+        ctx.effect(
+          () => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+            {
+              name: 'sidebar.panellist',
+              id: BOARD_ID,
+              // 官方：plugin-manager 0、schedule 10、usage-stats/forge 20、lldwb-api 26。
+              order: 28,
+              label: () => t('board.title'),
+              locale: NS,
+            },
+            BoardIcon,
+          )),
+          'commander-mode: 左栏入口',
+        );
+
+        ctx.effect(
+          () => ctx.slots.inject('main', () => ctx.slots.register(
+            {
+              name: 'main',
+              key: BOARD_ID,
+              locale: NS,
+              inject: () => ({
+                hooks: { board: boardStore },
+                boardActions: boardController.actions,
+              }),
+            },
+            CommanderBoardPanel,
+          )),
+          'commander-mode: 看板面板',
+        );
+      } catch (error) {
+        // 看板接线失败只损失界面，不影响设置卡片与模式本身。
+        ctx.logger?.warn?.('commander-mode: 看板接线失败（只损失看板界面）：%o', error);
+      }
 
       const card = new SpecialistsCardController(ctx.configForms.get(SETTINGS_NS), ctx);
       card.t = t;
@@ -1414,6 +1480,593 @@ window.__ModuleLoader__.load({
         'commander-mode: 设置页',
       );
     }
+
+
+    // #region ── 指挥官看板 ────────────────────────────────────────────────
+    //
+    // 形态：左栏一个全局图标（sidebar.panellist）+ 中央面板（main），两个槽位用**同一个 id**。
+    // 数据来自 Host 的 /commander-board/snapshot（自建 prefix 路由；第三方插件注册不了
+    // Remote namespace）。
+    //
+    // 注意：手写 bundle **没有 react 本体**（只有 react/jsx-runtime），所以这里不能用 hooks。
+    // 槽位注入的写法是 inject -> { hooks: { board: store } }，宿主把每个 hook 绑成
+    // props.useBoard(selector)；面板因此是 props 驱动的纯函数组件。
+    // 轮询在插件侧（apply 的 effect）跑，把结果推进 store，store 变化触发重渲染。
+    //
+    // 为什么面板不绑会话：main 的会话外 key 不绑 Session —— 看板看的是**工作区**，
+    // 关掉会话再打开也要能看见进度（这正是"通过工作区而不是单一会话"的落点）。
+
+    /** 看板 id（= sidebar.panellist.id = main.key）。 */
+    const BOARD_ID = 'commander-board';
+
+    /** Host 数据口前缀（与 lib/board-rpc.js 的 BOARD_PREFIX 一致）。 */
+    const BOARD_BASE = '/commander-board';
+
+    /** 看板词典（与设置卡片共用 NS）。 */
+    const BOARD_ZH = {
+      'board.title': '指挥官看板',
+      'board.empty': '本工作区还没有工作流运行。到指挥者模式里让指挥官用 commander_workflow 规划一个。',
+      'board.loading': '读取中…',
+      'board.error': '读取失败',
+      'board.retry': '重试',
+      'board.refresh': '刷新',
+      'board.tab.overview': '概览',
+      'board.tab.nodes': '节点',
+      'board.tab.runs': '运行',
+      'board.tab.settings': '设置',
+      'board.run': '运行',
+      'board.mode': '模式',
+      'board.parallel': '并发',
+      'board.progress': '进度',
+      'board.action': '下一步',
+      'board.dispatch': '派发可跑节点',
+      'board.pause': '暂停',
+      'board.resume': '继续',
+      'board.cancel': '终止',
+      'board.node': '节点',
+      'board.state': '状态',
+      'board.deps': '依赖',
+      'board.session': '执行会话',
+      'board.report': '交票',
+      'board.nodeRetry': '重试',
+      'board.nodeSkip': '跳过',
+      'board.noRun': '还没有历史运行',
+      'board.archived': '历史运行',
+      'board.settings.hint': '看板只读 run.json；并发与模式在规划时通过 commander_workflow 指定。',
+      'board.settings.path': '记录目录',
+      'board.settings.actions': '可用动作',
+      'board.workspace': '工作区',
+    };
+    const BOARD_EN = {
+      'board.title': 'Commander board',
+      'board.empty': 'No workflow run in this workspace yet. Ask the commander (commander_workflow) to plan one.',
+      'board.loading': 'Loading…',
+      'board.error': 'Failed to load',
+      'board.retry': 'Retry',
+      'board.refresh': 'Refresh',
+      'board.tab.overview': 'Overview',
+      'board.tab.nodes': 'Nodes',
+      'board.tab.runs': 'Runs',
+      'board.tab.settings': 'Settings',
+      'board.run': 'Run',
+      'board.mode': 'Mode',
+      'board.parallel': 'Parallel',
+      'board.progress': 'Progress',
+      'board.action': 'Next',
+      'board.dispatch': 'Dispatch ready nodes',
+      'board.pause': 'Pause',
+      'board.resume': 'Resume',
+      'board.cancel': 'Cancel run',
+      'board.node': 'Node',
+      'board.state': 'State',
+      'board.deps': 'Deps',
+      'board.session': 'Session',
+      'board.report': 'Report',
+      'board.nodeRetry': 'Retry node',
+      'board.nodeSkip': 'Skip node',
+      'board.noRun': 'No archived runs',
+      'board.archived': 'Archived runs',
+      'board.settings.hint': 'The board only reads run.json; mode and parallelism are set when planning.',
+      'board.settings.path': 'Record directory',
+      'board.settings.actions': 'Allowed actions',
+      'board.workspace': 'Workspace',
+    };
+
+    /**
+     * 侧栏图标（外壳传入 size / active）。
+     * @param {object} props - size / active。
+     * @returns {object} SVG 元素。
+     */
+    function BoardIcon(props) {
+      const size = props.size === undefined ? 18 : props.size;
+      return h.jsxs('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 36 36',
+        fill: 'none',
+        'aria-hidden': 'true',
+        children: [
+          h.jsx('rect', { x: 7, y: 8, width: 9, height: 20, rx: 2.5, stroke: 'currentColor', strokeWidth: 2.4 }),
+          h.jsx('rect', { x: 20, y: 8, width: 9, height: 8, rx: 2.5, stroke: 'currentColor', strokeWidth: 2.4, opacity: 0.75 }),
+          h.jsx('rect', { x: 20, y: 20, width: 9, height: 8, rx: 2.5, stroke: 'currentColor', strokeWidth: 2.4, opacity: 0.75 }),
+        ],
+      });
+    }
+
+    /** 面板样式（内联对象，避免额外样式表与类名依赖）。 */
+    const BOARD_STYLES = {
+      page: { padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '12px', height: '100%', overflow: 'auto', fontSize: '13px' },
+      head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' },
+      title: { fontSize: '15px', fontWeight: 600 },
+      btn: { padding: '4px 10px', borderRadius: '6px', border: '1px solid var(--border-color, #d0d5dd)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '12px' },
+      btnPrimary: { padding: '4px 10px', borderRadius: '6px', border: '1px solid transparent', background: 'var(--accent-color, #4c6ef5)', color: '#fff', cursor: 'pointer', fontSize: '12px' },
+      tabs: { display: 'flex', gap: '4px', borderBottom: '1px solid var(--border-color, #e5e7eb)', paddingBottom: '6px' },
+      tab: { padding: '4px 10px', borderRadius: '6px', border: '1px solid transparent', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '12px', opacity: 0.7 },
+      tabActive: { padding: '4px 10px', borderRadius: '6px', border: '1px solid var(--border-color, #d0d5dd)', background: 'var(--surface-color, rgba(0,0,0,0.04))', color: 'inherit', cursor: 'pointer', fontSize: '12px', fontWeight: 600 },
+      card: { border: '1px solid var(--border-color, #e5e7eb)', borderRadius: '8px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' },
+      kv: { display: 'grid', gridTemplateColumns: '88px 1fr', gap: '6px 10px', fontSize: '12px' },
+      table: { width: '100%', borderCollapse: 'collapse', fontSize: '12px' },
+      th: { textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid var(--border-color, #e5e7eb)', opacity: 0.7, fontWeight: 500 },
+      td: { padding: '6px 8px', borderBottom: '1px solid var(--border-color, #f1f3f5)', verticalAlign: 'top' },
+      muted: { opacity: 0.65, fontSize: '12px' },
+      err: { color: 'var(--danger-color, #d64545)', fontSize: '12px' },
+      empty: { padding: '24px', textAlign: 'center', opacity: 0.7, fontSize: '13px' },
+      pill: { display: 'inline-block', padding: '1px 8px', borderRadius: '999px', border: '1px solid var(--border-color, #d0d5dd)', fontSize: '11px' },
+    };
+
+    /**
+     * 看板的外部 store（宿主把它绑成 props.useBoard）。
+     *
+     * @returns {object} store。
+     */
+    function createBoardStore() {
+      let snapshot = { workspace: '', tab: 'overview', loading: true, error: null, value: null, busy: false };
+      const listeners = new Set();
+      const emit = function () {
+        for (const listener of listeners) {
+          try {
+            listener();
+          } catch {
+            // 单个订阅者出错不影响其它订阅者。
+          }
+        }
+      };
+      return {
+        getSnapshot: function () { return snapshot; },
+        subscribe: function (listener) {
+          listeners.add(listener);
+          return function () { listeners.delete(listener); };
+        },
+        patch: function (partial) {
+          let changed = false;
+          for (const key of Object.keys(partial)) {
+            if (snapshot[key] !== partial[key]) { changed = true; break; }
+          }
+          if (!changed) return;
+          snapshot = Object.assign({}, snapshot, partial);
+          emit();
+        },
+        setTab: function (tab) {
+          if (snapshot.tab === tab) return;
+          snapshot = Object.assign({}, snapshot, { tab: tab });
+          emit();
+        },
+      };
+    }
+
+    /**
+     * 把引擎的 action 渲染成一句人话。
+     * @param {object} action - { action, nodeIds, reason }。
+     * @returns {string} 说明。
+     */
+    function describeBoardAction(action) {
+      if (action === null || action === undefined || typeof action !== 'object') return '—';
+      const verb = typeof action.action === 'string' ? action.action : '—';
+      const reason = typeof action.reason === 'string' ? action.reason : '';
+      return reason === '' ? verb : verb + '：' + reason;
+    }
+
+    /**
+     * 指挥官看板面板（props 驱动；hooks 由槽位注入绑成 props.useBoard）。
+     * @param {object} props - t / useBoard / boardActions。
+     * @returns {object} React 元素。
+     */
+    function CommanderBoardPanel(props) {
+      const t = props.t;
+      const useBoard = props.useBoard;
+      const actions = props.boardActions;
+      // 工作区由槽位标准的 useWorkspaces 提供（main 槽位保证有）——插件侧不去猜服务名。
+      const useWorkspaces = props.useWorkspaces;
+      const workspacesSnapshot = typeof useWorkspaces === 'function'
+        ? useWorkspaces(function (value) { return value; })
+        : undefined;
+      const workspaceItems = workspacesSnapshot !== null && workspacesSnapshot !== undefined && Array.isArray(workspacesSnapshot.items)
+        ? workspacesSnapshot.items
+        : [];
+      const activeWorkspace = workspaceItems.length === 0
+        ? null
+        : workspaceItems.slice().sort(function (a, b) {
+          return (b.updatedAt === undefined ? 0 : b.updatedAt) - (a.updatedAt === undefined ? 0 : a.updatedAt);
+        })[0];
+      const workspaceFromSlot = activeWorkspace === null ? '' : String(activeWorkspace.path === undefined ? '' : activeWorkspace.path);
+      const state = typeof useBoard === 'function' ? useBoard(function (value) { return value; }) : undefined;
+      const current = state === null || state === undefined
+        ? { workspace: '', tab: 'overview', loading: false, error: null, value: null, busy: false }
+        : state;
+      const value = current.value;
+      const run = value !== null && value !== undefined && value.run !== null && value.run !== undefined ? value.run : null;
+      const summary = value !== null && value !== undefined ? value.summary : null;
+      const archived = value !== null && value !== undefined && Array.isArray(value.archived) ? value.archived : [];
+      const workspacePath = workspaceFromSlot !== '' ? workspaceFromSlot : (current.workspace === undefined ? '' : current.workspace);
+      const busy = current.busy === true;
+
+      // 把槽位给的工作区报告给控制器（等值去重，不会循环）。这是看板能拿到数据的关键：
+      // 插件侧的 workspaces 快照在部分部署里不可用，而槽位的 useWorkspaces 一定有。
+      if (workspaceFromSlot !== '' && typeof actions.setWorkspace === 'function') {
+        actions.setWorkspace(workspaceFromSlot);
+      }
+
+      const tabs = [
+        ['overview', t('board.tab.overview')],
+        ['nodes', t('board.tab.nodes')],
+        ['runs', t('board.tab.runs')],
+        ['settings', t('board.tab.settings')],
+      ];
+
+      const head = h.jsxs('div', {
+        style: BOARD_STYLES.head,
+        children: [
+          h.jsxs('div', {
+            style: { display: 'flex', flexDirection: 'column', gap: '2px' },
+            children: [
+              h.jsx('div', { style: BOARD_STYLES.title, children: t('board.title') }),
+              h.jsx('div', { style: BOARD_STYLES.muted, children: workspacePath === '' ? '—' : workspacePath }),
+            ],
+          }),
+          h.jsxs('div', {
+            style: { display: 'flex', gap: '6px' },
+            children: [
+              h.jsx('button', { type: 'button', style: BOARD_STYLES.btn, onClick: function () { actions.reload(); }, children: t('board.refresh') }),
+              run === null ? null : h.jsx('button', {
+                type: 'button',
+                style: BOARD_STYLES.btnPrimary,
+                disabled: busy,
+                onClick: function () { actions.act(workspacePath, 'advance'); },
+                children: t('board.dispatch'),
+              }),
+            ],
+          }),
+        ],
+      });
+
+      const tabRow = h.jsx('div', {
+        style: BOARD_STYLES.tabs,
+        children: tabs.map(function (entry) {
+          const id = entry[0];
+          const label = entry[1];
+          return h.jsx('button', {
+            key: id,
+            type: 'button',
+            style: current.tab === id ? BOARD_STYLES.tabActive : BOARD_STYLES.tab,
+            onClick: function () { actions.setTab(id); },
+            children: label,
+          });
+        }),
+      });
+
+      const overview = run === null
+        ? h.jsx('div', { style: BOARD_STYLES.empty, children: t('board.empty') })
+        : h.jsxs('div', {
+          style: { display: 'flex', flexDirection: 'column', gap: '12px' },
+          children: [
+            h.jsx('div', {
+              style: BOARD_STYLES.card,
+              children: h.jsxs('div', {
+                style: BOARD_STYLES.kv,
+                children: [
+                  h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.run') }),
+                  h.jsx('span', { children: run.runId + ' · ' + run.title }),
+                  h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.mode') }),
+                  h.jsx('span', { children: run.mode + (run.paused === true ? '（已暂停）' : '') }),
+                  h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.parallel') }),
+                  h.jsx('span', { children: String(run.policies === undefined ? '—' : run.policies.parallel) }),
+                  h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.progress') }),
+                  h.jsx('span', {
+                    children: summary === null
+                      ? '—'
+                      : summary.done + '/' + summary.total + '（' + summary.percent + '%）· 跑 ' + summary.running + ' · 待派 ' + summary.todo + ' · 需人 ' + summary.needsAttention + ' · 失败 ' + summary.failed,
+                  }),
+                  h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.action') }),
+                  h.jsx('span', { children: describeBoardAction(value === undefined ? undefined : value.action) }),
+                ],
+              }),
+            }),
+            h.jsxs('div', {
+              style: { display: 'flex', gap: '8px' },
+              children: [
+                h.jsx('button', {
+                  type: 'button',
+                  style: BOARD_STYLES.btn,
+                  disabled: busy,
+                  onClick: function () { actions.act(workspacePath, run.paused === true ? 'resume' : 'pause', { reason: '看板' }); },
+                  children: run.paused === true ? t('board.resume') : t('board.pause'),
+                }),
+                h.jsx('button', {
+                  type: 'button',
+                  style: BOARD_STYLES.btn,
+                  disabled: busy || run.cancelled === true,
+                  onClick: function () { actions.act(workspacePath, 'cancel', { reason: '看板终止' }); },
+                  children: t('board.cancel'),
+                }),
+              ],
+            }),
+          ],
+        });
+
+      const nodesTab = run === null
+        ? h.jsx('div', { style: BOARD_STYLES.empty, children: t('board.empty') })
+        : h.jsxs('table', {
+          style: BOARD_STYLES.table,
+          children: [
+            h.jsx('thead', {
+              children: h.jsx('tr', {
+                children: [
+                  h.jsx('th', { style: BOARD_STYLES.th, children: t('board.node') }),
+                  h.jsx('th', { style: BOARD_STYLES.th, children: t('board.state') }),
+                  h.jsx('th', { style: BOARD_STYLES.th, children: t('board.deps') }),
+                  h.jsx('th', { style: BOARD_STYLES.th, children: t('board.session') }),
+                  h.jsx('th', { style: BOARD_STYLES.th, children: t('board.report') }),
+                  h.jsx('th', { style: BOARD_STYLES.th, children: '' }),
+                ],
+              }),
+            }),
+            h.jsx('tbody', {
+              children: run.nodes.map(function (node) {
+                return h.jsx('tr', {
+                  key: node.id,
+                  children: [
+                    h.jsxs('td', {
+                      style: BOARD_STYLES.td,
+                      children: [
+                        h.jsx('div', { children: node.title }),
+                        h.jsx('div', { style: BOARD_STYLES.muted, children: node.id }),
+                      ],
+                    }),
+                    h.jsx('td', { style: BOARD_STYLES.td, children: h.jsx('span', { style: BOARD_STYLES.pill, children: node.state }) }),
+                    h.jsx('td', { style: BOARD_STYLES.td, children: node.deps.length === 0 ? '—' : node.deps.join(', ') }),
+                    h.jsx('td', { style: BOARD_STYLES.td, children: node.sessionId === null ? '—' : node.sessionId }),
+                    h.jsxs('td', {
+                      style: BOARD_STYLES.td,
+                      children: [
+                        h.jsx('div', { children: node.report === null ? '—' : node.report.status }),
+                        node.report === null ? null : h.jsx('div', { style: BOARD_STYLES.muted, children: node.report.summary }),
+                      ],
+                    }),
+                    h.jsxs('td', {
+                      style: BOARD_STYLES.td,
+                      children: [
+                        h.jsx('button', {
+                          type: 'button',
+                          style: BOARD_STYLES.btn,
+                          disabled: busy,
+                          onClick: function () { actions.act(workspacePath, 'retry', { nodeId: node.id }); },
+                          children: t('board.nodeRetry'),
+                        }),
+                        ' ',
+                        h.jsx('button', {
+                          type: 'button',
+                          style: BOARD_STYLES.btn,
+                          disabled: busy,
+                          onClick: function () { actions.act(workspacePath, 'skip', { nodeId: node.id }); },
+                          children: t('board.nodeSkip'),
+                        }),
+                      ],
+                    }),
+                  ],
+                });
+              }),
+            }),
+          ],
+        });
+
+      const runsTab = archived.length === 0
+        ? h.jsx('div', { style: BOARD_STYLES.empty, children: t('board.noRun') })
+        : h.jsxs('div', {
+          style: { display: 'flex', flexDirection: 'column', gap: '6px' },
+          children: [
+            h.jsx('div', { style: BOARD_STYLES.muted, children: t('board.archived') }),
+          ].concat(archived.map(function (row) {
+            return h.jsx('div', {
+              key: row.runId,
+              style: BOARD_STYLES.card,
+              children: row.runId + ' · ' + row.title + '（' + row.status + '）',
+            });
+          })),
+        });
+
+      const settingsTab = h.jsxs('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: '8px' },
+        children: [
+          h.jsx('div', { style: BOARD_STYLES.card, children: t('board.settings.hint') }),
+          h.jsxs('div', {
+            style: BOARD_STYLES.kv,
+            children: [
+              h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.settings.path') }),
+              h.jsx('span', { children: workspacePath === '' ? '—' : workspacePath + '\\.commander' }),
+              h.jsx('span', { style: BOARD_STYLES.muted, children: t('board.settings.actions') }),
+              h.jsx('span', { children: 'advance / pause / resume / cancel / retry / skip' }),
+            ],
+          }),
+        ],
+      });
+
+      const body = current.tab === 'nodes' ? nodesTab : current.tab === 'runs' ? runsTab : current.tab === 'settings' ? settingsTab : overview;
+
+      return h.jsxs('div', {
+        style: BOARD_STYLES.page,
+        children: [
+          head,
+          tabRow,
+          current.loading === true ? h.jsx('div', { style: BOARD_STYLES.empty, children: t('board.loading') }) : null,
+          current.error === null || current.error === undefined ? null : h.jsxs('div', {
+            style: BOARD_STYLES.card,
+            children: [
+              h.jsx('div', { style: BOARD_STYLES.err, children: current.error }),
+              h.jsx('button', { type: 'button', style: BOARD_STYLES.btn, onClick: function () { actions.reload(workspacePath); }, children: t('board.retry') }),
+            ],
+          }),
+          current.loading === true ? null : body,
+        ],
+      });
+    }
+
+    /**
+     * 看板控制器：轮询快照 + 发动作（都在插件侧，不在渲染里）。
+     *
+     * @param {object} deps - store（外部快照源）。
+     * @returns {object} 控制器。
+     */
+    function createBoardController(deps) {
+      const store = deps.store;
+      let timer = null;
+      let disposed = false;
+      /** 最近一次由面板传入的工作区（轮询需要它，而轮询不在渲染里）。 */
+      let lastWorkspace = '';
+
+      /**
+       * 从客户端 workspaces 快照里取最近活跃工作区的绝对路径。
+       * @returns {string} 工作区路径；读不到给空串。
+       */
+      function discoverWorkspace() {
+        if (typeof deps.getWorkspaces !== 'function') return '';
+        try {
+          const snapshot = deps.getWorkspaces();
+          const items = snapshot !== null && snapshot !== undefined && Array.isArray(snapshot.items) ? snapshot.items : [];
+          if (items.length === 0) return '';
+          const sorted = items.slice().sort(function (a, b) {
+            return (b.updatedAt === undefined ? 0 : b.updatedAt) - (a.updatedAt === undefined ? 0 : a.updatedAt);
+          });
+          return String(sorted[0].path === undefined ? '' : sorted[0].path);
+        } catch {
+          return '';
+        }
+      }
+
+      /**
+       * 拉一次快照。
+       * @param {string} [workspaceArg] - 面板传入的工作区；省略时用上次的或自动发现。
+       * @returns {Promise<void>}
+       */
+      async function reload(workspaceArg) {
+        if (disposed) return;
+        const explicit = typeof workspaceArg === 'string' && workspaceArg !== '' ? workspaceArg : '';
+        const workspace = explicit !== '' ? explicit : (lastWorkspace !== '' ? lastWorkspace : discoverWorkspace());
+        lastWorkspace = workspace;
+        if (workspace === '') {
+          store.patch({ workspace: '', loading: false, error: null, value: null });
+          return;
+        }
+        try {
+          const response = await fetch(BOARD_BASE + '/snapshot?workspace=' + encodeURIComponent(workspace), { credentials: 'same-origin' });
+          const body = await response.json();
+          if (body !== null && body !== undefined && body.ok === true) {
+            store.patch({ workspace: workspace, loading: false, error: null, value: body.value });
+          } else {
+            store.patch({ workspace: workspace, loading: false, error: body !== null && body !== undefined && body.error !== undefined ? body.error.message : '读取失败', value: null });
+          }
+        } catch (error) {
+          store.patch({ workspace: workspace, loading: false, error: String(error !== null && error !== undefined && error.message !== undefined ? error.message : error), value: null });
+        }
+      }
+
+      /**
+       * 发一个动作，然后立刻刷新。
+       * @param {string} action - 动作名。
+       * @param {object} [extra] - 附带参数。
+       * @returns {Promise<void>}
+       */
+      async function act(workspaceArg, action, extra) {
+        if (disposed) return;
+        const workspace = typeof workspaceArg === 'string' && workspaceArg !== '' ? workspaceArg : lastWorkspace;
+        if (workspace === '') return;
+        lastWorkspace = workspace;
+        store.patch({ busy: true });
+        try {
+          const payload = Object.assign({ workspace: workspace, action: action }, extra === undefined ? {} : extra);
+          const response = await fetch(BOARD_BASE + '/action', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const body = await response.json();
+          if (body === null || body === undefined || body.ok !== true) {
+            store.patch({ error: body !== null && body !== undefined && body.error !== undefined ? body.error.message : '动作失败' });
+          } else {
+            store.patch({ error: null });
+          }
+        } catch (error) {
+          store.patch({ error: String(error !== null && error !== undefined && error.message !== undefined ? error.message : error) });
+        } finally {
+          store.patch({ busy: false });
+          void reload();
+        }
+      }
+
+      /**
+       * 面板报告"我看到的工作区"：变了就更新并拉一次。
+       *
+       * 为什么由面板来报：工作区是**槽位**的上下文（useWorkspaces），插件侧拿不到
+       * 同一份可靠快照。渲染期调用是安全的——patch 带等值去重，值不变不会触发重渲染，
+       * 因此不会形成循环。
+       *
+       * @param {string} workspace - 工作区绝对路径。
+       * @returns {void}
+       */
+      function setWorkspace(workspace) {
+        const next = typeof workspace === 'string' ? workspace : '';
+        if (next === '' || next === lastWorkspace) return;
+        lastWorkspace = next;
+        store.patch({ workspace: next, loading: true });
+        void reload(next);
+      }
+
+      return {
+        store: store,
+        reload: reload,
+        act: act,
+        setWorkspace: setWorkspace,
+        actions: {
+          reload: function (workspace) { void reload(workspace); },
+          act: function (workspace, action, extra) { void act(workspace, action, extra); },
+          setTab: function (tab) { store.setTab(tab); },
+          setWorkspace: setWorkspace,
+        },
+        /**
+         * 启动轮询（页面隐藏时不发请求）。
+         * @returns {void}
+         */
+        start: function () {
+          if (timer !== null) return;
+          // 首次刷新：自动发现最近活跃工作区（面板打开后会用自己看到的值覆盖）。
+          void reload();
+          timer = setInterval(function () {
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            void reload();
+          }, 3000);
+        },
+        /**
+         * 停轮询并释放。
+         * @returns {void}
+         */
+        dispose: function () {
+          disposed = true;
+          if (timer !== null) { clearInterval(timer); timer = null; }
+        },
+      };
+    }
+
+    // #endregion
 
     exports.NS = NS;
     exports.SETTINGS_NS = SETTINGS_NS;
