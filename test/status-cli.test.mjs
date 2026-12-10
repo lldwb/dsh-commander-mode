@@ -6,6 +6,7 @@
  * （不备份损坏文件、不改 v1 账本）。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

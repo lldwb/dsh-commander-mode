@@ -18,6 +18,7 @@
  *    原生模式下这两段都不能出现（否则 token 白烧、还教它一个不存在的用法）。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

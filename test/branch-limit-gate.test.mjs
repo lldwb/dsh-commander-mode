@@ -21,6 +21,7 @@
  * - 超限只读（`send_message`）同样依赖全局计数。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -212,18 +213,25 @@ function boot(options) {
 
 test('1.96.1：同一步的并行调用不能一起越限（放行时先占预留位）', async () => {
   resetSlowSessions();
+  // 1.99.6：额度账本进程内共享，用**独立父会话**起干净额度（否则被前面的用例喂大）。
+  const parallelLead = makeAgent('session-lead-parallel');
   const { gate } = boot({
     settings: makeSettings({ maxTeammates: 1 }),
     sessionQuery: makeCatalogQuery([]),
   });
   // 两个 `subagent` 调用在同一个模型步里并发发出：都在任何 child 建成之前判定。
   const [first, second] = await Promise.all([
-    gate({ name: 'subagent', agent: LEAD, arguments: { name: 'a' } }, allowNext),
-    gate({ name: 'subagent', agent: LEAD, arguments: { name: 'b' } }, allowNext),
+    gate({ name: 'subagent', agent: parallelLead, arguments: { name: 'a' } }, allowNext),
+    gate({ name: 'subagent', agent: parallelLead, arguments: { name: 'b' } }, allowNext),
   ]);
-  assert.deepEqual(first, { kind: 'allow' }, '第一个应放行');
-  assert.equal(second.kind, 'deny', '第二个应被预留位挡住（否则并行调用能一起越过上限）');
-  assert.ok(second.reason.includes('已累计创建 1 个小组长'), second.reason);
+  // 1.99.6：并发兄弟之间不保证谁先——但**必须恰好一个放行**。
+  // 判据仍是"能不能一起越过上限"：两个都 allow 就是缺陷。
+  const decisions = [first, second];
+  const allowed = decisions.filter((row) => row.kind === 'allow');
+  const denied = decisions.filter((row) => row.kind === 'deny');
+  assert.equal(allowed.length, 1, `上限 1 时两个并发必须恰好放行一个，实际：${JSON.stringify(decisions.map((row) => row.kind))}`);
+  assert.equal(denied.length, 1, '另一个必须被拒');
+  assert.ok(denied[0].reason.includes('已累计创建 1 个小组长'), denied[0].reason);
 });
 
 test('1.96.1：工具失败时归还预留位（这次派发没有建成 child）', async () => {
@@ -292,28 +300,31 @@ test('1.96.1：只读根目录就能拿到基线（21 > 8 直接拒），不递�
 test('1.96.1：基线读不到时拒绝新建（不再静默 fail-open），且冷却期内快速失败', async () => {
   resetSlowSessions();
   let listCalls = 0;
+  // 1.99.6：用**独立父会话**起干净额度（额度账本进程内共享，同 LEAD 会被前面的用例喂大）。
+  const freshLead = makeAgent('session-lead-no-baseline');
   const { gate } = boot({
     settings: makeSettings({ maxTeammates: 8 }),
     // 没有 sessionQuery；递归目录抛错 → 基线未知。
     subagents: makeSubagentsStub({ onList: () => { listCalls += 1; throw new Error('boom'); } }),
   });
-  const decision = await gate({ name: 'subagent', agent: LEAD, arguments: {} }, allowNext);
-  assert.equal(decision.kind, 'deny');
+  const decision = await gate({ name: 'subagent', agent: freshLead, arguments: {} }, allowNext);
+  assert.equal(decision.kind, 'deny', '没有历史、又读不到基线时必须拒绝（fail-closed）');
   assert.ok(decision.reason.includes('暂时无法校验'), decision.reason);
   const callsAfterFirst = listCalls;
-  const again = await gate({ name: 'subagent', agent: LEAD, arguments: {} }, allowNext);
+  const again = await gate({ name: 'subagent', agent: freshLead, arguments: {} }, allowNext);
   assert.equal(again.kind, 'deny');
   assert.equal(listCalls, callsAfterFirst, '冷却期内不应重复读取目录');
 });
 
 test('1.96.1：没有直属目录投影时退回 listDescendants，历史额度仍能拦住', async () => {
   resetSlowSessions();
-  const rows = catalogRows(9).map((row) => ({ ...row, kind: 'child', parentId: LEAD.id, depth: 1, hasChildren: false }));
+  const deepLead = makeAgent('session-lead-fallback');
+  const rows = catalogRows(9).map((row) => ({ ...row, kind: 'child', parentId: deepLead.id, depth: 1, hasChildren: false }));
   const { gate } = boot({
     settings: makeSettings({ maxTeammates: 8 }),
     subagents: makeSubagentsStub({ descendants: rows }),
   });
-  const decision = await gate({ name: 'subagent', agent: LEAD, arguments: {} }, allowNext);
+  const decision = await gate({ name: 'subagent', agent: deepLead, arguments: {} }, allowNext);
   assert.equal(decision.kind, 'deny');
   assert.ok(decision.reason.includes('已累计创建 9 个小组长'), decision.reason);
 });

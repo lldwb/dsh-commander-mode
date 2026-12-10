@@ -8,6 +8,7 @@
  * - `taskView()` 是 JSON-lossless（dsh-tools 的 `snapshotJsonValue` 会拒绝 undefined）。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

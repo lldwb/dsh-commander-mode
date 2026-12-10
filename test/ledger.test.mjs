@@ -8,6 +8,7 @@
  * - 任务按会话隔离、终态不可复活、写保护真的不落盘。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

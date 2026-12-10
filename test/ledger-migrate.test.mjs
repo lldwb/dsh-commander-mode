@@ -8,6 +8,7 @@
  * - 安全边界：dry-run 不写、损坏不覆盖、apply 先备份、二次运行幂等。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

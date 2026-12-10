@@ -9,6 +9,7 @@
  * 修法：默认改成 **8**，与协议口径一致；`0` 仍表示"不限"（显式选择），`>0` 可收紧。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

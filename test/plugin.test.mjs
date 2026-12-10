@@ -13,6 +13,7 @@
  *    名册变化时重建 specialist。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

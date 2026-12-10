@@ -9,6 +9,7 @@
  * `task.writeScopes` / `task.sources.boardTaskId`），并新增四条任务质量检查（契约 §9.3）。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

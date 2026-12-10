@@ -13,6 +13,7 @@
  * "依赖缺一个就不执行"的行为。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

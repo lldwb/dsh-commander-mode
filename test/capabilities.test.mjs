@@ -16,6 +16,7 @@
  * 4. `toEntry` / `specialistPresetPlugins` 的既有契约不变（specialist 路径没被改坏）。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';

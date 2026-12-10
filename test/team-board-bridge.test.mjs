@@ -5,6 +5,7 @@
  * "在什么情况下它是 no-op"、"板上状态怎么映射七态"、"写作用域为什么必须清洗"。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

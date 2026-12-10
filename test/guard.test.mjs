@@ -10,6 +10,7 @@
  * 所以下面每一条"拿不准"的分支都断言成**放行**。
  */
 
+import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

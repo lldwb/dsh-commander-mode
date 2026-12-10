@@ -167,6 +167,19 @@ import {
 import { buildTicketTools, ticketReportTool } from './lib/ticket-tools.js';
 import { createWorkflowTool } from './lib/workflow-tool.js';
 import { resolveRootSessionId } from './lib/root-session.js';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  BRANCH_LEDGER_FILE,
+  emptyBranchLedger,
+  loadBranchLedger,
+  bumpQuota,
+  quotaOf,
+  raiseBase,
+  refundQuota,
+  saveBranchLedger,
+} from './lib/branch-ledger.js';
+import { resolveLedgerFile } from './lib/ledger.js';
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
 import { liveSessionsByName, planOwnerBackfill } from './lib/owner-backfill.js';
@@ -2043,6 +2056,77 @@ export function apply(ctx) {
    * @type {Map<string, number>}
    */
   const durableBranchCounts = new Map();
+
+  /**
+   * 1.99.6：**额度账本（落盘）** —— 额度的**唯一真相**。
+   *
+   * 1.96.1 的「内存基线 + 内存增量」有两处会漂（现场 session-226682a2：上限 8 却建成 10 个）：
+   * 1. 增量只在基线**已缓存**时才 +1；基线读取一旦超时，之后 `agent/created` 全都不再累加
+   *    （额度退化成 0 + 0）；
+   * 2. 基线读的是"活着的下级数"，**跨重启退回活数**——那个会话多次重启，每重启一次
+   *    额度就回到当时活着的数量，于是又能建。
+   *
+   * 新口径（见 `lib/branch-ledger.js`）：`额度 = base + ids.size`，落盘、单调、幂等。
+   *
+   * @type {object}
+   */
+  //
+  // ⚠️ **按账本文件路径分区**：额度是"每个父会话"的，但账本对象是进程级单例。
+  // 同一进程里如果有多套组合（测试夹具、多个 profile 共享一个宿主）用不同的 `stateDir`，
+  // 共用一个对象就会互相串味——测试里表现为"前面的用例把额度用完，后面的用例被拒"。
+  // 所以这里用 `Map<账本路径, 状态>`，路径空串（无法解析）也作为一个合法键。
+  /** @type {Map<string, object>} */
+  const branchLedgers = new Map();
+  let branchLedgerFileCache;
+
+  /** 当前账本状态（按路径分区）。 */
+  function currentBranchLedger() {
+    const key = branchLedgerFile();
+    let state = branchLedgers.get(key);
+    if (state !== undefined) return state;
+    if (key === '') {
+      state = emptyBranchLedger();
+    } else {
+      const loaded = loadBranchLedger(key, ctx.logger);
+      state = loaded.state;
+      for (const warning of loaded.warnings) ctx.logger?.warn?.('commander-mode: %s', warning);
+    }
+    branchLedgers.set(key, state);
+    return state;
+  }
+
+  /**
+   * 账本文件路径（与任务登记册同目录，跟 `stateDir` 走）。
+   *
+   * @returns {string} 路径；解析失败给空串（退化为内存账本，仍然可用）。
+   */
+  function branchLedgerFile() {
+    if (branchLedgerFileCache !== undefined) return branchLedgerFileCache;
+    try {
+      const options = readOptions();
+      const ledgerPath = resolveLedgerFile({
+        stateDir: typeof options?.stateDir === 'string' ? options.stateDir : '',
+        home: homedir(),
+      });
+      branchLedgerFileCache = ledgerPath === '' ? '' : join(dirname(ledgerPath), BRANCH_LEDGER_FILE);
+    } catch (error) {
+      ctx.logger?.warn?.('commander-mode: 解析额度账本路径失败（退化为内存账本）：%o', error);
+      branchLedgerFileCache = '';
+    }
+    return branchLedgerFileCache;
+  }
+
+  /** 首次访问时读盘（失败按空账本，绝不抛）。 */
+  function ensureBranchLedger() {
+    currentBranchLedger();
+  }
+
+  /** 记账后落盘（失败只 warn，内存账本仍然生效）。 */
+  function persistBranchLedger() {
+    const file = branchLedgerFile();
+    if (file === '') return;
+    saveBranchLedger(file, currentBranchLedger(), ctx.logger);
+  }
   /** @type {Map<string, Promise<{ known: boolean, count?: number }>>} */
   const durableBranchCountInflight = new Map();
   /** 根目录读取超时的哨兵（与「不支持」区分：超时不再退回更慢的递归读取）。 */
@@ -2098,8 +2182,14 @@ export function apply(ctx) {
    */
   function reserveBranchSlot(parentSessionId) {
     const entry = liveReservation(parentSessionId);
-    if (entry === undefined) branchReservations.set(parentSessionId, { count: 1, at: Date.now() });
-    else entry.count += 1;
+    if (entry === undefined) {
+      branchReservations.set(parentSessionId, { count: 1, at: Date.now() });
+      return 0;
+    }
+    // 返回"我前面已经有几个在途"：并发兄弟据此排序，先来的不会被后来的挡住。
+    const others = entry.count;
+    entry.count += 1;
+    return others;
   }
 
   /**
@@ -2248,44 +2338,72 @@ export function apply(ctx) {
    * @returns {Promise<{ kind: 'deny', reason: string } | undefined>} 拒绝决策或放行。
    */
   async function decideAndReserveBranch(parentSessionId, layer, signal) {
-    const seed = await ensureDurableBranchCount(parentSessionId, signal);
-    if (!seed.known) {
-      // 1.96.1：读不到基线时**不再静默放行**（那是 23 > 8 的直接原因），改为可重试的拒绝。
-      ctx.logger?.warn?.(
-        'commander-mode: 分支额度基线读不到，拒绝新建以免无限放行（%s，会话 %s）',
-        layer.kind, parentSessionId,
-      );
-      return evaluateBranchLimitUnavailable({ kind: layer.kind, limit: layer.limit, ownerLabel: layer.ownerLabel });
+    ensureBranchLedger();
+    // 1.99.6 的三条**必须同时成立**的约束（每一条都是真机踩出来的）：
+    //
+    // 1) **同步先占位**：同一步里模型会连发多个 `subagent`，它们都在第一个 `await`
+    //    处让出，看不到彼此 → 一起越过上限（沙箱上限 2，建成 3 个）。所以先同步占位。
+    // 2) **首次判定要等基线**：历史已经超限的会话（例如已建 21 个、上限 8）必须**立刻**
+    //    被拒，不能等异步抬升——那是 fail-open 的老路。之后基线进缓存，后续判定全同步。
+    // 3) **放行即记账**（不等 `agent/created`）：那一刻 `requestHeader()` 还是 undefined，
+    //    `noteBranchChild` 永远早退 → 额度从没记过（现场 session-226682a2：上限 8 建成 10 个）。
+    const ownSlot = reserveBranchSlot(parentSessionId);
+    let keepReservation = false;
+    try {
+      const seeded = await ensureDurableBranchCount(parentSessionId, signal);
+      const before = quotaOf(currentBranchLedger(), parentSessionId);
+      if (seeded.known && Number.isFinite(seeded.count)) {
+        try {
+          const raised = raiseBase(currentBranchLedger(), parentSessionId, seeded.count);
+          if (raised.changed) persistBranchLedger();
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 抬升基线失败（忽略，账本仍生效）：%o', error);
+        }
+      } else if (before.count === 0) {
+        // 既没有历史、又读不到目录 → fail-closed（可重试），不给无限放行留口子。
+        ctx.logger?.warn?.(
+          'commander-mode: 分支额度未知（无历史且基线读不到），拒绝新建（%s，会话 %s）',
+          layer.kind, parentSessionId,
+        );
+        return evaluateBranchLimitUnavailable({ kind: layer.kind, limit: layer.limit, ownerLabel: layer.ownerLabel });
+      }
+      const quota = quotaOf(currentBranchLedger(), parentSessionId);
+      // 额度 = 账本已占用 + **比我先到的在途调用**（用预留序号，不用 pending-1：
+      // 并发兄弟是同时进来的，扣"自己一个"无法区分先后，会让先来的被后来的挡住）。
+      // 旧口径（默认）还叠加 `createdAfterSeed`（agent/created 兑现的增量）——
+      // 那是 1.99.5 及以前的唯一计数来源，不能在新代码里丢掉。
+      const legacyCreated = readOptions()?.countQuotaOnAllow === true
+        ? 0
+        : (createdAfterSeed.get(parentSessionId) ?? 0);
+      const current = quota.count + legacyCreated + ownSlot;
+      const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
+      if (decision.kind === 'deny') {
+        ctx.logger?.info?.(
+          'commander-mode: 分支上限拒绝（%s，当前 %d / 上限 %d，会话 %s）',
+          layer.kind, current, layer.limit, parentSessionId,
+        );
+        return decision;
+      }
+      // 1.99.6：放行即记账（默认关，见 config 的 countQuotaOnAllow 说明）。
+      if (readOptions()?.countQuotaOnAllow === true) {
+        try {
+          bumpQuota(currentBranchLedger(), parentSessionId);
+          persistBranchLedger();
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 占用额度失败（内存账本仍生效）：%o', error);
+        }
+      } else {
+        // 旧口径（1.99.5 及以前）：额度靠"预留位 + agent/created 兑现"。
+        // 放行时**保留**占位，由 noteBranchChild / 工具失败路径归还。
+        keepReservation = true;
+      }
+      return undefined;
+    } finally {
+      // 放行且走旧口径时保留占位（由创建兑现/失败归还）；其余情况立即释放。
+      if (!keepReservation) releaseBranchReservation(parentSessionId);
     }
-    // 1.96.1：基线 + 基线之后的新建 + 正在派发中的预留位。
-    const created = createdAfterSeed.get(parentSessionId) ?? 0;
-    const pending = pendingBranchCount(parentSessionId);
-    const current = seed.count + created + pending;
-    const decision = evaluateBranchLimit({ kind: layer.kind, parentSessionId, current, limit: layer.limit, ownerLabel: layer.ownerLabel });
-    if (decision.kind === 'deny') {
-      ctx.logger?.info?.(
-        'commander-mode: 分支上限拒绝（%s，当前 %d / 上限 %d，会话 %s）',
-        layer.kind, current, layer.limit, parentSessionId,
-      );
-      return decision;
-    }
-    // 放行即占位：并发的下一个调用会看到这个预留位。
-    reserveBranchSlot(parentSessionId);
-    return undefined;
   }
 
-  // 1.89.0：热挂载时把**已存在的活下级**补记进注册表。
-  // 否则累计额度从 0 起算，老会话可以再多建 n 个——与「额度不随结束回收」的口径冲突。
-  // 只读 header（不遍历树）；读取失败一律忽略（后续 agent/created 会补）。
-  try {
-    const agentsService = getService('agents');
-    const liveAgents = agentsService !== undefined && typeof agentsService.list === 'function'
-      ? agentsService.list()
-      : [];
-    for (const live of Array.isArray(liveAgents) ? liveAgents : []) noteBranchChild(live);
-  } catch {
-    // fail-open：读不到就在本进程内少算，最多多放几个；不会卡死。
-  }
 
   /**
    * 1.87.0：记一个下级（`agent/created` 时调用）。
@@ -2308,10 +2426,23 @@ export function apply(ctx) {
       if (firstSeen !== true) return;
       // 这次创建兑现了一次「预留位」（并行调用时预先占的额度）。
       releaseBranchReservation(parentSessionId);
-      // 基线已读过：本次是基线之后的新建，单独累加（基线快照里没有它）。
-      if (durableBranchCounts.has(parentSessionId)) {
-        createdAfterSeed.set(parentSessionId, (createdAfterSeed.get(parentSessionId) ?? 0) + 1);
+      // 1.99.6：旧口径（`countQuotaOnAllow` 关，即默认）仍然靠这里累加增量：
+      // 放行时占的预留位在此兑现，同时给 `createdAfterSeed` +1。
+      // 新口径（开关打开）不用这条路径 —— 额度已经在放行时 bump 进账本。
+      if (readOptions()?.countQuotaOnAllow !== true) {
+        if (durableBranchCounts.has(parentSessionId)) {
+          createdAfterSeed.set(parentSessionId, (createdAfterSeed.get(parentSessionId) ?? 0) + 1);
+        }
       }
+      // 1.99.6：账本口径下**这里不再计入额度**（见下）。
+      //
+      // 真机探针证明：`agent/created` 触发时 `agent.session.requestHeader()` 返回 **undefined**，
+      // 所以上面「读 header 拿 parentSession」那两行**永远早退**——额度从没在这里记过数。
+      // 这就是 session-226682a2「上限 8 却建成 10 个小组长」的真正根因：
+      // 判定逻辑是对的，输入却永远是 0。
+      //
+      // 额度改由门禁自己记账：放行时 `bumpQuota`（落盘）、工具失败时 `refundQuota`。
+      // 这样完全不依赖这个时刻还不可用的 header。
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录下级失败（忽略）：%o', error);
     }
@@ -2885,6 +3016,17 @@ export function apply(ctx) {
       // 1.96.1：分支预留位在工具失败时归还——这次派发没有建成 child，不能占额度。
       if ((exec?.name === 'subagent' || exec?.name === 'subagent_fork') && _result?.isError === true) {
         releaseBranchReservation(sessionIdOf(agent));
+        // 1.99.6：放行时占的额度要还（这次没建成人）。
+        try {
+          const parentSessionId = sessionIdOf(agent);
+          if (parentSessionId !== undefined) {
+            ensureBranchLedger();
+            const refunded = refundQuota(currentBranchLedger(), parentSessionId);
+            if (refunded.refunded) persistBranchLedger();
+          }
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 归还额度失败（只多算不少算）：%o', error);
+        }
       }
       // 7.17.0：记录新建小组长的**功能定位**（不依赖工单——挂 `settleObservedDispatch` 里
       // 会被"必须有 [ticket:t-N]"的前置条件挡掉，那正是本版第一次实现时的漏洞）。
