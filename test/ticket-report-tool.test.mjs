@@ -389,22 +389,23 @@ test('1.97.0 owner：未绑定但登记了具体 owner 名 → 只允许同名�
   assert.equal(ledger.getTask(task.id, ROOT).owner.sessionId, CHILD);
   assert.equal(ledger.reportCalls.length, 1);
 
-  // 1.97.1：调用者名字读不到或只是泛名时，也不能绕过防抢绑（匿名不等于 owner）。
+  // 1.97.2（真实 Loader E2E）：运行时 agent.name 不可信（现场是泛名 `lead`）→ 不能因此
+  // 误拒合法 owner 的首次回报；默认首次绑定，并且不把泛名写回登记册。
   const another = makeTask(ledger, '实现 Y');
   ledger.setOwner(another.id, ROOT, { sessionId: null, name: 'impl-lead-2', alive: null });
-  await assert.rejects(
-    tool.execute({ ticket: another.id, status: 'progress' }, {
-      agent: { name: 'lead', session: { id: CHILD, header: { parentSession: ROOT } } },
-    }),
-    /impl-lead-2/u,
-  );
-  await assert.rejects(
-    tool.execute({ ticket: another.id, status: 'progress' }, {
-      agent: { session: { id: CHILD, header: { parentSession: ROOT } } },
-    }),
-    /impl-lead-2/u,
-  );
-  assert.equal(ledger.getTask(another.id, ROOT).owner.sessionId, null);
+  await tool.execute({ ticket: another.id, status: 'progress' }, {
+    agent: { name: 'lead', session: { id: CHILD, header: { parentSession: ROOT } } },
+  });
+  const genericBound = ledger.getTask(another.id, ROOT);
+  assert.equal(genericBound.owner.sessionId, CHILD, '泛名调用者按首次绑定放行（主路径）');
+  assert.equal(genericBound.owner.name, 'impl-lead-2', '不可信名字不得覆盖登记册里的 owner 名');
+
+  const third = makeTask(ledger, '实现 Z');
+  ledger.setOwner(third.id, ROOT, { sessionId: null, name: 'impl-lead-3', alive: null });
+  await tool.execute({ ticket: third.id, status: 'progress' }, {
+    agent: { session: { id: CHILD, header: { parentSession: ROOT } } },
+  });
+  assert.equal(ledger.getTask(third.id, ROOT).owner.sessionId, CHILD, '读不到名字也按首次绑定放行');
 });
 
 // ------------------------------------------------------------ blocked / attention ---

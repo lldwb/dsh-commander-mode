@@ -2777,6 +2777,9 @@ export function apply(ctx) {
    * 只更新 `assignment.lastReportAt` 与 `report='progress'`（若原本为空），
    * **不动终态**：done / cancelled 仍由指挥官用 `commander_ticket_update` 结算（心跳只记 progress）。
    *
+   * 1.97.2：匹配口径改为 **owner.sessionId 优先、名字兜底**。真实 Loader E2E 发现
+   * `exec.agent.name` 在运行时不可信（现场是泛名 `lead`），只按名字匹配会让心跳再次静默失效。
+   *
    * @param {object} agent - 发出消息的 agent（小组长 / 子智能体）。
    * @returns {void}
    */
@@ -2785,12 +2788,15 @@ export function apply(ctx) {
       const ledger = getService('commanderLedger');
       if (ledger === null || ledger === undefined || typeof ledger.recordReport !== 'function') return;
       const name = typeof agent?.name === 'string' ? agent.name : '';
+      const childSessionId = String(agent?.session?.id ?? '');
       const parentSession = String(agent?.session?.requestHeader?.()?.parentSession ?? '');
-      if (name === '' || parentSession === '') return;
+      if ((name === '' && childSessionId === '') || parentSession === '') return;
       const tasks = typeof ledger.listTasks === 'function' ? ledger.listTasks(parentSession, { includeEnded: false }) : [];
       for (const task of tasks) {
         if (task?.state !== 'working') continue;
-        if (task?.owner?.name !== name) continue;
+        const bySession = childSessionId !== '' && task?.owner?.sessionId === childSessionId;
+        const byName = name !== '' && task?.owner?.name === name;
+        if (!bySession && !byName) continue;
         if (task?.assignment?.report === 'ready') continue;
         ledger.recordReport(task.id, parentSession, {
           // 1.97.0 修：`recordReport` 期望 `{status}`（applyReport 按六态映射七态）；
@@ -2801,7 +2807,7 @@ export function apply(ctx) {
           status: 'progress',
           summary: '（小组长发来消息，自动记为一次进度回报）',
         });
-        ctx.logger?.debug?.('commander-mode: 已把 %s 的消息记为一次进度回报（%s）', name, task.id);
+        ctx.logger?.debug?.('commander-mode: 已把小组长 %s 的消息记为一次进度回报（%s）', bySession ? childSessionId : name, task.id);
         return;
       }
     } catch (error) {

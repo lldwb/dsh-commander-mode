@@ -1063,6 +1063,28 @@ test('1.97.0：小组长 send_message 会被记为一次进度回报（心跳字
   const after = ledger.getTask(task.id, 'session-lead');
   assert.equal(after.assignment.report, 'progress', '心跳必须真的落账（旧代码这里永远是 null）');
   assert.equal(after.assignment.lastReportAt, 1_700_000_000_000);
+
+  // 1.97.2（真实 Loader E2E）：运行时 agent.name 可能是泛名 `lead`，只按名字匹配会再次
+  // 让心跳静默失效；owner.sessionId 才是权威，这里断言「sessionId 命中即落账」。
+  const task2 = ledger.createTask({
+    sessionId: 'session-lead',
+    title: '心跳验证（泛名执行者）',
+    acceptance: ['心跳能落账'],
+    scope: ['reports/'],
+  });
+  ledger.recordAssignment(task2.id, 'session-lead', { channel: 'team', toolName: 'subagent', ref: 'lead' });
+  ledger.setOwner(task2.id, 'session-lead', { sessionId: 'session-child-2', name: 'lead', alive: true });
+  const genericAgent = {
+    name: 'lead',
+    session: {
+      id: 'session-child-2',
+      header: { id: 'session-child-2', parentSession: 'session-lead', origin: 'subagent', delegationDepth: 1 },
+      requestHeader: () => ({ parentSession: 'session-lead' }),
+    },
+  };
+  await post({ name: 'send_message', agent: genericAgent, arguments: { agent: 'lead', message: '进度：还在做' } }, { isError: false }, () => Promise.resolve({ kind: 'allow' }));
+  await flush();
+  assert.equal(ledger.getTask(task2.id, 'session-lead').assignment.report, 'progress', '泛名执行者按 sessionId 命中也应落账');
 });
 
 test('名册里每个 specialist 注册一个 preset 与一个前台工具', async () => {

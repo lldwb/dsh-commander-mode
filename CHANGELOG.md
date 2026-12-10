@@ -5,6 +5,39 @@
 整体变化档 = 结构性 / 破坏性），升版与改动同一次提交、发版打 `v<version>` tag。本文件自
 1.26.2 起建立，更早的版本记录见 `git log`（各版本有 tag）。
 
+## 1.97.2 — 2026-12-10
+
+### 修复：真实运行时 `agent.name` 不可信，1.97.1 的防抢绑会误拒合法 owner（最终 E2E 发现）
+
+最终构建（1.97.1）的 devkit web 沙箱 E2E 里：`subagent` 派出的 lead 第一次调用
+`commander_ticket_report` 被拒——「这张任务（t-1）登记在 final-lead 名下，你不是它」；
+指挥官只能先用 `commander_ticket_update` 重绑 owner，让 lead 重试才成功。根因：真实运行时
+`exec.agent.name` 既不是派发名、也不是空串，而是泛名 `lead`；1.97.1 在“名字不可信”时仍做
+名字比较，于是把**合法 owner 的首次回报**误拒，“按真名修正”也从未生效。单测用 `agent.name`
+打桩，看不到这一点。
+
+修复：
+
+- **owner 归属口径**：`owner.sessionId` 是权威（相等 → 放行；已绑定他人 → 拒绝，与名字无关）；
+  未绑定 → **默认首次绑定**（主路径必须可用）；防抢绑与改名只在调用者名字**可信**（非泛名）
+  时生效，名字不可信时保留登记册原值（不把泛名写回去）。
+- **`noteLeadHeartbeat` 匹配改为 `owner.sessionId` 优先、名字兜底**：否则泛名执行者发消息的
+  心跳会再次静默失效（1.97.0 修的是字段名，这次修的是身份匹配）。
+- 新增 `test/agent-facing-texts.test.mjs`：模型可见文本（协议 / 纪律 / README）里出现的
+  `commander_*` 工具名必须真的注册过；并钉住「`dropped` 不在 report 工具里」这条五态口径。
+- 清理两处开发者注释里的“六态”旧口径（`guard.js` / `attention-surface.js`）。
+
+验证：
+
+- `node --test` 全绿（1182/1182）。
+- **真实 Loader E2E 已在收紧后的构建上重跑通过**（devkit web 沙箱 `final-e2e`）：真实会话
+  `request/header` 里 `commander_ticket_report` 的 schema 是五态
+  `["progress","waiting","ready","blocked","failed"]`；小组长工具表 30 个、含 report；两次
+  调用（第一次被 1.97.1 误拒、第二次成功后落账 `progress`），账本 `history` 可回查、
+  `sources.boardTaskId=task-1`；指挥官根会话 24 个工具、不含 report。
+- 本次 E2E 的失败样本正是上文的“误拒合法 owner”，修复后由单测覆盖同一路径
+  （泛名/空名调用者 → 首次绑定放行；可信名字冲突 → 仍拒绝）。
+
 ## 1.97.1 — 2026-12-10
 
 ### 修复：防抢绑在调用者名字读不到 / 泛名时可绕过（独立复核意见）
@@ -92,8 +125,8 @@
   名字修正」「根解析断链保护」三项收紧；这三项是**语义收紧 + 纯函数重构**，不改变
   「工具可见性 / 根会话落账 / 投影」这条 E2E 验证的接线，最终构建的枚举由单测钉住：
   `test/ticket-report-tool.test.mjs` 断言 `status` 恰为非终态五种（progress / waiting / ready /
-  blocked / failed），`dropped` 直传 execute 必须被拒。收紧**之后未重跑真实 E2E**（时间盒内
-  的明确取舍，如实记录；若要补跑，用同一沙箱脚本即可）。
+  blocked / failed），`dropped` 直传 execute 必须被拒。**收紧后的真实 E2E 见 1.97.2：已重跑
+  通过**（该轮同时暴露了 1.97.1 防抢绑误拒合法 owner 的问题，已在 1.97.2 修复）。
 - 反证（工具可见性）：`test/attention-surface.test.mjs` 断言执行者保留清单含该名字、指挥者
   保留清单不含；独立验证者用插件自己的 `computeHiddenTools` 喂真实 Loader 抓到的 30 个
   小组长工具名验证：含该条目 → 不隐藏，删掉 → 进 deny（会被 `tools.restrict` 摘掉）。
