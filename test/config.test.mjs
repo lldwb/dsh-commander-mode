@@ -347,7 +347,7 @@ test('resolveConfig 把配置解析成协议渲染用的 options', () => {
       // maxTeammates"的裸回退（`resolveConfig({})` 走的是未经 schema 的路径）。
       maxTeammates: 8,
       relaxListAgents: true,
-    countQuotaOnAllow: false,
+    countQuotaOnAllow: true,
       // 3.0.0：三层指挥链门禁（只有小组长改进度/排期、指挥官不直调子智能体）默认开启。
       delegationHierarchy: true,
       blockedTools: [...DEFAULT_BLOCKED_TOOLS],
@@ -472,7 +472,7 @@ test('resolveConfig 解引用所有 volatile 字段', () => {
     minTurnAdvances: 2,
     maxFanoutPerLead: 4,
     maxTeammates: 9,
-      countQuotaOnAllow: false,
+      countQuotaOnAllow: true,
     relaxListAgents: true,
     delegationHierarchy: false,
     blockedTools: ['read'],

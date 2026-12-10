@@ -1,3 +1,30 @@
+## 1.99.10 — 2026-12-10
+
+### `countQuotaOnAllow` 翻成默认开（额度上限修复正式生效），并如实记录"为何仍需重启"
+
+用户问「能不能不重启生效」，先尝试了「运行时覆盖文件」方案，**按用户要求撤掉**（不采用该设计）。
+最终就是**把默认值翻成 true**：代码与测试准备好，等下一次重启生效。
+
+**做了什么**：
+
+- `countQuotaOnAllow` 的 schema 默认与 `resolveConfig` 回退都从 `false` 改成 `true`
+  —— 即「放行即记账」成为默认额度口径，`agent/created` 读不到 header 的老路不再依赖；
+- 两条**旧口径**用例（验证 `agent/created` 增量 + 目录基线这套机制本身）显式固定
+  `countQuotaOnAllow: false`，保留旧机制回归价值，且与默认值解耦；
+- 验证：`node --test` **1358/1358** 全绿。
+
+**为什么仍要重启（实测结论，写清以免下次再试）**：
+
+- `countQuotaOnAllow` 读的是 `this.config` —— **Loader 在 mount 行时注入的快照**；
+- `devkit_fast_restart`（HMR `partialReload`）只**替换模块、重建 fiber**，能换代码，
+  但**不会重新 mount 行、也不会刷新这份 config 快照**；
+- 改 profile patch 同理：patch 在启动时解析，运行中改文件不重读。
+- 所以「配置类」开关的生效方式是**重启**（或重新 mount 行）；HMR 只解决"代码逻辑"改动。
+
+**当前生效状态（重启前）**：运行中的宿主仍是 1.99.9 的 `false` 口径；下次重启后自动变成
+`true`，届时额度上限才真正生效（1.99.8 已真机验证：上限 2 → 恰好 2 个建成、磁盘
+`count=2`）。
+
 # Changelog
 
 本插件的改动记在这里；版本号按 dsh-plugin-devkit《工作区约定》§2 的档位编码（补丁档 =

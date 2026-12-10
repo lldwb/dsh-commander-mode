@@ -28,7 +28,14 @@ import { LEAD, SUBAGENT, TEAMMATE, defaultRoster, flush, listenerOf, makeCtx, ma
  * @returns {{ listener: Function, record: object, settings: object }} 监听器与记录。
  */
 function boot(apply, initial = {}) {
-  const settings = makeSettings({ options: initial.options, specialists: initial.specialists ?? defaultRoster() });
+  // 1.99.10：本文件测的是**派发通道**规则，与额度无关。
+  // 而额度账本是进程级共享、按父会话 id 记账的 —— 同一用例里循环调多次 `subagent`
+  // 会把额度吃光，后面就变成"额度拒绝"而不是"通道规则拒绝"，断言失去意义。
+  // 所以这里把小组长上限设成 0（= 不限），让额度门禁完全不介入。
+  const settings = makeSettings({
+    options: { maxTeammates: 0, ...(initial.options ?? {}) },
+    specialists: initial.specialists ?? defaultRoster(),
+  });
   const made = makeCtx({ settings });
   if (initial.ledger !== undefined) {
     // 账本服务不在 helpers 的默认服务集里：用 ctx.get 的包装注入（必须在 apply 之前，

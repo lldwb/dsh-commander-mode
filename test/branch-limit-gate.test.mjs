@@ -305,10 +305,12 @@ test('1.99.7 回归：两个 apply 实例共用账本 —— 落盘不许丢掉�
   assert.ok(ids.includes('session-inst-p'), `磁盘账本丢了 P（被另一实例的旧快照覆盖）：${ids.join(',')}`);
 });
 
+// 1.99.10：这条验证的是**旧口径**（agent/created 增量 + 目录基线）的机制本身，
+// 显式固定 countQuotaOnAllow: false —— 默认口径已换成「放行即记账」，此处的计数来源不同。
 test('1.96.1 回归：下级事件只送给全局监听，第 cap+1 个创建被拒（旧代码这里是放行）', async () => {
   resetSlowSessions();
   const { gate, record, emitAgentEvent } = boot({
-    settings: makeSettings({ maxTeammates: 2 }),
+    settings: makeSettings({ maxTeammates: 2, countQuotaOnAllow: false }),
     sessionQuery: makeCatalogQuery([]),
   });
   // 前提：主监听（scope-filtered）与全局计数监听是两个独立监听——修的就是这个区别。
@@ -328,6 +330,7 @@ test('1.96.1 回归：下级事件只送给全局监听，第 cap+1 个创建被
   assert.ok(decision.reason.includes('已累计创建 2 个小组长'), decision.reason);
 });
 
+// 1.99.10：同上——验证旧口径从目录基线读历史额度的能力。
 test('1.96.1：只读根目录就能拿到基线（21 > 8 直接拒），不递归读整棵子树', async () => {
   // 1.99.9：这条验证的是**旧口径**（agent/created 增量 + 预留位）的机制，
   // 而默认口径已换成「放行即记账」——显式声明，保留旧行为回归价值。
