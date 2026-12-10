@@ -180,6 +180,21 @@ import {
   saveBranchLedger,
 } from './lib/branch-ledger.js';
 import { resolveLedgerFile } from './lib/ledger.js';
+
+/**
+ * 1.99.7：**额度账本必须是模块级单例**。
+ *
+ * 现场（真机探针）：同一个进程里 `apply()` 会被调用**两次**（顶层 `commander-mode` 行
+ * 与 preset 里的 `dsh-commander-mode/agent` 行各挂一次）。如果账本状态放在 `apply` 的闭包里，
+ * 就是**两套内存账本**：两边各自从磁盘加载、各自 bump、**后写的覆盖前写的**。
+ * 真机表现就是「内存里 count=2，落盘却只有 1」——重启后少算 1 个额度。
+ *
+ * 所以放到模块级：同进程的所有实例共用同一份（按账本文件路径分区）。
+ * 模块本身按 URL 加载一次，`apply` 跑几次都只有这一份。
+ *
+ * @type {Map<string, object>}
+ */
+const SHARED_BRANCH_LEDGERS = new Map();
 import { createUserStopRegistry, isUserStop } from './lib/user-stop.js';
 import { detectRepeatedReminders, renderNormsDigest } from './lib/norms.js';
 import { liveSessionsByName, planOwnerBackfill } from './lib/owner-backfill.js';
@@ -2075,8 +2090,8 @@ export function apply(ctx) {
   // 同一进程里如果有多套组合（测试夹具、多个 profile 共享一个宿主）用不同的 `stateDir`，
   // 共用一个对象就会互相串味——测试里表现为"前面的用例把额度用完，后面的用例被拒"。
   // 所以这里用 `Map<账本路径, 状态>`，路径空串（无法解析）也作为一个合法键。
-  /** @type {Map<string, object>} */
-  const branchLedgers = new Map();
+  // 账本状态在模块级共享（见 SHARED_BRANCH_LEDGERS 的说明）；这里只保留本实例的路径缓存。
+  const branchLedgers = SHARED_BRANCH_LEDGERS;
   let branchLedgerFileCache;
 
   /** 当前账本状态（按路径分区）。 */
@@ -2125,7 +2140,7 @@ export function apply(ctx) {
   function persistBranchLedger() {
     const file = branchLedgerFile();
     if (file === '') return;
-    saveBranchLedger(file, currentBranchLedger(), ctx.logger);
+    const ok = saveBranchLedger(file, currentBranchLedger(), ctx.logger);
   }
   /** @type {Map<string, Promise<{ known: boolean, count?: number }>>} */
   const durableBranchCountInflight = new Map();

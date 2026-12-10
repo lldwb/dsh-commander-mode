@@ -23,6 +23,8 @@
 
 import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { apply } from '../agent.js';
@@ -256,6 +258,33 @@ test('1.96.1：重复 add（resume 的重复 agent/created）不重复计额度'
   assert.equal(registry.add('session-parent', 'session-child'), true);
   assert.equal(registry.add('session-parent', 'session-child'), false);
   assert.equal(registry.createdCount('session-parent'), 1);
+});
+
+test('1.99.7 回归：两个 apply 实例共用账本 —— 落盘不许丢掉另一个实例记的额度', async () => {
+  // 现场（真机探针）：`apply()` 在同一进程里被调用两次（顶层行 + preset 子行）。
+  // 若账本放在 apply 闭包里，两个实例各有一份内存快照，**后写的会覆盖前写的**：
+  // 真机表现是「内存 count=2、落盘 count=1」，重启后少算 1 个额度。
+  //
+  // 这条断言**读磁盘**而不是读内存：内存里各自那份是对的，只有落盘才暴露覆盖。
+  resetSlowSessions();
+  const settings = makeSettings({ maxTeammates: 2, countQuotaOnAllow: true });
+  const a = boot({ settings, sessionQuery: makeCatalogQuery([]) });
+  const b = boot({ settings, sessionQuery: makeCatalogQuery([]) });
+
+  // B 先加载账本（磁盘此时为空）并记一个父会话 → B 的内存快照里没有 P。
+  assert.deepEqual(await b.gate({ name: 'subagent', agent: makeAgent('session-inst-q'), arguments: {} }, allowNext), { kind: 'allow' });
+  // A 记 P（A 从磁盘加载，能看到 Q）。
+  assert.deepEqual(await a.gate({ name: 'subagent', agent: makeAgent('session-inst-p'), arguments: {} }, allowNext), { kind: 'allow' });
+
+  // B 再写第三个父会话 —— 未共享时 B 用它**加载时的旧快照**（只有 Q）整体覆盖磁盘，把 P 抹掉。
+  assert.deepEqual(await b.gate({ name: 'subagent', agent: makeAgent('session-inst-r'), arguments: {} }, allowNext), { kind: 'allow' });
+
+  // 关键：磁盘上必须同时有 Q 和 P（未共享时 B 的旧快照会把 P 抹掉）。
+  const ledgerPath = join(process.env.DSH_HOME, 'commander', 'branch-quota.json');
+  const state = JSON.parse(readFileSync(ledgerPath, 'utf8'));
+  const ids = Object.keys(state.parents ?? {});
+  assert.ok(ids.includes('session-inst-q'), `磁盘账本丢了 Q：${ids.join(',')}`);
+  assert.ok(ids.includes('session-inst-p'), `磁盘账本丢了 P（被另一实例的旧快照覆盖）：${ids.join(',')}`);
 });
 
 test('1.96.1 回归：下级事件只送给全局监听，第 cap+1 个创建被拒（旧代码这里是放行）', async () => {
