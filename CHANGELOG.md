@@ -1,3 +1,35 @@
+## 1.99.11 — 2026-12-10
+
+### 发现并修掉一个潜伏缺陷：`degenerationGuard` 一直读不到，**退化看门狗从没启用过**
+
+复盘本轮"配置开关不生效"时，顺着同一条线索（`schema` 声明 ≠ `resolveConfig` 读得到）
+又查出一个更早潜伏的同类缺陷：
+
+- `agent.js` 写的是 `if (readOptions().degenerationGuard === false) return;`，
+  看起来是"默认开、可关"；
+- 但 `resolveConfig()` 输出的 `options` 里**从来没有这个键**，于是
+  `undefined === false` 恒为 `false` —— 判断条件永不成立，**看门狗从未生效**。
+
+修：在 `resolveConfig` 的 `options` 里补 `degenerationGuard: readFlag(…, true)`
+（默认 true，与 schema 默认一致）。**行为变化**：退化看门狗从此真正启用
+（它会中断重复输出的退化回合）——这是它本来该有的行为。
+
+**新增门禁 `test/27-config-reachability.test.mjs`（6 条，可证伪）**：
+
+- schema 的每个键必须能被 `resolveConfig({}).options` 读到**或**在 `INTENTIONALLY_UNREAD`
+  清单里（每条要求写明理由）；
+- 该清单不许腐烂（列进去的键必须还在 schema 里）；
+- `options` 不许出现 schema 之外的"幽灵键"；`KNOWN_CONFIG_KEYS` 与 schema 一致；
+- 把本次两个事故键（`countQuotaOnAllow` / `degenerationGuard`）钉成回归项。
+
+**反证已验证**：删掉 `degenerationGuard` 那行读取 → 3 条门禁立刻变红。
+
+**新增文档 `docs/lessons-quota-and-config.md`**：本轮（1.99.4–1.99.11）完整复盘，八条可复用判据
+（配置可达性 / 事件时刻字段未就绪 / apply 多实例 / 判定路径不能 await / HMR 边界 /
+落盘与测试隔离 / 两套口径共存 / 做对了什么）。
+
+验证：`node --test` **1364/1364** 全绿。
+
 ## 1.99.10 — 2026-12-10
 
 ### `countQuotaOnAllow` 翻成默认开（额度上限修复正式生效），并如实记录"为何仍需重启"
