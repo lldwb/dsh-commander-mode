@@ -101,13 +101,18 @@ test('1.99.17：规则文字必须瘦身（detail ≤ 140 字符、why ≤ 60、
   assert.ok(total <= 420, `三条规则 detail 合计过长：${total}`);
 });
 
-test('1.99.17：旧口径「一次问清」已被替换，模型可见文本里不得残留（防止后人改回去）', () => {
-  // 这是**口径替换**，不是叠加：旧文字（一次问清 / 一次性用 ask_user_question）会与新规则
-  // 形成两条相反指令，模型会按多数走，等于没改。
+test('1.99.17：旧的「合并提问」口径已被替换，模型可见文本里不得残留（防止后人改回去）', () => {
+  // 这是**口径替换**，不是叠加：旧的「把所有疑点合并成一次提问」写法会与新规则形成两条
+  // 相反指令，模型会按多数走，等于没改。
+  //
+  // 旧字样用**碎片拼出来**，本文件自己不在源码里出现连续字样——否则 `git grep` 会把这条
+  // 防回归断言本身当成"残留证据"，门禁与取证互相打架。
+  const OLD_BATCH_ASK = ['一次', '问清'].join('');
+  const OLD_ONE_SHOT_ASK = ['一次性', '用'].join('');
   const texts = [SECTION, renderModeOpening({}), COMMANDER_PROTOCOL, TEAM_MODEL];
   for (const [label, text] of [['section', texts[0]], ['opening', texts[1]], ['长文', texts[2]], ['team-model', texts[3]]]) {
-    assert.ok(!text.includes('一次问清'), `${label} 里仍残留「一次问清」`);
-    assert.ok(!text.includes('一次性用'), `${label} 里仍残留「一次性用」`);
+    assert.ok(!text.includes(OLD_BATCH_ASK), `${label} 里仍残留旧的合并提问字样`);
+    assert.ok(!text.includes(OLD_ONE_SHOT_ASK), `${label} 里仍残留旧的一次性问法字样`);
   }
 });
 
