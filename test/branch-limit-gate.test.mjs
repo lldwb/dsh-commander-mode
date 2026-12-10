@@ -23,8 +23,9 @@
 
 import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 import { apply } from '../agent.js';
@@ -66,8 +67,17 @@ const LEAD = makeAgent('session-lead');
  * @param {object} [overrides] - 覆盖项。
  * @returns {object} `commanderSettings` 服务替身。
  */
+let settingsSeq = 0;
+
 function makeSettings(overrides = {}) {
   const base = {
+    // 1.99.8：**每次 makeSettings 给一个独立的 stateDir**。
+    // 额度账本按「账本文件路径」分区缓存，而路径由 stateDir 决定 —— 这样每条用例
+    // 拿到自己的账本，不会因为固定父会话 id + 进程内共享而互相吃额度。
+    stateDir: join(tmpdir(), 'dsh-quota-test-' + String(++settingsSeq)),
+    // 额度口径有两条（新的「放行即记账」与旧的「agent/created 计数」）。夹具默认走**旧口径**，
+    // 专门验证新口径的用例在 overrides 里显式写 countQuotaOnAllow: true。
+    countQuotaOnAllow: false,
     ...resolveConfig(undefined).options,
     requireTicket: false,
     requireMandate: false,
@@ -267,7 +277,14 @@ test('1.99.7 回归：两个 apply 实例共用账本 —— 落盘不许丢掉�
   //
   // 这条断言**读磁盘**而不是读内存：内存里各自那份是对的，只有落盘才暴露覆盖。
   resetSlowSessions();
-  const settings = makeSettings({ maxTeammates: 2, countQuotaOnAllow: true });
+  // 两个实例必须**共用同一个 stateDir**（同一份账本文件），才能验证"跨实例写盘不覆盖"。
+  const sharedStateDir = join(tmpdir(), 'dsh-quota-cross-instance');
+  // 固定路径 → 上一次运行可能留下账本，先清掉（否则额度从旧的开始算，断言不稳）。
+  try {
+    rmSync(join(sharedStateDir, 'branch-quota.json'), { force: true });
+    rmSync(join(sharedStateDir, 'ledger.json'), { force: true });
+  } catch { /* 清理失败不影响 */ }
+  const settings = makeSettings({ maxTeammates: 2, countQuotaOnAllow: true, stateDir: sharedStateDir });
   const a = boot({ settings, sessionQuery: makeCatalogQuery([]) });
   const b = boot({ settings, sessionQuery: makeCatalogQuery([]) });
 
@@ -280,7 +297,7 @@ test('1.99.7 回归：两个 apply 实例共用账本 —— 落盘不许丢掉�
   assert.deepEqual(await b.gate({ name: 'subagent', agent: makeAgent('session-inst-r'), arguments: {} }, allowNext), { kind: 'allow' });
 
   // 关键：磁盘上必须同时有 Q 和 P（未共享时 B 的旧快照会把 P 抹掉）。
-  const ledgerPath = join(process.env.DSH_HOME, 'commander', 'branch-quota.json');
+  const ledgerPath = join(sharedStateDir, 'branch-quota.json');
   const state = JSON.parse(readFileSync(ledgerPath, 'utf8'));
   const ids = Object.keys(state.parents ?? {});
   assert.ok(ids.includes('session-inst-q'), `磁盘账本丢了 Q：${ids.join(',')}`);

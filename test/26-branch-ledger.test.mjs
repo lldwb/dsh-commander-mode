@@ -29,6 +29,8 @@ import {
   countChild,
   emptyBranchLedger,
   loadBranchLedger,
+  mergeInto,
+  bumpQuota,
   quotaOf,
   raiseBase,
   sanitizeBranchLedger,
@@ -168,4 +170,49 @@ test('诊断口径：quotaOf 同时给出 base 与 ids（拒绝文案能说清�
   raiseBase(state, 'p', 5);
   countChild(state, 'p', 'c-6');
   assert.deepEqual(quotaOf(state, 'p'), { count: 6, base: 5, ids: 1, bumped: 0 });
+});
+
+// ------------------------------------------------ 1.99.8 跨实例合并写 ---
+
+test('并集合并：base/count 取大、ids 取并集（单调）', () => {
+  const target = emptyBranchLedger();
+  target.parents.p = { base: 1, ids: ['c-1'], count: 2 };
+  const source = emptyBranchLedger();
+  source.parents.p = { base: 3, ids: ['c-2'], count: 1 };
+  assert.equal(mergeInto(target, source), true);
+  assert.deepEqual(target.parents.p, { base: 3, ids: ['c-1', 'c-2'], count: 2 });
+});
+
+test('并集合并：不认识的父会话被加进来（另一个实例记的额度不丢）', () => {
+  const target = emptyBranchLedger();
+  const source = emptyBranchLedger();
+  source.parents.other = { base: 0, ids: ['x-1'], count: 1 };
+  mergeInto(target, source);
+  // other: base 0，ids 1 条、count 1 次 —— 两者是**同一批创建**的两种记法，额度取 max 而不是相加。
+  assert.deepEqual(quotaOf(target, 'other'), { count: 1, base: 0, ids: 1, bumped: 1 });
+});
+
+test('跨实例写盘不覆盖：另一个实例先写 P，本实例用**旧快照**再写也不能抹掉 P', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'branch-quota.json');
+  try {
+    // 实例 A：写 P（模拟另一个模块实例已经落盘）
+    const a = emptyBranchLedger();
+    bumpQuota(a, 'p');
+    saveBranchLedger(file, a);
+
+    // 实例 B：手里是**写盘前加载的旧快照**（完全不知道 P），只记了 Q
+    const b = emptyBranchLedger();
+    b.parents.q = { base: 0, ids: [], count: 1 };
+    saveBranchLedger(file, b);
+
+    // 磁盘上 P 必须还在（旧实现在这里会把 P 覆盖掉）
+    const disk = loadBranchLedger(file).state;
+    assert.ok(disk.parents.p !== undefined, 'P 被覆盖了：写盘必须读回并集会丢另一个实例的额度');
+    assert.ok(disk.parents.q !== undefined, 'Q 也应该在');
+    // 且 b 的内存也被并回了 P（后续判定能看到）
+    assert.ok(b.parents.p !== undefined, '写盘时应该把磁盘上的 P 并回内存，否则本实例后续判定又少算');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
