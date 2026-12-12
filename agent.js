@@ -107,8 +107,6 @@ import {
   evaluateBoardWrite,
   evaluateAskAfterInvestigation,
   evaluateOneQuestionAtATime,
-  evaluateCcDelegation,
-  evaluateCcExecution,
   evaluateCommanderChannels,
   evaluateDuplicateLead,
   evaluatePreExecute,
@@ -139,12 +137,8 @@ import {
   SKILL_DESCRIPTION,
   SKILL_NAME,
   SKILL_WHEN_TO_USE,
-  renderCcLeadBrief,
   renderModeOpening,
 } from './lib/protocol.js';
-// 7.26.0：同一个模式行被两个 preset 复用（指挥者 / 指挥者 · CC 模式），
-// 靠会话头的 preset id 判断当前变体（见 `lib/mode-variant.js` 的注释）。
-import { delegationVariantOf } from './lib/mode-variant.js';
 import { GENERIC_OWNER_NAMES } from './lib/owner-names.js';
 import {
   createBranchRegistry,
@@ -166,6 +160,7 @@ import {
   markSlowSession,
   withTimeout,
 } from './lib/with-timeout.js';
+import { createAgentToolView } from './lib/agent-tool-view.js';
 import { buildTicketTools, ticketReportTool } from './lib/ticket-tools.js';
 import { createWorkflowTool } from './lib/workflow-tool.js';
 import { resolveRootSessionId } from './lib/root-session.js';
@@ -1565,28 +1560,10 @@ export function apply(ctx) {
         // 0.4.0 修复：teammate / specialist 与指挥者共用同一个 preset scope，也会被问到
         // 这份 section。此前它们会收到完整的「指挥者模式」协议（"你不执行操作"），
         // 既浪费每个请求约 4 KB，又和它们自己的执行者人设冲突。子级一律返回空串。
-        //
-        // 7.26.0：**CC 变体例外** —— 小组长的下级被换成了 Claude Code 会话，
-        // 它必须知道自己不能 `subagent`、任务书要自包含，所以只给它一份 ~1 KB 的 brief。
         const agent = context?.agent;
-        if (agent !== undefined && isDelegatedAgent(agent)) {
-          const variant = delegationVariantOf(agent);
-          if (variant !== 'cc') return '';
-          const tools = agentToolNames(agent);
-          return renderCcLeadBrief({
-            // `undefined` = 读不到工具视图（见 `agentToolNames` 的注释），此时不告警。
-            hasCcDelegate: Array.isArray(tools) ? tools.includes('subagent_claude_code') : undefined,
-          });
-        }
+        if (agent !== undefined && isDelegatedAgent(agent)) return '';
         return renderModeOpening({
           ...readOptions(),
-          // 7.26.0：本 agent 所在变体（'native' | 'cc'）。
-          delegation: delegationVariantOf(agent),
-          // CC 变体下判断小组长的派活通道是否存在；`undefined` = 读不到，不告警。
-          hasCcDelegate: (() => {
-            const tools = agentToolNames(agent);
-            return Array.isArray(tools) ? tools.includes('subagent_claude_code') : undefined;
-          })(),
           specialists: installedRoster,
           hasSpecialistTools: installedRoster.length > 0,
           // 9.0.0：任务登记册取代同步看板；协议里这一段始终存在（登记册由插件保证）。
@@ -3393,37 +3370,6 @@ export function apply(ctx) {
         return channelDecision;
       }
 
-      // 7.26.0 CC 变体门禁：小组长这一层不许再派 DSH 子智能体（只能 `subagent_claude_code`）。
-      // 只对子级生效（`evaluateCcDelegation` 内部按 `isDelegatedAgent` 判），指挥官本人照旧
-      // 用 `subagent` 建小组长。排在 `observeDelegation` 之前：被拒的尝试不能计入派发统计。
-      {
-        const ccDecision = evaluateCcDelegation({
-          agent: exec?.agent,
-          name: toolName,
-          variant: delegationVariantOf(exec?.agent),
-        });
-        if (ccDecision !== undefined) {
-          ctx.logger?.info?.('commander-mode: 拒绝小组长在 CC 模式下派 DSH 子智能体（%s）', toolName);
-          return ccDecision;
-        }
-      }
-
-      // 7.27.0 CC 产能门禁：小组长不许自己实现（write / edit / apply_patch），活要交给 CC。
-      // 用户 2026-11-20：「cc 模式时，要尽可能把活交给 cc 来干」——只换下级不够，
-      // 小组长手里留着 write/edit 就会图省事自己写，CC 的隔离与原生工具链都白搭。
-      // 只拦"实现动作"：read / grep / pwsh（跑测试、看 diff）仍留给它验收。
-      {
-        const execDecision = evaluateCcExecution({
-          agent: exec?.agent,
-          name: toolName,
-          variant: delegationVariantOf(exec?.agent),
-        });
-        if (execDecision !== undefined) {
-          ctx.logger?.info?.('commander-mode: 拒绝小组长在 CC 模式下自己实现（%s）', toolName);
-          return execDecision;
-        }
-      }
-
       // 3.0.0 三层指挥链门禁：任务板进展/排期、工单推进状态都归小组长。
       // 只对指挥官本人生效（门禁内部按 isDelegatedAgent 放行子级），受
       // `delegationHierarchy` 控制（false = 只留协议约束，回到 2.x 行为）。
@@ -4030,59 +3976,61 @@ export function apply(ctx) {
         toolCtx.effect(() => {
           const disposers = [];
           const definitions = [
-            // 工单工具（既有）
+            // 工单工具（既有）：指挥者与执行者都可能用到，不做按 Agent 门控。
             ...buildTicketTools({ getLedger, getOptions: readOptions, getTeamBridge: () => teamBridge, markLeadBlocked }),
-            // 1.98.0 工作流编排工具。
-            //
-            // 为什么**并进这个数组**而不是在 effect 里再调一次 tools.register：
-            // 2026-12-10 E2E 实测，同一个 effect 里「第二批」注册（连一个极简探针）**不生效**
-            // ——工具永远不出现在 agent 工具表里，而第一批（本数组）全部正常。
-            // 也就是说可用的注册路径是"随这批一起注册"，不是"之后再注册一次"。
-            // 引擎由根行（workflow-host）通过 commanderWorkflow 服务提供。
-            createWorkflowTool({
-              getEngine: (agent) => {
-                const service = typeof toolCtx.get === 'function' ? toolCtx.get('commanderWorkflow') : undefined;
-                if (service === undefined || service === null) {
-                  throw new Error(
-                    '工作流服务没有就绪（commander-workflow 行未激活或加载失败）：编排能力暂时不可用。'
-                      + '请联系用户检查「设置 → 插件」里 commander-workflow 这一行。',
-                  );
-                }
-                return service.engineForAgent(agent);
-              },
-            }),
           ];
           for (const definition of definitions) {
             try {
-              // 编排工具只给指挥者本人（小组长不该自己开工作流）；工单工具保持原样不带 when。
-              const isWorkflowTool = definition.name === 'commander_workflow';
-              disposers.push(toolCtx.tools.register(
-                definition,
-                isWorkflowTool
-                  ? { when: ({ agent } = {}) => (agent === undefined ? false : isDelegatedAgent(agent) !== true) }
-                  : undefined,
-              ));
+              disposers.push(toolCtx.tools.register(definition));
             } catch (error) {
               toolCtx.logger?.warn?.('commander-mode: 注册工具 %s 失败：%o', definition.name, error);
             }
           }
-          // 1.97.0：**执行者窄回报通道**（`commander_ticket_report`）。
+          // 0.3.0：`register(def, { when })` 已移除（tool-registry-roots 指南），按 Agent 的可见性
+          // 改由「按 Agent 可见的工具层 + `ctx.tools.include()`」提供。两个专用工具在这里：
           //
-          // 只对 delegated 可见（`when`）；指挥者仍用 `commander_ticket_update` 结算/验收。
-          // 工具执行体里还有第二道角色闸门（防止 when 被部署差异绕过）。
-          // `getRootSessionId` 由本文件注入：账本按指挥者会话分区，子会话必须上溯到根。
+          // | 工具 | 旧 when | 现在 |
+          // |---|---|---|
+          // | `commander_workflow` | 非 delegated（指挥者本人） | 同一判据，查询时求值 |
+          // | `commander_ticket_report` | delegated（小组长 / 子智能体） | 同一判据，查询时求值 |
+          //
+          // 判据**在每次列工具时重新求值**（不是建 agent 时拍快照）：`when` 原本就是每步求值，
+          // 而 `isDelegatedAgent()` 依赖会话头 —— `agent/created` 那一刻 header 可能还没就绪
+          // （历史上就踩过），快照会把指挥者永久判成子级、`commander_workflow` 永远不出现。
           try {
-            disposers.push(toolCtx.tools.register(
-              ticketReportTool({
-                getLedger,
-                getOptions: readOptions,
-                getTeamBridge: () => teamBridge,
-                getRootSessionId: (agent) => rootSessionIdOf(agent),
-              }),
-              { when: ({ agent } = {}) => (agent === undefined ? true : isDelegatedAgent(agent) === true) },
-            ));
+            const gate = createAgentToolView({
+              tools: [
+                // 1.98.0 工作流编排工具。引擎由根行（workflow-host）通过 commanderWorkflow 服务提供。
+                createWorkflowTool({
+                  getEngine: (agent) => {
+                    const service = typeof toolCtx.get === 'function' ? toolCtx.get('commanderWorkflow') : undefined;
+                    if (service === undefined || service === null) {
+                      throw new Error(
+                        '工作流服务没有就绪（commander-workflow 行未激活或加载失败）：编排能力暂时不可用。'
+                          + '请联系用户检查「设置 → 插件」里 commander-workflow 这一行。',
+                      );
+                    }
+                    return service.engineForAgent(agent);
+                  },
+                }),
+                // 1.97.0：**执行者窄回报通道**（`commander_ticket_report`）。
+                // 指挥者仍用 `commander_ticket_update` 结算/验收；工具执行体里还有第二道角色闸门。
+                // `getRootSessionId` 由本文件注入：账本按指挥者会话分区，子会话必须上溯到根。
+                ticketReportTool({
+                  getLedger,
+                  getOptions: readOptions,
+                  getTeamBridge: () => teamBridge,
+                  getRootSessionId: (agent) => rootSessionIdOf(agent),
+                }),
+              ],
+              visible: (agent, tool) => {
+                const delegated = isDelegatedAgent(agent) === true;
+                return tool.name === 'commander_workflow' ? delegated === false : delegated === true;
+              },
+            });
+            disposers.push(toolCtx.tools.include(gate.view));
           } catch (error) {
-            toolCtx.logger?.warn?.('commander-mode: 注册 commander_ticket_report 失败：%o', error);
+            toolCtx.logger?.warn?.('commander-mode: 注册按 Agent 可见的专用工具失败：%o', error);
           }
 
           return () => {

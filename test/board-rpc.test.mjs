@@ -150,6 +150,25 @@ test('未知路径给 404 并列出可用路径', async () => {
   assert.match(result.body.error.message, /\/snapshot/u);
 });
 
+// ------------------------------------------------------- 鉴权（0.3.0） ---
+
+test('路由契约：显式 auth=required（前置认证），handler 内不自己 admit', async () => {
+  // DSH 0.3.0-rc.1：`WebRoute.auth` 缺省 `'required'`，鉴权在 handler **之前**执行。
+  // 旧写法在 handler 里调 `connection.admit()` 会读 `connection.authentication`，
+  // 而本插件只 inject `webServer` → rc.1 上抛错并被 catch 成 HTTP 500。
+  const route = createBoardRoute({ getService: () => makeService(makeEngine()) });
+  assert.equal(route.kind, 'prefix');
+  assert.equal(route.path, BOARD_PREFIX);
+  assert.equal(route.auth, 'required', '必须显式声明 auth: required（缺省值会变，契约要钉住）');
+  assert.equal(typeof route.handler, 'function');
+
+  const source = fs.readFileSync(new URL('../lib/board-rpc.js', import.meta.url), 'utf8');
+  // 只扫代码行，跳过注释（模块头有解释为什么不能 admit）。
+  const code = source.split('\n').filter((line) => !line.trim().startsWith('*') && !line.trim().startsWith('//'));
+  assert.equal(code.some((line) => /\.admit\s*\(/u.test(line)), false, 'handler 内不得自己 admit（靠前置认证）');
+  assert.equal(code.some((line) => /\bconnection\s*\./u.test(line)), false, '不得读 connection.*（会因未 inject 而抛错）');
+});
+
 // ------------------------------------------------------------ 客户端结构 ---
 
 test('客户端：左栏入口与中央面板用**同一个 id**（否则点击不会切到面板）', () => {

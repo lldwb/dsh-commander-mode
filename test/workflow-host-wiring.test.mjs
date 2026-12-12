@@ -34,6 +34,7 @@ import { SERVICE_NAME, TOOL_NAME, apply as applyOrchestrator } from '../workflow
  */
 function makeCtx({ service = { engineForAgent: () => ({}) } } = {}) {
   const registered = [];
+  const included = [];
   const listeners = [];
   const effects = [];
   const logs = [];
@@ -62,10 +63,14 @@ function makeCtx({ service = { engineForAgent: () => ({}) } } = {}) {
       listeners.push({ name, listener, options });
       return () => {};
     },
-    // 模块级 inject 的语义：依赖就绪后 Cordis 把服务挂在 ctx 上（这里是 ctx.tools）。
+    // 0.3.0 的两个入口：`register(def)`（本作用域常驻）与 `include(view)`（按 Agent 可见）。
     tools: {
       register: (definition, options) => {
         registered.push({ definition, options });
+        return () => {};
+      },
+      include: (view) => {
+        included.push(view);
         return () => {};
       },
     },
@@ -75,7 +80,7 @@ function makeCtx({ service = { engineForAgent: () => ({}) } } = {}) {
       return () => {};
     },
   };
-  return { ctx, registered, listeners, effects, logs, provided, services };
+  return { ctx, registered, included, listeners, effects, logs, provided, services };
 }
 
 /** 造一个 agent。 */
@@ -93,21 +98,35 @@ test('根行：提供服务（preset 子行靠它拿引擎）', () => {
   assert.equal(typeof service.engineForAgent, 'function');
 });
 
-test('根行：只注册交票工具，**不**注册 commander_workflow（作用域交给 preset 子行）', () => {
-  const { ctx, registered } = makeCtx();
+test('根行：交票工具走 include 层，**不**进根注册表', () => {
+  const { ctx, registered, included } = makeCtx();
   createWorkflowHost({ reconcileWorkspaces: [] }).apply(ctx);
   const names = registered.map((row) => row.definition.name);
-  assert.ok(names.includes('commander_node_report'), `实际注册：${names.join(', ')}`);
+  assert.equal(names.includes('commander_node_report'), false,
+    '0.3.0 起 register() 不再接受 when；按 Agent 可见必须走 include()');
+  assert.equal(included.length, 1, '必须挂且只挂一层按 Agent 可见的工具层');
+  assert.deepEqual(included[0].getAll().map((tool) => tool.name), ['commander_node_report'],
+    '无 scope 视图要列出全部工具，否则 include 的冲突检查与 restrict 的 allow 都看不到它');
   assert.equal(names.includes('commander_workflow'), false,
     'commander_workflow 必须注册在 preset 子行里，否则要么永远不可见、要么所有模式都能看见');
 });
 
 test('根行：交票工具只对"正在跑节点"的会话可见（进程内索引判据，不猜 preset）', () => {
-  const { ctx, registered } = makeCtx();
+  const { ctx, included, provided } = makeCtx();
   createWorkflowHost({ reconcileWorkspaces: [] }).apply(ctx);
-  const entry = registered.find((row) => row.definition.name === 'commander_node_report');
-  assert.equal(entry.options.when({ agent: makeAgent({ id: 'session-any' }) }), false);
-  assert.equal(entry.options.when({}), false, '没有 agent 时不给');
+  const view = included[0];
+  const service = provided.get(WORKFLOW_SERVICE_NAME);
+  // 判据由服务提供：直接替换它，验证「可见集是查询时按会话求值」。
+  service.isNodeSession = (sessionId) => sessionId === 'session-node';
+  assert.equal(view.get('commander_node_report', makeAgent({ id: 'session-any' })), undefined,
+    '非节点会话不得看到交票工具');
+  assert.equal(view.get('commander_node_report', makeAgent({ id: 'session-node' }))?.name,
+    'commander_node_report', '节点会话必须看到交票工具');
+  assert.deepEqual(view.getAll(makeAgent({ id: 'session-any' })), [], '非节点会话的可见集为空');
+  assert.deepEqual(view.getAll(makeAgent({ id: 'session-node' })).map((tool) => tool.name),
+    ['commander_node_report']);
+  assert.equal(view.get('commander_node_report'), view.getAll().find((tool) => tool.name === 'commander_node_report'),
+    '无 scope（目录 / 预登记）必须返回工具，而不是按"没有 agent"隐藏');
 });
 
 test('根行：relay 监听全局 session/event（否则别的会话的 turn/end 收不到）', () => {
@@ -120,12 +139,12 @@ test('根行：relay 监听全局 session/event（否则别的会话的 turn/end
 
 // ------------------------------------------------------------ preset 子行 ---
 
-test('preset 子行：注册 commander_workflow，且**不带** when 门控（作用域即判据）', () => {
+test('preset 子行：注册 commander_workflow，且**不带**任何门控参数（作用域即判据）', () => {
   const { ctx, registered } = makeCtx();
   applyOrchestrator(ctx);
   const entry = registered.find((row) => row.definition.name === TOOL_NAME);
   assert.ok(entry !== undefined, '编排子行必须注册 commander_workflow');
-  assert.equal(entry.options.when, undefined, '不要按 preset 门控：本行本身就是指挥者 preset 的子行');
+  assert.equal(entry.options, undefined, '0.3.0 的 register() 只接受定义本身：不要按 preset 门控');
 });
 
 test('preset 子行：工具从 commanderWorkflow 服务取引擎', async () => {

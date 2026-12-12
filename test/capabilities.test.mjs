@@ -64,11 +64,11 @@ test('3.7.0：YAML 里不再出现任何能力行 id（能力行只在 lib/capab
   const declared = PATCH.split('\n')
     .map((line) => /^\s*- id: (.+?)\s*$/u.exec(line)?.[1])
     .filter((id) => id !== undefined);
-  // 5.0.0：patch 只插入两行 —— 配置行 + 唯一的模式声明行。
-  // 7.26.0：新增第二个模式（CC 变体），所以是三行：配置行 + 两个模式声明行。
+  // 5.0.0：patch 只插入配置行 + 唯一的模式声明行。
   // 1.98.0：新增工作流编排 Host 行（`commander-workflow`，顶层行，因为 relay 要收全局
-  //         `session/event`、引擎要跨会话持有），所以是四行。
-  assert.deepEqual(declared.sort(), ['commander-mode', 'commander-workflow', 'preset-commander', 'preset-commander-cc']);
+  //         `session/event`、引擎要跨会话持有），所以是三行。
+  // 2.0.0：「指挥者 · CC 模式」已移除，`preset-commander-cc` 随之删除。
+  assert.deepEqual(declared.sort(), ['commander-mode', 'commander-workflow', 'preset-commander']);
   for (const id of allCapabilityRowIds()) {
     assert.ok(!declared.includes(id), `YAML 不应再声明能力行 ${id}`);
   }
@@ -167,11 +167,12 @@ test('能力清单含 delegation 三行，不含模式专属行与已移除的�
 test('顶层行 id 与 capabilityRowIds() 一致，顺序稳定', () => {
   assert.deepEqual(capabilityRowIds(), CAPABILITY_ROWS.map((row) => row.id));
   assert.equal(capabilityRowIds()[0], 'agent-instructions');
-  // 6.0.0：清单镜像 0.2.2 preset-standard 的 23 行、排除 persona / planning /
-  // tool-plugin-manager / tool-plugin-market，共 19 行；末行从 `present` 变成
-  // rc.1 新增的 `tool-office`。
-  assert.equal(capabilityRowIds().length, 19);
-  assert.equal(capabilityRowIds().at(-1), 'tool-office');
+  // 6.0.0：清单镜像 preset-standard 的行、排除 persona / planning / tool-plugin-manager /
+  // tool-plugin-market。0.3.0 对照 standard：新增 `tool-cordis`、`tool-office` 改名
+  // `tool-document`（旧行会让该子行 never started，整个 preset 判坏），所以是 20 行，
+  // 末行是 `tool-document`。
+  assert.equal(capabilityRowIds().length, 20);
+  assert.equal(capabilityRowIds().at(-1), 'tool-document');
 });
 
 test('group 子行 id 与 JS 常量一致', () => {

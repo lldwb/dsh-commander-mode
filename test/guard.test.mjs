@@ -278,7 +278,7 @@ test('evaluatePreExecute 会把工具视图透传给理由生成', () => {
 
 test('agentToolNames 从 agent 自己的 scope 读工具名', () => {
   const agent = {
-    ctx: { tools: { schemas: () => [{ name: 'subagent' }, { name: 'read' }, { name: '' }] } },
+    ctx: { tools: { getAll: () => [{ name: 'subagent' }, { name: 'read' }, { name: '' }] } },
   };
   assert.deepEqual(agentToolNames(agent), ['subagent', 'read']);
 });
@@ -287,12 +287,12 @@ test('读不到工具视图时返回 undefined', () => {
   assert.equal(agentToolNames(undefined), undefined);
   assert.equal(agentToolNames({}), undefined);
   assert.equal(agentToolNames({ ctx: {} }), undefined);
-  assert.equal(agentToolNames({ ctx: { tools: { schemas: () => 'nope' } } }), undefined);
+  assert.equal(agentToolNames({ ctx: { tools: { getAll: () => 'nope' } } }), undefined);
   assert.equal(
     agentToolNames({
       ctx: {
         tools: {
-          schemas: () => {
+          getAll: () => {
             throw new Error('boom');
           },
         },
@@ -304,11 +304,11 @@ test('读不到工具视图时返回 undefined', () => {
 
 test('空视图必须当作"读不到"，否则门禁在 web-app 式部署里会整个失效', () => {
   // 这是端到端探测抓回来的真实事故：`dsh-web-app` 把能力行全局禁用、工具都在 preset 层，
-  // 于是 `agent.ctx.tools.schemas()` 返回 `[]`（连 write 都"不存在"）。第一版把 [] 当成
+  // 于是工具视图返回 `[]`（连 write 都"不存在"）。第一版把 [] 当成
   // 事实 → `canDelegate === false` → 放行 → 指挥者照常 write/pwsh，门禁形同不存在。
-  assert.equal(agentToolNames({ ctx: { tools: { schemas: () => [] } } }), undefined);
+  assert.equal(agentToolNames({ ctx: { tools: { getAll: () => [] } } }), undefined);
   assert.equal(
-    agentToolNames({ ctx: { tools: { schemas: () => [{ name: '' }, { name: '' }] } } }),
+    agentToolNames({ ctx: { tools: { getAll: () => [{ name: '' }, { name: '' }] } } }),
     undefined,
     '只读出空名字的视图同样是坏视图',
   );
@@ -318,7 +318,7 @@ test('空视图走"未知"分支，也就是照常拦截', () => {
   const agent = {
     id: 'session-lead',
     session: { header: { id: 'session-lead' } },
-    ctx: { tools: { schemas: () => [] } },
+    ctx: { tools: { getAll: () => [] } },
   };
   // canDelegate 由 index.js 从 agentToolNames 推导：undefined → undefined → 不触发放行。
   const availableTools = agentToolNames(agent);

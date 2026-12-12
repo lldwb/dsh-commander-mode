@@ -236,7 +236,7 @@ test('指挥者模式：执行边界拒因不再随 delegationHierarchy 切换�
   const toolView = ['read', 'write', 'pwsh', 'ask_user_question', 'subagent', 'send_message', 'subagent_architect'];
   const leadWithTools = {
     ...LEAD,
-    ctx: { tools: { schemas: () => toolView.map((name) => ({ name })) } },
+    ctx: { tools: { getAll: () => toolView.map((name) => ({ name })) } },
   };
 
   for (const [label, initial] of [

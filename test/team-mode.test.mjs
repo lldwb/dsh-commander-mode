@@ -110,14 +110,12 @@ const COMMANDER_ROOT = Object.freeze({
 });
 
 /**
- * 一个**CC 变体**的指挥官根 agent（7.26.0 新增的第二个 preset）。
+ * 一个**非本插件**的 preset（2.0.0 之前这里是 CC 变体 `commander-cc`）。
  *
- * 7.27.1 回归：加第二个 preset 时，`isCommanderSession()` 里写的是
- * `=== 'commander'`，于是 CC 模式的指挥官**从来没有被强制开团队** ——
- * 三条通道（创建 / 切模式 / 被关重开）全部匹配不上，团队静默保持关闭。
- * 用户 2026-11-20 直接问「指挥官 cc 模式为什么没有强制开启智能体团队协作？」。
+ * 2.0.0 移除了「指挥者 · CC 模式」，所以 `commander-cc` 现在只是一个普通的外部 preset：
+ * 它**不该**被当成指挥官会话（判据是精确等于 `commander`）。
  */
-const COMMANDER_CC_ROOT = Object.freeze({
+const FOREIGN_CC_ROOT = Object.freeze({
   id: 'session-root-cc',
   session: { id: 'session-root-cc', header: { id: 'session-root-cc', agentPreset: 'commander-cc' } },
 });
@@ -164,34 +162,34 @@ test('agentPresetOf / isCommanderSession：只认指挥官根会话', () => {
   assert.equal(isCommanderSession(ctx, undefined), false);
 });
 
-test('7.27.1：CC 变体（commander-cc）也属于"指挥官会话"——第二个 preset 不能再漏', () => {
+test('2.0.0：只有一个 preset id 算"指挥官会话"（CC 变体已移除）', () => {
   const { ctx } = makeHostCtx();
-  // 原生与 CC 都要认
   assert.equal(isCommanderSession(ctx, COMMANDER_ROOT.session), true);
-  assert.equal(isCommanderSession(ctx, COMMANDER_CC_ROOT.session), true, 'CC 模式的指挥官必须被强制开团队');
-  // 将来派生的 *-cc 变体同样认（判据是后缀，不是白名单）
-  assert.equal(isCommanderSession(ctx, { header: { agentPreset: 'interview-cc' } }), true);
+  // CC 变体已移除：`commander-cc` 现在只是普通外部 preset，不再被当成指挥官。
+  assert.equal(isCommanderSession(ctx, FOREIGN_CC_ROOT.session), false);
+  // 也不再按 `-cc` 后缀泛化（那会把别人的 interview-cc 也算进来）。
+  assert.equal(isCommanderSession(ctx, { header: { agentPreset: 'interview-cc' } }), false);
   // 其它模式不认
   assert.equal(isCommanderSession(ctx, STANDARD_ROOT.session), false);
-  // 子代理仍然排除（即使 header 带 commander-cc）
-  assert.equal(isCommanderSession(ctx, { header: { agentPreset: 'commander-cc', origin: 'subagent' } }), false);
+  // 子代理仍然排除
+  assert.equal(isCommanderSession(ctx, { header: { agentPreset: COMMANDER_PRESET_ID, origin: 'subagent' } }), false);
   // 投影生效时以投影为准（输入框切模式）
-  const presets = { presetForSession: () => 'commander-cc' };
+  const presets = { presetForSession: () => COMMANDER_PRESET_ID };
   assert.equal(isCommanderSession(makeHostCtx({ agentPresets: presets }).ctx, STANDARD_ROOT.session), true);
 
   assert.equal(isCommanderPresetId('commander'), true);
-  assert.equal(isCommanderPresetId('commander-cc'), true);
+  assert.equal(isCommanderPresetId('commander-cc'), false);
   assert.equal(isCommanderPresetId('standard'), false);
   assert.equal(isCommanderPresetId(undefined), false);
 });
 
-test('7.27.1 接线：CC 模式的根 agent 创建时也会 setEnabled(true)', async () => {
+test('2.0.0 接线：非指挥官 preset 的根 agent 不会被开团队', async () => {
   const agentTeams = makeTeamService();
-  const { ctx, record } = makeHostCtx({ agentTeams, subagents: makeSubagents(COMMANDER_CC_ROOT) });
+  const { ctx, record } = makeHostCtx({ agentTeams, subagents: makeSubagents(FOREIGN_CC_ROOT) });
   installForcedTeamMode(ctx);
-  await listenerOf(record, 'agent/created')({ agent: COMMANDER_CC_ROOT, source: 'startup' });
+  await listenerOf(record, 'agent/created')({ agent: FOREIGN_CC_ROOT, source: 'startup' });
   await flush();
-  assert.deepEqual(agentTeams.calls.map((call) => call.enabled), [true], 'CC 模式根会话必须被强制开团队');
+  assert.deepEqual(agentTeams.calls, [], '只有 commander preset 才强制开团队');
 });
 
 test('currentAgentPreset：优先读 agentPresets 投影（支持在输入框里切模式）', () => {

@@ -23,12 +23,12 @@
 # 里注入。所以下面的 preset 行只有 `id / name / description / order`。这样能力行只有
 # 一份，不会因为"改了一边没改另一边"而静默漂移（此前这里有两份 ~84 行的逐字副本，
 # 靠测试比对防漂移）。清单镜像了 `@deepseek-ai/dsh-preset-standard`，好让本模式
-# 的表现等于「标准模式 + 本插件 + 指挥者门禁」。已核对到 **DSH 0.2.2-rc.2**（对照
-# `packages/bundle/web-app/presets/standard.patch.yml`）：随附 `standard` 顶层声明 23 行，
-# 本包声明其中 19 行，除 `delegation` 组外每一行都逐字节相同 —— 差异是 `delegation`
-# 组的内部构成（见 `lib/capabilities.js`）。0.2.1-alpha.1 起 standard 新增 `time-context` 与
-# `tool-schedule`；0.2.1-rc.1 起新增 `tool-plugin-market`；0.2.2-rc.1 起新增 `tool-office`
-# —— 前两者与 `tool-office` 已补进能力块，`tool-plugin-market` 列入排除。
+# 的表现等于「标准模式 + 本插件 + 指挥者门禁」。已核对到 **DSH 0.3.0-rc.1**（对照
+# `packages/bundle/web-app/presets/standard.patch.yml`）：随附 `standard` 顶层声明 25 行，
+# 本包声明其中 20 行，除 `delegation` 组外每一行都逐字节相同 —— 差异是 `delegation`
+# 组的内部构成（见 `lib/capabilities.js`）。0.3.0 起 standard 新增 `tool-cordis`、
+# `tool-office` 改名为 `tool-document`（工具名 `document_*`）；两者都已补进能力块。
+# 排除的是 `persona` / `planning` / `tool-plugin-manager` / `tool-plugin-market`（见下）。
 #
 # 故意**不**从 preset-standard 镜像的东西：
 #
@@ -330,15 +330,18 @@
     #   - relay 必须收到**所有**会话的 `turn/end`，preset 子行是 agent-scoped，收不到别的 agent；
     #   - 引擎按工作区持有，生命周期跨越单个会话（关掉会话再打开要能接着看）；
     #   - 启动对账发生在任何会话被创建之前。
-    # 工具仍然只对指挥者可见：`commander_workflow` 用 `when` 门控 preset id，
+    # 工具仍然只对指挥者可见：`commander_workflow` 用「按 Agent 可见的工具层」门控
+    # （0.3.0 起 `register(def, { when })` 已移除，改 `ctx.tools.include()` + 判据），
     # `commander_node_report` 用"这个会话是不是正在跑节点"门控。
     - id: commander-workflow
       name: 'dsh-commander-mode/workflow-host'
 
     # ---- 模式行（agent preset）-----------------------------------------------
-    # 5.0.0 起只有**一个**模式：「项目经理模式」已并入指挥者模式（专家团与六段工作流
-    # 都是按需的，不需要第二个模式）。组合 = 能力行 + 指挥者模式行（协议 / 门禁 /
-    # 专家安装）+ 可选工作流组件（`project-dev-workflow`，只注册 skill）。
+    # 只有一个模式：指挥者模式。组合 = 能力行 + 指挥者模式行（协议 / 门禁 / 专家安装）
+    # + 可选工作流组件（`project-dev-workflow`，只注册 skill）。
+    #
+    # 2.0.0：原先并列的「指挥者 · CC 模式」（`preset-commander-cc`）已移除 —— 用户决定
+    # 不再维护"小组长下级换成 Claude Code 会话"这条变体，模式只剩一个。
     - id: preset-commander
       # 本包自带的等效声明器（子路径模块）：只为了让插件页组件行标题显示「指挥者模式」。
       # 组件行标题按「模块名」解析 locale（declaredRows → metaOf(row.name)），
@@ -353,16 +356,3 @@
         # 能力行 + 模式行 + 可选工作流行由 lib/preset-plugins.js 从 lib/capabilities.js
         # 单一来源拼装，这里**不再重述**（3.7.0 前这里有一份 ~84 行的能力行副本）。
 
-    # 7.26.0 第二个模式：「指挥者 · CC 模式」。
-    # 组合与 preset-commander **完全相同**（同一份能力行 + 模式行），差异只在 preset id：
-    # `commander-cc`。模式行按会话头的 `agentPreset` 判变体（lib/mode-variant.js），于是：
-    #   - 指挥官（L0）照旧用 `subagent` 建小组长；
-    #   - 小组长（L1）的 DSH 委派工具被 tools/pre-execute 拒绝，只能 `subagent_claude_code`。
-    # 为什么不删 `tool-subagent`：删了指挥官自己也建不了小组长，三层链会塌成一层。
-    - id: preset-commander-cc
-      name: 'dsh-commander-mode/preset-cc'
-      config:
-        id: commander-cc
-        name: 指挥者 · CC 模式
-        description: 和指挥者模式一样接单与拆分，但小组长这一层的下级换成 Claude Code 会话（一次性、不可追问）；不再派 DSH 子智能体。
-        order: 8

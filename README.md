@@ -13,7 +13,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 ```text
 30 秒上手
 1) 插件页安装本包，重启桌面版
-2) 新建会话，模式菜单选「指挥者模式」（另有「指挥者 · CC 模式」：小组长改派 Claude Code 会话）
+2) 新建会话，模式菜单选「指挥者模式」
 3) 把任务丢给它 → 只读侦察 → 按任务形状拆 → 用 ask_user_question 让你确认计划
    → 建任务板 → 派给小组长 → 逐项验收；需要完整交付链时让它加载 skill project-dev-workflow
    （想调专家？设置 → 插件 → 指挥官模式设置：增删、改定位、绑模型、一键恢复预置）
@@ -25,7 +25,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 ## 加载方式
 
-加载方式：按需（挂载点：声明「指挥者模式」agent preset——任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets` + 执行者窄回报 `commander_ticket_report`）、工作流编排工具 `commander_workflow`、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁与工作区级编排引擎，未选中该模式时不加载这些工具。左侧栏「指挥官看板」是全局界面入口（root 槽位，不绑会话，任何模式都能看见；它只读工作区里的 `.commander/run.json`））
+加载方式：按需（挂载点：声明「指挥者模式」agent preset——任务工具（`commander_ticket_create` / `commander_ticket_update` / `commander_tickets` + 执行者窄回报 `commander_ticket_report`）、工作流编排工具 `commander_workflow`、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及 `commander:mode` 协议 section、`commander:specialist` 人设 section 与 `commander:tasks` 每轮任务登记册上下文，都由 preset 内的行注册；宿主行只做事件队列/门禁与工作区级编排引擎，未选中该模式时不加载这些工具。左侧栏「指挥官看板」是全局界面入口（root 槽位，不绑会话，任何模式都能看见；它只读工作区里的 `.commander/run.json`）。硬依赖：`@deepseek-ai/dsh-agent-team` 与 `@deepseek-ai/dsh-timeline`——后者由 `lib/timeline-mode.js` 在运行时确保 Loader 行已启用）
 
 > 加载方式是 DSH 插件开发的必答项（工作区约定 §10.0）：按需的必须有入口与退路，
 > 常驻的必须写理由。这条标记行供人工审阅与将来做门禁。
@@ -48,9 +48,9 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 | 它做 | 它不做 |
 |---|---|
 | 只读侦察（`read` / `glob` / `grep` / `web_search`） | 写文件、改文件（`write` / `edit`） |
-| 规划与拆分、维护 `todo_write` | 跑命令（`pwsh` / `bash`） |
+| 规划与拆分、维护时间线（`timeline_tree` / `timeline_tasks`） | 跑命令（`pwsh` / `bash`） |
 | 建任务板、派发给小组长（`subagent` / `subagent_fork`） | 杀作业（`job_kill`） |
-| 结算后三同步：任务板 / 计划清单 / 团队状态 | 装插件（`plugin_manager`） |
+| 结算任务登记册；时间线 / 任务板 / 登记册三本账各管一件事 | 装插件（`plugin_manager`） |
 | 读状态（`list_agents` / 任务板）、核对验收判据 | 替用户拍板 |
 | 用 `ask_user_question` 让用户确认计划、上报分歧 | |
 
@@ -82,31 +82,34 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 选库、命名、目录结构、先做哪一半这类**设计选择不许问**，只有用户偏好/取舍、授权与风险、
 只有用户知道的外部事实、需求歧义才问。
 
-## 两个模式
+## 一个模式
 
-模式菜单里有两个条目，**组合完全相同**（同一份能力行 + 同一份协议 + 同一套门禁与工单），
-差别只在**小组长那一层的下级**：
+模式菜单里只有一个条目：**指挥者模式**（`commander`，`order: 7`）。它是一份完整组合
+（能力行 + 协议 + 门禁 + 任务登记册），小组长这一层的下级是标准 DSH 子智能体
+（可 `send_message` 续做、可读任务板），递归深度上限 2。
 
-| | 指挥者模式（`commander`，`order: 7`） | 指挥者 · CC 模式（`commander-cc`，`order: 8`） |
+**不再有「指挥者 · CC 模式」**：旧版本曾提供一个把小组长下级换成 Claude Code 会话的变体，
+现已移除。需要 Claude Code 的场景请在**标准模式**里直接用官方的 Claude Code 子智能体 bundle。
+
+## 时间线是硬依赖
+
+本模式把 **`@deepseek-ai/dsh-timeline`** 当作硬依赖：计划与进度落在时间线
+（`timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` / `timeline_reply`），
+不靠聊天或 `todo_write` 记。
+
+- **随附包里就有它**（bundle 名 `@deepseek-ai/dsh-timeline`）。插件会在启动、
+  指挥官会话创建、切到本模式、以及每回合（节流 30 秒）检查这一行是否启用；
+- **行被禁用** → 自动重新启用并记一条 info；
+- **bundle 没装** → 记 `error`（硬依赖缺失），请在「设置 → 插件」里启用
+  `@deepseek-ai/dsh-timeline`；没有它时 `timeline_*` 工具不存在，模式仍能工作但失去计划主账本。
+
+三本账的分工是固定的：
+
+| 账本 | 管什么 | 谁看得见 |
 |---|---|---|
-| 指挥官（L0） | `subagent` / `subagent_fork` 建小组长 | **一样** |
-| 小组长（L1）的下级 | `subagent` / `subagent_fork` 建 DSH 子智能体（可 `send_message` 续做、可读任务板）、`workflow` 扇出、专家模板里的 `subagent_<id>`（一次性专家） | `subagent_claude_code` 派 **Claude Code 会话**（一次性、不可追问、不可续会话） |
-| 小组长能自己 `write` / `edit` 吗 | 能 | **不能**：活要交给 CC，自己只写任务书 + 验收 |
-| 深度 | 最大 2 | 小组长之后是外部 CLI，**没有 DSH 深度** |
-
-**CC 模式的前置条件**：需要启用官方 **Claude Code 子智能体** bundle（提供
-`subagent_claude_code` 与 `claude-code` provider）。没有启用时协议与小组长 brief 都会点名
-告警（"没有检测到 `subagent_claude_code`"），不会让小组长空转。另外，CC 执行者跑在
-`permissionMode: dontAsk` 下时 `Write` / `Bash` 会被权限拒绝、任务零产物——要在
-「设置 → 插件 → Claude Code 子智能体」把 `permissionMode` 调成 `acceptEdits`（可写文件）
-或 `auto`（原生分类器判定）。
-
-**CC 模式不适合的活**：需要多轮澄清、需要中途改方向、需要读任务板/工单的任务——CC 会话
-没有回问通道（`AskUserQuestion` 被禁用、权限提示一律拒绝）。这种活要么拆成一轮自包含
-任务，要么换回原生模式。
-
-**CC 产能纪律**：能整块写成一份自包含任务书的活不要切碎（CC 之间看不到彼此）；
-派活时写清"这一单由 CC 执行、产出怎么验收、要不要原始输出"；并行只留给确实独立的块。
+| 时间线（`timeline_*`） | 计划与进度：目标 → 可交付 → 可验收子任务 | 你与用户（界面上一棵树） |
+| 团队任务板（`team_task_*`） | 分发与协作：谁负责哪块、依赖、状态 | 全团队（跨 agent） |
+| 任务登记册（`commander_ticket_*`） | 验收与结算：判据、证据、完成门禁 | 本插件（跨回合 / 压缩 / 重启） |
 
 ## 三层指挥链：指挥官 → 小组长 → 子智能体
 
@@ -139,7 +142,7 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 - **最大递归深度 2**：`subagent.maxDepth = 2`。小组长是 L1、子智能体是 L2；L2 再向下派会被
   运行时拒绝，硬试只是白烧轮次。
-- **并行上限由宿主决定**：`subagent.maxActiveSubagents`（DSH 0.2.2-rc.2 默认 **8**）。
+- **并行上限由宿主决定**：`subagent.maxActiveSubagents`（默认 **8**）。
   互不依赖的工作流各开一个小组长并行推进；**真到上限才排队或复用**，不要因为"怕撞上限"
   提前串行化。`maxTeammates` 是**本插件自己的硬门禁**（**本会话累计创建额度**，只增不减；0 = 不限），
   与宿主的活跃并发上限是两回事，别混。
@@ -281,9 +284,7 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 | 7 | 结算门禁（`evaluateTicketSettle`） | 工单 `done` 时小组长子树里还有 `running` | 无开关 |
 | 8 | 派发门禁（`evaluateDispatchGate`） | 没有计划授权 / 不带工单 / 工单不属于本会话或建立在旧授权下 / Team 通道缺任务板投影 | `requireMandate` / `requireTicket` / `requireTeamTask` / `requireTeamTaskMarker` |
 | 9 | 重复建小组长（`evaluateDuplicateLead`） | `subagent` 的定位与已知小组长定位最长公共子串 ≥ 4 字（同功能的活应 `send_message` 复用，inactive 也能冷恢复） | 无单独开关 |
-| 10 | CC 委派门禁（`evaluateCcDelegation`） | **只拦子级**：CC 模式下小组长调用 `subagent` / `subagent_fork` / `workflow` / 专家模板里的 `subagent_<id>` | 仅 CC 模式，无开关 |
-| 11 | CC 执行归属（`evaluateCcExecution`） | CC 模式下小组长的 `write` / `edit` / `apply_patch`；`read` / `grep` / `glob` / `pwsh`（只读命令、跑测试、看 diff）**仍放行** | 仅 CC 模式，无开关 |
-| 12 | 一次只问一个问题（`evaluateOneQuestionAtATime`） | 指挥者调 `ask_user_question` 时 `questions` 数组 ≥ 2 个 | `oneQuestionAtATime`（默认开） |
+| 10 | 一次只问一个问题（`evaluateOneQuestionAtATime`） | 指挥者调 `ask_user_question` 时 `questions` 数组 ≥ 2 个 | `oneQuestionAtATime`（默认开） |
 
 `delegationHierarchy: false` 只关闭第 5、6 两条（回到"只靠协议"），**放不开**第 4 条。
 第 1 条另有一条逃生门：如果真的一件可用派发工具都没有（连 `subagent` / `subagent_fork` /
@@ -754,7 +755,7 @@ node scripts/quota-regression.mjs --sandbox <沙箱目录> --cap 2
 ```
 
 四条判据：拒绝样本计数准确（`N === cap`）、成功创建数 `=== cap`、落盘额度 `=== cap`、
-账本 key 都是真实会话 id。用法与实测记录见
+账本 key 都是真实会话 id。用法与判据见
 [`docs/lessons-quota-and-config.md`](./docs/lessons-quota-and-config.md) 第十节。
 
 ## 六段工作流（可选组件）
@@ -871,8 +872,18 @@ Team 成员就是**可续做的标准 subagent**，所以建人/续做用的是�
 - **被关掉即重开**：监听 `session/event` 的 `team/mode`，本模式会话出现 `enabled: false`
   时立刻重开并记日志。
 
-**没有任何"关闭团队"的配置项**——这是硬约束，不是可调选项。两个模式（原生 / `*-cc`）
-都覆盖。`agentTeams` 是硬依赖：读不到时记 `error` 日志，不静默降级。
+**没有任何"关闭团队"的配置项**——这是硬约束，不是可调选项。`agentTeams` 是硬依赖：
+读不到时记 `error` 日志，不静默降级。
+
+## 时间线的强制启用
+
+与团队同一套写法（`lib/timeline-mode.js`）：启动、指挥官会话创建、切到本模式、
+以及每回合（节流 30 秒）各检查一次 Loader 里的 `@deepseek-ai/dsh-timeline` 行。
+
+- 找到且启用 → 静默；
+- 找到但被禁用 → `loader.update(id, { disabled: false })` 重新启用并记 `info`；
+- 找不到 → 记 `error` 并给可执行修复（「设置 → 插件」启用该 bundle）；
+- 部署没有 `loader` 服务（headless 等）→ 记 `warn`，不阻断插件。
 
 ## 外部事件接入
 
@@ -1048,7 +1059,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 会启用任何东西（没有对应工具、没有服务）。
 
 profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`，所以覆盖
-`preset-commander` / `preset-commander-cc` 必须重述 `id` / `name` / `description` / `order`
+`preset-commander` 必须重述 `id` / `name` / `description` / `order`
 （`plugins` 由 `lib/preset-plugins.js` 注入，YAML 覆盖它不会生效）；覆盖 `commander-mode`
 （配置行）必须重述全部 config 键。
 
@@ -1075,9 +1086,8 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
   监督器用的是缓存快照，最多过期十几秒。
 - **收尾提醒最多每回合一次。** 回合收尾时只把 attention 摘要与「建单未派」注入一次；
   内容为空就不注入（留给下一步的运行时上下文承载），不会卡住回合。
-- **协议 section 不再注入给小组长（原生模式）。** 子级返回空串以省 token；CC 模式例外，
-  它会拿一份 ~1 KB 的 brief。副作用：原生小组长看不到「结算同步」等条款——它们不需要，
-  指挥官负责。
+- **协议 section 不再注入给小组长。** 子级返回空串以省 token（执行者有自己的任务书与回报纪律）。
+  副作用：小组长看不到「结算同步」等条款——它们不需要，指挥官负责。
 - **规则是提示，门禁才是强拦。** 12 条规则里 `wake / notify / context` 类只催办与提示，
   不拦回合；`done` 四条件与派发质量检查由门禁确定性拒绝。阈值在 `supervisor` 配置里。
 - **派发记录按会话持久化。** `noteDelegation` 把派发目标计数写进 `sessionRuntime`，
@@ -1128,8 +1138,6 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
 - **`skills/` 目录缺失或文件损坏只影响 skill 加载**，不影响协议 section 与门禁。
 - **协议是概率性的。** "规划后先确认"与"分歧上报"由协议保证，模型偶尔可能跳过。
   门禁兜住的是"不执行操作"与几条"谁来做"边界——那些是确定性的。
-- **CC 模式的产能取决于 Claude Code 子智能体的权限设置**（见「两个模式」）。CC 会话没有
-  回问通道，需要澄清的活不适合它。
 - **外部事件不做鉴权，且是"至少一次"投递。** 跨进程重启后同一事件 id 仍可能被投递第二次，
   事件正文本身应幂等。
 
@@ -1147,10 +1155,9 @@ node --test "test/**/*.test.mjs"
 | `agent.js` | **指挥者模式行**（preset 内）：协议 section、执行门禁、派发/计划授权门禁、工单工具、skill、specialist 安装与重建、看板与看门狗接线 |
 | `workflow.js` | **工作流组件**（preset 内）：只注册 skill `project-dev-workflow`，手册正文在 `lib/workflow.js` |
 | `preset-commander.js` / `preset-commander/` | 指挥者模式的声明器 + locale + icon（行是 `dsh-commander-mode/preset-commander`） |
-| `preset-cc.js` / `preset-cc/` | CC 模式的声明器 + locale + icon |
 | `specialist.js` | specialist preset 里的人设 section（`dsh-commander-mode/specialist`） |
 | `client.js` | 设置页（手写 ModuleLoader bundle，无构建） |
-| `cordis.patch.yml` | 配置行 + 两个模式行的**声明元数据**（`id / name / description / order`）；`plugins` 由 JS 注入 |
+| `cordis.patch.yml` | 配置行 + 模式行的**声明元数据**（`id / name / description / order`）；`plugins` 由 JS 注入 |
 | `lib/capabilities.js` | **能力行唯一真源**（`CAPABILITY_ROWS` + `capabilityEntries()`）：模式与每个 specialist preset 都从这里展开 |
 | `lib/preset-plugins.js` | 模式的**完整 plugins 组合**（能力行 + 模式行 + 可选的同伴包组件行） |
 | `lib/preset-components.js` | 同伴包预设组件的发现与校验（fail-closed 软依赖） |
@@ -1158,7 +1165,7 @@ node --test "test/**/*.test.mjs"
 | `lib/preset-catalog.js` | 把内部 specialist preset 从模式菜单目录里过滤掉（注册与挂载不变） |
 | `lib/protocol.js` | 指挥者协议（紧凑版注入 system prompt，长文注册成 skill） |
 | `lib/team-model.js` | 团队模型的**唯一正文来源**（三层职责 + 十条规则，含团队形状与完成语义） |
-| `lib/mode-variant.js` | 变体判定（按会话头 `agentPreset` 判原生 / `*-cc`） |
+| `lib/timeline-mode.js` | 时间线硬依赖：找到 `@deepseek-ai/dsh-timeline` 的 Loader 行，被禁用就重新启用 |
 | `lib/discipline.js` | 工作纪律的**唯一真源**（Team 优先 / 禁止等待 / 禁人日 / git 分类提交与版本号 / 经验教训） |
 | `lib/settings-service.js` | 配置行与模式行之间的桥：读配置/模板、广播 volatile 变化 |
 | `lib/specialists.js` | 模板清洗、人设渲染、specialist preset 定义、`subagent_<id>` 工具的自实现 |
@@ -1205,10 +1212,13 @@ dsh-plugin-devkit 的 skill `dsh-plugin-development/references/icon-design-langu
 ## 兼容性与依赖
 
 - 要求 DSH 具备 `agentPresets` / `agentTeams` / `subagents` / `systemPrompt` / `tools` /
-  `skills` 这些面，并按「Team 成员 = 可续做的标准 subagent」的口径工作
-  （DSH 0.2.2-rc.2 口径；rc.3 与 rc.5 上可用）。
+  `skills` 这些面，并按「Team 成员 = 可续做的标准 subagent」的口径工作；
+  工具注册使用「按 Agent 可见的工具层」（`ctx.tools.include()`），不依赖已移除的
+  `register(def, { when })`。
+- 兼容 DSH 0.3.0-rc.1。
 - Node ≥ 20（`package.json` 的 `engines`）。
 - 唯一运行时依赖：`@deepseek-ai/schemastery`（声明 `Config` 所需，装进本包 `node_modules`）。
-- 可选：`@deepseek-ai/dsh-experimental-agent-team-profile`（插件页的「智能体团队」，
-  本模式强制开启它）、Claude Code 子智能体 bundle（只有 CC 模式需要）、
-  dsh-plugin-devkit（预设组件，软依赖）。
+- 可选：dsh-plugin-devkit（预设组件，软依赖）。
+- 随附依赖（本模式当硬依赖使用）：`@deepseek-ai/dsh-timeline`（时间线与 `timeline_*` 工具）、
+  `@deepseek-ai/dsh-agent-team`（团队与 `team_task_*`）。两者都随附在 DSH 里；缺失时插件记
+  `error` 并给出启用路径。

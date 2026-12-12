@@ -1,3 +1,98 @@
+## 2.0.0 — 2026-12-13
+
+**整体变化（破坏性）**：适配 DSH 0.3.0-rc.1；移除「指挥者 · CC 模式」；把时间线
+（`@deepseek-ai/dsh-timeline`）变成硬依赖。
+
+### 用户要做什么
+
+1. **升级 DSH 到 0.3.0-rc.1**（旧版 0.2.x 不再支持：本版用了 0.3.0 的工具注册模型）。
+2. **「指挥者 · CC 模式」已移除**：模式菜单里只剩「指挥者模式」。
+   - 已有会话若记录的是 `commander-cc`，**改选「指挥者模式」**继续（会话历史不丢）；
+     profile patch 里若按 id 覆盖过 `preset-commander-cc`，那一段可以删掉。
+   - 需要 Claude Code 的场景：在标准模式里直接用官方的 Claude Code 子智能体 bundle。
+3. **确认时间线已启用**：本模式把 `@deepseek-ai/dsh-timeline` 当硬依赖。它随附在 DSH 里，
+   若被禁用插件会**自动重新启用**；bundle 没装时日志会报 `缺少时间线` 并给启用路径
+   （「设置 → 插件」里启用 `@deepseek-ai/dsh-timeline`）。
+4. Host 半改动需要**重启应用**才生效；client 半（设置页）按 F12 → `location.reload()`。
+
+### 0.3.0-rc.1 适配（工具注册表）
+
+- **`tools.register(def, { when })` 已移除** → 新增 `lib/agent-tool-view.js`：鸭子类型实现
+  `Pick<ToolRegistry, 'get' | 'getAll'>` 的「按 Agent 可见的工具层」，用
+  `ctx.tools.include(view)` 挂进作用域。三个专用工具迁移到它：
+  - `commander_workflow`（只对非 delegated）——原来在 `agent.js` 的 `when` 里；
+  - `commander_ticket_report`（只对 delegated）——同上；
+  - `commander_node_report`（只对工作流节点会话）——原来在 `workflow-host.js` 的 `when` 里。
+  - 判据**在每次列工具时重新求值**（不是建 agent 时拍快照）：旧 `when` 本来就是每步求值，
+    而 `isDelegatedAgent()` 依赖会话头 —— `agent/created` 那一刻 header 可能还没就绪，
+    拍快照会把指挥者永久判成子级、`commander_workflow` 永远不出现。
+- **`tools.schemas()` / `definitions()` 已移除**（没有替代方法，指南明确要求「保留自己注册的定义」）：
+  - `lib/guard.js` 的 `agentToolNames()` → `ctx.tools.getAll(agent)`（**显式传 agent**：
+    不传读的是无作用域视图，web-app 式部署里全局层是空的——这条历史坑仍保留注释）；
+  - `lib/attention-surface.js` 的 `visibleToolNames()` → `ctx.tools.getAll(agent)`。
+- **`tools.restrict()` 的校验口径变了**：0.3.0 只校验 `allow`，`deny` 接受任何名字 →
+  执行边界不再"一条未知名字就让整次限制失败"；`unknownRestrictionNames()` 同时认新旧两种报错文案
+  （`unknown inherited tool` / `unknown global tools`），剔除重试保留为防御路径。
+- **`tool-office` 已不存在**：随附包改名 `tool-document`（工具 `document_convert` /
+  `document_render` / `document_recalculate`）。能力行改成 `tool-document`，否则该子行
+  `never started`、**整个 preset 判坏**（`preset_audit` 实测：scope 工具集 0 个）；
+  执行者保留清单同步换成 `document_*` 前缀（第三方 `dsh-office` 的 `docx_*` 等不受影响）。
+  同时按 standard 补了 `tool-cordis`（只读运行时勘察），指挥者与执行者保留清单都加了
+  `cordis_inspect`。
+- **看板路由显式声明 `auth: 'required'`**：0.3.0 的 `WebRoute.auth` 缺省 `'required'`、鉴权在
+  handler 之前执行；旧写法若在 handler 内调 `connection.admit()` 会因未 inject
+  `connection.authentication` 抛错并被 catch 成 500。新增测试同时断言「路由带 auth」与
+  「handler 源码不出现 `admit(` / `connection.`」。
+- **未改**（本插件没用到，已核对）：`ToolExecutionInput.parent` 的新对象形态、
+  `cordis-emit-error-isolation`、`cordis-listener-removal-snapshot`、`agent-creation-registry`、
+  `declarative-agent-config`、`session-state-map`、`session-panel-activities-api`、
+  `sessions.prepare` / `sessionController.*`（`create`/`prompt`/`cancel` 仍在且签名兼容）、
+  移除的槽位与 React 19 客户端约束（`client.js` 不用 hooks / 不用被移除的 React API）。
+
+### 移除「指挥者 · CC 模式」（破坏性）
+
+- 删除 `preset-cc.js`、`preset-cc/`、`lib/mode-variant.js`、`test/cc-mode-726.test.mjs`；从
+  `cordis.patch.yml` 删掉 `preset-commander-cc` 行；`package.json` 去掉对应 `exports` / `files`。
+- 删除代码里的 CC 分支：`lib/guard.js` 的 `evaluateCcDelegation` / `evaluateCcExecution` /
+  `isCcExecutionTool` 与两条拒因文案；`lib/protocol.js` 的 `CC_DELEGATION_RULES` /
+  `CC_FIRST_RULES` / `CC_LEAD_BRIEF` / `renderCcLeadBrief` 与 section 的 `ccMode` 分流；
+  `agent.js` 的变体判定与 CC 门禁接线；`lib/team-mode.js` 的 `*-cc` 后缀判据（现在只认
+  `commander`）；`workflow-host.js` 的 `presetIdOf` 依赖（`isCommanderAgent` 改为精确等于
+  `commander`）。
+- `isDshDelegationTool('subagent_claude_code')` 仍返回 `false`（它本来就不是 DSH 子代理），
+  只是不再有"CC 模式里它是唯一通道"这层语义。
+
+### 时间线成为硬依赖（新能力）
+
+- 新增 `lib/timeline-mode.js`（仿 `lib/team-mode.js`）：用
+  `ctx.get('loader').entries()` 找到模块名为 `@deepseek-ai/dsh-timeline` 的行
+  （去掉 `cordis:` 前缀比较，不按行 id 猜），被禁用就 `loader.update(id, { disabled: false })`。
+  检查时机：**启动**、指挥官 `agent/created`、`session/event` 的 `agent-preset/selected`、
+  以及指挥官会话的 `turn/start`（**节流 30 秒**，「被关掉就重开」）。
+  失败方向：行不存在 → `error`（可执行修复）；被禁用 → 重开 + `info`；已启用 → 静默；
+  没有 `loader` 服务的部署（headless）→ `warn`（部署差异，不是硬依赖缺失）；同一状态只记一次日志。
+- 协议新增一条（渲染在「任务登记册与监督器」末位）：**三本账分工**——时间线=计划、
+  `team_task_*`=协作、任务登记册（`commander_ticket_update`）=验收；`todo_write` 停用。
+  同步替换旧的「用 `todo_write` 记计划要点」口径（两套相反指令同时在场合模型按多数走）。
+- 指挥者与执行者的保留清单都加入 `timeline_tree` / `timeline_tasks` / `timeline_pull` /
+  `timeline_read` / `timeline_reply`——**不在保留清单里的工具会被注意力面静默隐藏**。
+- 新增 `test/timeline-mode.test.mjs`（10 条）：缺失→error、禁用→update、已启用→静默、
+  幂等、被关掉后重开、update 失败→error、无 loader→warn、三条接线的触发与节流。
+
+### 每轮注入的协议预算（净增说明）
+
+- section：21,640 → **21,687**（≤ 21,700 预算，未上调）；开场 21,891 → **21,938**（≤ 21,950）。
+- 为容纳时间线规则，**同轮删除/压缩了等价冗余**：
+  - 「用 `todo_write` 记计划要点」→ 换成时间线（口径替换，不是叠加）；
+  - `TEAM_BOARD_RULES` 三条 → 两条（合并「不要重复建」与「投影单向」；枚举态的重复表述删掉）；
+  - `state-seven` 与 `remote-work-contract` 两条压缩（只保留可执行判据与工具名）；
+  - 时间线只写 1 条规则（三本账分工内含工具用法），不单开小节。
+
+### 验证
+
+- `node --test "test/**/*.test.mjs"`：1424 条全绿（含新增 timeline / board 鉴权 / include 层用例）。
+- 真实 Loader（devkit 沙箱 + web 模板）：见提交信息里的 `preset_audit` 与沙箱回归结论。
+
 ## 1.99.21 — 2026-12-12
 
 ### 额度已满时，把「只能复用、不能新建」+ 可复用名单做成**每回合**确定性注入

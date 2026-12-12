@@ -30,7 +30,6 @@ import {
 import { CAPABILITY_ROWS } from '../lib/capabilities.js';
 import { MODE_ROWS } from '../lib/preset-plugins.js';
 import { apply as applyCommander, name as commanderName, packageSkillsDir } from '../preset-commander.js';
-import { apply as applyCc, name as ccName } from '../preset-cc.js';
 
 /**
  * 最小 ctx 替身：记录 effect / register / warn。
@@ -131,32 +130,16 @@ test('插件名稳定（Loader 诊断与测试都依赖它）', () => {
   assert.equal(commanderName, 'preset-commander-declaration');
 });
 
-test('7.26.0：CC 模式的声明行 —— id 正确、组合与原生模式逐行相同、释放标签独立', async () => {
+test('2.0.0：CC 变体已移除 —— 声明行只剩一个 preset', async () => {
+  // 该变体（`preset-cc.js` / `commander-cc`）在 2.0.0 被删除；这里钉住"没被悄悄加回来"。
+  await assert.rejects(() => import('../preset-cc.js'), /preset-cc/iu);
   const { ctx, record } = makeCtx();
-  await applyCc(ctx, sampleConfig('commander-cc'));
-
-  assert.equal(record.registrations.length, 1, '应注册一次');
-  const definition = record.registrations[0];
-  assert.equal(definition.id, 'commander-cc', 'preset id 必须是 commander-cc（模式行靠它判变体）');
-  assert.equal(definition.order, sampleConfig('commander-cc').order);
-
-  // 组合与原生模式**完全相同**：差异只在 preset id，不靠删能力行
-  const native = makeCtx();
-  await applyCommander(native.ctx, sampleConfig('commander'));
-  assert.deepEqual(
-    definition.plugins.map((entry) => entry.id),
-    native.record.registrations[0].plugins.map((entry) => entry.id),
-    'CC 模式的能力行/模式行必须与原生模式逐行一致',
-  );
-  // 不写死模式行条数：`MODE_ROWS` 是单一来源（1.98.0 加了工作流编排子行，从 2 变 3）。
-  assert.equal(definition.plugins.length, CAPABILITY_ROWS.length + MODE_ROWS.length);
-
-  assert.equal(record.disposers.length, 1);
-  assert.equal(record.disposers[0].label, 'preset-cc: preset commander-cc');
-  assert.equal(ccName, 'preset-commander-cc-declaration');
+  await applyCommander(ctx, sampleConfig('commander'));
+  assert.equal(record.registrations.length, 1);
+  assert.equal(record.registrations[0].id, 'commander');
 });
 
-test('3.7.0：cordis.patch.yml 里两个 preset 的 config 能通过声明器 schema', () => {
+test('3.7.0：cordis.patch.yml 里的 preset config 能通过声明器 schema', () => {
   // 真实 Loader 在 apply 之前会拿导出的 Config 校验本行 config。YAML 只写元数据之后，
   // 这里用一个最小逐行解析还原出 config，跑一遍 schema —— 挡住"手写 YAML 漏键 / 写错类型
   // → 整个模式不激活"这类只有真实加载才暴露的问题（headless 沙箱不绑 preset，测不到）。
@@ -169,8 +152,6 @@ test('3.7.0：cordis.patch.yml 里两个 preset 的 config 能通过声明器 sc
   };
   for (const [presetId, expectedId] of [
     ['preset-commander', 'commander'],
-    // 7.26.0：第二个模式（CC 变体）走同一个声明器 schema。
-    ['preset-commander-cc', 'commander-cc'],
   ]) {
     const block = blockOf(presetId);
     /** 取 `config:` 下 8 空格缩进的标量值。 */

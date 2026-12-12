@@ -97,7 +97,7 @@ export function apply(ctx) {
           },
         }),
         // 不做 preset 门控：本行本身就是指挥者 preset 的子行，作用域即判据。
-        {},
+        // （0.3.0 起 `register()` 只接受一个参数，旧的 `{ when }` 第二参已移除。）
       );
       return () => {
         try {

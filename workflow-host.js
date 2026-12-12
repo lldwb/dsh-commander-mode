@@ -38,10 +38,10 @@ import {
   sessionIdOfAgent,
   workspaceOfAgent,
 } from './lib/workflow-service.js';
+import { createAgentToolView } from './lib/agent-tool-view.js';
 import { BOARD_PREFIX, createBoardRoute } from './lib/board-rpc.js';
 import { REPORT_STATUS } from './lib/workflow-contract.js';
 import { findNode } from './lib/workflow-graph.js';
-import { presetIdOf } from './lib/mode-variant.js';
 
 /** Cordis 插件名（Loader 诊断用）。 */
 export const name = 'commander-workflow';
@@ -56,7 +56,25 @@ export const WORKFLOW_SERVICE_NAME = 'commanderWorkflow';
 export const REPORT_TOOL_NAME = 'commander_node_report';
 
 /**
- * 判断一个 agent 是不是指挥者（`commander` / `commander-cc` 等以 `commander` 开头的 preset）。
+ * 读一个 agent 会话头里的 preset id。
+ *
+ * 2.0.0 起本包只有一个 preset（CC 变体已移除），`lib/mode-variant.js` 随之删除，
+ * 这里保留最小的本地实现（只在没有 `agentPresets` 投影时兜底用）。
+ *
+ * @param {unknown} agent - 活着的 agent。
+ * @returns {string | undefined} preset id；读不到时 undefined。
+ */
+function headerPresetOf(agent) {
+  try {
+    const id = agent?.session?.header?.agentPreset;
+    return typeof id === 'string' && id !== '' ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 判断一个 agent 是不是指挥者（`commander` preset）。
  *
  * ## 为什么不能只看会话头（真实踩坑）
  *
@@ -67,6 +85,9 @@ export const REPORT_TOOL_NAME = 'commander_node_report';
  *
  * 正确判据是**运行时投影** `agentPresets.presetForSession(session)`；header 只做兜底
  * （没有 agentPresets 服务的部署里仍然能工作）。
+ *
+ * 2.0.0 起「指挥者 · CC 模式」已移除，所以判据是**精确等于** `commander`，
+ * 不再按 `commander` 前缀匹配（前缀会把用户自建的 `commander-*` 也算成指挥者）。
  *
  * @param {unknown} agent - 活着的 agent。
  * @param {(session: unknown) => (string | null | undefined)} [resolvePreset] -
@@ -83,9 +104,9 @@ export function isCommanderAgent(agent, resolvePreset) {
       // 投影读不到就退回 header。
     }
   }
-  if (id === undefined) id = presetIdOf(agent);
+  if (id === undefined) id = headerPresetOf(agent);
   if (typeof id !== 'string' || id === '') return false;
-  return id === 'commander' || id.startsWith('commander');
+  return id === 'commander';
 }
 
 /**
@@ -351,7 +372,7 @@ export function createWorkflowHost({
         warn('commander-workflow: 启动对账接线失败：%v', error);
       }
 
-      // ---- 4. 工具（when 门控）----
+      // ---- 4. 工具（按 Agent 可见：只有工作流节点会话看得到交票工具）----
       try {
         ctx.inject(['tools'], (toolCtx) => {
           toolCtx.effect(() => {
@@ -368,9 +389,17 @@ export function createWorkflowHost({
                   return reportTool.execute.call(self, args, exec);
                 },
               };
-              disposers.push(toolCtx.tools.register(wrapped, {
-                when: ({ agent } = {}) => (agent === undefined ? false : service.isNodeSession(sessionIdOfAgent(agent))),
-              }));
+              // 0.3.0：`register(def, { when })` 已移除（tool-registry-roots 指南）。
+              // 改为「把工具放进一个按 Agent 可见的层，再 include 进本作用域」：
+              // 判据不变 —— 该 agent 的会话必须是本服务派发/登记的节点会话。
+              const gate = createAgentToolView({
+                tools: [wrapped],
+                visible: (agent) => {
+                  const sessionId = sessionIdOfAgent(agent);
+                  return sessionId !== '' && service.isNodeSession(sessionId) === true;
+                },
+              });
+              disposers.push(toolCtx.tools.include(gate.view));
             } catch (error) {
               warn('commander-workflow: 注册 commander_node_report 失败：%v', error);
             }

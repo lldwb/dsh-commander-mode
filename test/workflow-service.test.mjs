@@ -217,9 +217,11 @@ test('派发通道：presetFor 返回 id 时传给 create', async () => {
 
 // ------------------------------------------------------------ 门控 / 交票 ---
 
-test('门控：只有 commander* 的 preset 才看得见 commander_workflow', () => {
+test('门控：只有 `commander` preset 才看得见 commander_workflow', () => {
   assert.equal(isCommanderAgent(makeAgent('E:\\a', 'commander')), true);
-  assert.equal(isCommanderAgent(makeAgent('E:\\a', 'commander-cc')), true);
+  // 2.0.0：CC 变体已移除，判据是精确等于（不再按 `commander` 前缀匹配）。
+  assert.equal(isCommanderAgent(makeAgent('E:\\a', 'commander-cc')), false);
+  assert.equal(isCommanderAgent(makeAgent('E:\\a', 'commander-worker')), false);
   assert.equal(isCommanderAgent(makeAgent('E:\\a', 'standard')), false);
   assert.equal(isCommanderAgent(makeAgent('E:\\a', '')), false, '读不到 preset 时不给（误给更贵）');
 });

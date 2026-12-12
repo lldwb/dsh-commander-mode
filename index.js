@@ -45,6 +45,7 @@ import { COMMANDER_COMPACTION_SERVICE, createCompactionPolicyService } from './l
 import { hidePresetsFromCatalog, isSpecialistPresetId } from './lib/preset-catalog.js';
 import { provideSettings } from './lib/settings-service.js';
 import { installForcedTeamMode } from './lib/team-mode.js';
+import { installTimelineMode } from './lib/timeline-mode.js';
 
 /** Cordis 插件名。**必须与 Loader 行 id、设置命名空间、客户端 `SETTINGS_NS` 一致**。 */
 export const name = 'commander-mode';
@@ -237,6 +238,17 @@ export function apply(ctx, config) {
   //
   //    没有"关闭团队"的配置项：这是硬约束，不是可调选项。
   installForcedTeamMode(ctx);
+
+  // ④.5 时间线：**硬依赖**（用户 2026-12-13 要求"像依赖团队一样"）。
+  //
+  //    `@deepseek-ai/dsh-timeline` 是可选的全局 bundle，插件不能开关 bundle；能改的是
+  //    Loader 条目（`ctx.get('loader').entries()` / `update(id,{disabled:false})`）。
+  //    所以这里做三件事：
+  //      1. 启动即检查一次；
+  //      2. 指挥官 `agent/created` / 切到指挥者模式 / 每回合（节流）复检；
+  //      3. 缺失 → error（给可执行修复）；被禁用 → 重开并 info；已启用 → 静默。
+  //    细节与运行时依据见 lib/timeline-mode.js。
+  installTimelineMode(ctx);
 
   ctx.logger?.info?.('commander-mode: 配置行就绪（设置命名空间 commander-mode）');
 }

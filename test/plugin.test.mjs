@@ -113,8 +113,10 @@ function makeCtx({ withSkills = true, withSpecialistServices = true, settings = 
     warnings: [],
     effects: [],
     tools: [],
-    /** 1.97.0：记录 `tools.register(def, options)` 的第二个参数（`when` 门控在它上面）。 */
+    /** 1.97.0：记录 `tools.register(def, options)` 的第二个参数（0.3.0 起已无第二个参数）。 */
     toolOptions: [],
+    /** 0.3.0：记录 `tools.include(view)` 挂上的按 Agent 可见层。 */
+    views: [],
     presets: [],
     activations: [],
     settingsPolicies: [],
@@ -145,6 +147,13 @@ function makeCtx({ withSkills = true, withSpecialistServices = true, settings = 
           return () => {
             record.tools = record.tools.filter((entry) => entry !== definition);
             record.toolOptions = record.toolOptions.filter((entry) => entry.name !== definition?.name);
+          };
+        },
+        // 0.3.0：按 Agent 可见的工具层（`register(def, { when })` 的替代）。
+        include: (view) => {
+          record.views.push(view);
+          return () => {
+            record.views = record.views.filter((entry) => entry !== view);
           };
         },
       },
@@ -437,7 +446,7 @@ test('7.25.1：退化看门狗传给 agent.cancel 的 cause 必须是运行时�
   assert.ok(agent.followedUp[0].content[0].text.includes('退化输出看门狗'));
 });
 
-test('7.26.0 接线：CC 模式下小组长被拒 DSH 委派、指挥官放行；section 按变体分流', async () => {
+test('2.0.0 接线：CC 变体已移除 —— 所有 preset 的小组长都走同一套原生门禁', async () => {
   const { record } = boot();
   const section = record.sections[0];
   const listener = listenerOf(record, 'tools/pre-execute');
@@ -448,54 +457,33 @@ test('7.26.0 接线：CC 模式下小组长被拒 DSH 委派、指挥官放行�
     session: { id: `session-${preset}-${depth}`, header: { agentPreset: preset, delegationDepth: depth } },
   });
 
-  // ── 1. section 分流 ──────────────────────────────────────────────────────
-  const ccLeadText = section.text({ agent: agentOf('commander-cc', 1) });
-  assert.ok(ccLeadText.includes('Claude Code 会话'), 'CC 模式下小组长必须拿到 brief');
-  assert.ok(ccLeadText.includes('subagent_claude_code'));
+  // ── 1. section：子级一律空串，根会话只有一个团队模型 ──────────────────────
+  assert.equal(section.text({ agent: agentOf('commander', 1) }), '', '子级仍然返回空串（省 token）');
+  const rootText = section.text({ agent: agentOf('commander', 0) });
+  assert.ok(rootText.includes('团队模型：指挥官 → 小组长 → 子智能体'));
+  assert.ok(!rootText.includes('Claude Code'), 'section 不得再提 Claude Code 会话');
 
-  const nativeLeadText = section.text({ agent: agentOf('commander', 1) });
-  assert.equal(nativeLeadText, '', '原生模式下子级仍然返回空串（省 token）');
-
-  const ccRootText = section.text({ agent: agentOf('commander-cc', 0) });
-  assert.ok(ccRootText.includes('团队模型：指挥官 → 小组长 → Claude Code 会话'));
-  const nativeRootText = section.text({ agent: agentOf('commander', 0) });
-  assert.ok(nativeRootText.includes('团队模型：指挥官 → 小组长 → 子智能体'));
-
-  // ── 2. 门禁接线 ──────────────────────────────────────────────────────────
-  const ccLead = agentOf('commander-cc', 1);
-  const denied = await listener({ name: 'subagent', agent: ccLead }, () => Promise.resolve({ kind: 'allow' }));
-  assert.equal(denied.kind, 'deny', `CC 模式下小组长的 subagent 必须被拒，实际 ${JSON.stringify(denied)}`);
-  assert.ok(denied.reason.includes('subagent_claude_code'));
-
-  const deniedFork = await listener({ name: 'subagent_fork', agent: ccLead }, () => Promise.resolve({ kind: 'allow' }));
-  assert.equal(deniedFork.kind, 'deny');
-
-  // CC 通道放行（必须真的走到 next）
-  let nextCalls = 0;
-  const allowed = await listener({ name: 'subagent_claude_code', agent: ccLead }, () => { nextCalls += 1; return Promise.resolve({ kind: 'allow' }); });
-  assert.equal(allowed.kind, 'allow');
-  assert.equal(nextCalls, 1, 'CC 通道必须走 next，不能被门禁短路');
+  // ── 2. 门禁：小组长照旧能派 L2（CC 专属拒绝已删除）────────────────────────
+  let nativeNext = 0;
+  const nativeDecision = await listener({ name: 'subagent', agent: agentOf('commander', 1) }, () => {
+    nativeNext += 1;
+    return Promise.resolve({ kind: 'allow' });
+  });
+  assert.equal(nativeDecision.kind, 'allow');
+  assert.equal(nativeNext, 1, '小组长派 L2 必须走 next');
 
   // 指挥官本人照旧能建小组长
-  const rootDecision = await listener({ name: 'subagent', agent: agentOf('commander-cc', 0) }, () => Promise.resolve({ kind: 'allow' }));
+  const rootDecision = await listener({ name: 'subagent', agent: agentOf('commander', 0) }, () => Promise.resolve({ kind: 'allow' }));
   assert.equal(rootDecision.kind, 'allow');
 
-  // 原生模式的小组长照旧能派 L2
-  const nativeDecision = await listener({ name: 'subagent', agent: agentOf('commander', 1) }, () => Promise.resolve({ kind: 'allow' }));
-  assert.equal(nativeDecision.kind, 'allow');
-
-  // ── 3. 7.27.0 产能门禁：CC 模式的小组长不许自己实现，验收仍放行 ────────────
-  const writeDenied = await listener({ name: 'write', agent: ccLead }, () => Promise.resolve({ kind: 'allow' }));
-  assert.equal(writeDenied.kind, 'deny', 'CC 模式下小组长的 write 必须被拒（活要交给 CC）');
-  assert.ok(writeDenied.reason.includes('subagent_claude_code'));
-
-  let readNext = 0;
-  const readAllowed = await listener({ name: 'read', agent: ccLead }, () => { readNext += 1; return Promise.resolve({ kind: 'allow' }); });
-  assert.equal(readAllowed.kind, 'allow');
-  assert.equal(readNext, 1, '只读验收必须走 next');
-
-  const nativeWrite = await listener({ name: 'write', agent: agentOf('commander', 1) }, () => Promise.resolve({ kind: 'allow' }));
-  assert.equal(nativeWrite.kind, 'allow', '原生模式的小组长照旧能自己写');
+  // ── 3. 旧 CC 的"小组长不许自己实现"门禁已删除：write 照旧放行给小组长 ──────
+  let writeNext = 0;
+  const writeAllowed = await listener({ name: 'write', agent: agentOf('commander', 1) }, () => {
+    writeNext += 1;
+    return Promise.resolve({ kind: 'allow' });
+  });
+  assert.equal(writeAllowed.kind, 'allow', 'CC 产能门禁已随变体删除');
+  assert.equal(writeNext, 1);
 });
 
 test('7.28.0 接线：有离线下级时，运行时上下文里出现"重启后续做"提示', async () => {
@@ -676,7 +664,7 @@ test('没有派发工具时放行，避免会话死锁', async () => {
   const strandedLead = {
     id: 'session-lead',
     session: { header: { id: 'session-lead' } },
-    ctx: { tools: { schemas: () => [{ name: 'read' }, { name: 'write' }] } },
+    ctx: { tools: { getAll: () => [{ name: 'read' }, { name: 'write' }] } },
   };
   const { next, calls } = spyNext();
   const decision = await listener({ name: 'write', agent: strandedLead }, next);
@@ -689,7 +677,7 @@ test('agent 自己的 scope 里有 subagent 时照常拦截', async () => {
   const normalLead = {
     id: 'session-lead',
     session: { header: { id: 'session-lead' } },
-    ctx: { tools: { schemas: () => [{ name: 'subagent' }, { name: 'read' }, { name: 'write' }] } },
+    ctx: { tools: { getAll: () => [{ name: 'subagent' }, { name: 'read' }, { name: 'write' }] } },
   };
   const { next } = spyNext();
   const decision = await listener({ name: 'write', agent: normalLead }, next);
@@ -720,12 +708,12 @@ test('7.0.0：只有 specialist 工具时不算有派发通道（任何配置下
 // 自带、且本模式**强制开启**，所以 6.0.0 删除了 `hasTeamTools` 探测与全部降级分支：
 // 一次性专家工具恒归小组长，section 也不再按工具视图改口。
 
-/** 一个带工具视图的 Lead（`schemas()` 返回给定工具名）。 */
+/** 一个带工具视图的 Lead（0.3.0：`getAll(agent)` 返回给定工具名）。 */
 function leadWithTools(names) {
   return {
     id: 'session-lead',
     session: { id: 'session-lead', header: { id: 'session-lead' } },
-    ctx: { tools: { schemas: () => names.map((name) => ({ name })) } },
+    ctx: { tools: { getAll: () => names.map((name) => ({ name })) } },
   };
 }
 
@@ -1001,8 +989,13 @@ test('空名册不注册任何 specialist preset 或工具', async () => {
   assert.deepEqual(record.tools.map((tool) => tool.name).filter((name) => name.startsWith('subagent_')), []);
   // 0.6.0：工单工具与名册无关，空名册也应注册（它们是模式自身的能力）。
   // 1.97.0：新增执行者窄回报工具 commander_ticket_report（与名册同样无关）。
+  // 0.3.0：它落在「按 Agent 可见层」里（只对执行者可见），所以两个来源一起看。
+  const offered = [
+    ...record.tools.map((tool) => tool.name),
+    ...record.views.flatMap((view) => view.getAll().map((tool) => tool.name)),
+  ];
   assert.deepEqual(
-    record.tools.map((tool) => tool.name).filter((name) => name.startsWith('commander_ticket')).sort(),
+    [...new Set(offered.filter((name) => name.startsWith('commander_ticket')))].sort(),
     ['commander_ticket_create', 'commander_ticket_report', 'commander_ticket_update', 'commander_tickets'],
   );
   // 7.0.1：Worker Session 实现已删除 —— 任何配置下都不会注册 Worker 工具。
@@ -1012,16 +1005,21 @@ test('空名册不注册任何 specialist preset 或工具', async () => {
   );
 });
 
-test('1.97.0：commander_ticket_report 注册带 when —— 执行者可见、指挥者不可见、读不到放行', () => {
+test('1.97.0/0.3.0：commander_ticket_report 走按 Agent 可见层 —— 执行者可见、指挥者不可见', () => {
   const { record } = boot();
-  const entry = record.toolOptions.find((item) => item.name === 'commander_ticket_report');
-  assert.ok(entry, '1.97.0 必须注册执行者窄回报工具');
-  const when = entry.options?.when;
-  assert.equal(typeof when, 'function', '必须在 register 时带 when 门控');
-  assert.equal(when({ agent: TEAMMATE }), true, '小组长可见');
-  assert.equal(when({ agent: SUBAGENT }), true, '子智能体可见');
-  assert.equal(when({ agent: LEAD }), false, '指挥官不可见');
-  assert.equal(when({}), true, '读不到 agent 时放行（与既有 when 惯例一致，执行体还有角色闸门）');
+  // 0.3.0 起 `register(def, { when })` 已移除：按 Agent 的可见性由 include 层提供。
+  assert.equal(record.toolOptions.every((entry) => entry.options === undefined), true,
+    'register() 不得再带第二参数（0.3.0 只接受定义本身）');
+  const report = record.views.find((view) => view.getAll().some((tool) => tool.name === 'commander_ticket_report'));
+  assert.ok(report, '1.97.0 必须注册执行者窄回报工具（在按 Agent 可见层里）');
+  assert.equal(report.get('commander_ticket_report', TEAMMATE)?.name, 'commander_ticket_report', '小组长可见');
+  assert.equal(report.get('commander_ticket_report', SUBAGENT)?.name, 'commander_ticket_report', '子智能体可见');
+  assert.equal(report.get('commander_ticket_report', LEAD), undefined, '指挥官不可见');
+  assert.equal(report.get('commander_ticket_report')?.name, 'commander_ticket_report',
+    '无 scope（目录 / 预登记）要列出，否则 include 的冲突检查与 restrict 都看不到它');
+  // 同一层里还有只给指挥者的编排工具：判据按工具名分派，互不串台。
+  assert.equal(report.get('commander_workflow', LEAD)?.name, 'commander_workflow', '指挥者可见编排工具');
+  assert.equal(report.get('commander_workflow', TEAMMATE), undefined, '小组长不该自己开工作流');
 });
 
 test('1.97.0：小组长 send_message 会被记为一次进度回报（心跳字段名是 status）', async () => {

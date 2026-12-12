@@ -39,7 +39,6 @@ import {
   TEAM_BOARD_RULES,
   TEAM_FIRST_RULES,
   VERIFICATION_RULES,
-  renderCcLeadBrief,
   renderCommanderSection,
   renderModeOpening,
   renderSpecialistRoster,
@@ -780,19 +779,14 @@ test('renderCommanderSection 向后兼容：不传 options 与传空对象等价
   assert.ok(SECTION.includes('写作用域'));
 });
 
-// ------------------------------------------------------- CC 模式 ---
+// ------------------------------------------------- 2.0.0：CC 变体已移除 ---
 
-test('CC 变体：section 改写下级通道，brief 说明这是 Claude Code 会话', () => {
+test('2.0.0：section 不再有 CC 变体，只有一个「子智能体」团队模型', () => {
   const ccSection = renderCommanderSection({ delegation: 'cc' });
-  assert.ok(ccSection.includes('Claude Code 会话'), ccSection.slice(0, 200));
-  assert.ok(ccSection.includes('CC 产能纪律'), ccSection);
-  // 下级的 brief 与告警。
-  const brief = renderCcLeadBrief();
-  assert.ok(brief.includes('小组长'), 'brief 要说明它是小组长');
-  assert.ok(brief.includes('subagent_claude_code'), 'brief 要点名 CC 工具');
-  const warned = renderCcLeadBrief({ hasCcDelegate: false });
-  assert.ok(warned.includes('没有检测到'), '缺工具时要告警');
-  assert.ok(warned.length > brief.length, '告警是追加的');
+  assert.equal(ccSection, SECTION, 'delegation 选项已无消费方：传什么都渲染同一份原生协议');
+  assert.ok(!SECTION.includes('Claude Code'), 'section 不得再提 Claude Code 会话');
+  assert.ok(!SECTION.includes('CC 产能纪律'), 'section 不得再有 CC 产能纪律');
+  assert.ok(SECTION.includes('指挥官 → 小组长 → 子智能体'), '团队模型固定为子智能体');
 });
 
 // ------------------------------------ 远程任务三段式（0.4.0 / commander 1.55.0） ---

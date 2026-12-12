@@ -29,8 +29,8 @@ import { capabilityEntries, capabilityRowIds } from '../lib/capabilities.js';
 const PATCH = fs.readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8');
 const LINES = PATCH.split('\n');
 
-/** 两个 preset（顺序 = patch 里的声明顺序）。 */
-const PRESETS = ['preset-commander', 'preset-commander-cc'];
+/** 唯一的 preset（2.0.0 起「指挥者 · CC 模式」已移除）。 */
+const PRESETS = ['preset-commander'];
 
 /** 文件里所有行 id，含嵌套 group 的子行。 */
 function allRowIds() {
@@ -56,11 +56,11 @@ function presetBlock(presetId) {
 test('3.7.0：patch 只插入声明行（配置行 + 模式声明行），能力行不在 YAML', () => {
   // 能力行改由 lib/preset-plugins.js 从 lib/capabilities.js 拼装（单一来源）。
   // 这条断言防止有人把能力行块复制回 YAML —— 那样单一来源就又变成两份。
-  // 7.26.0：第二个模式（CC 变体）加了一行模式声明行。
   // 1.98.0：再加一行工作流编排 Host 行（`commander-workflow`，顶层，非 preset）。
+  // 2.0.0：第二个模式（CC 变体）已移除，所以是三行。
   assert.deepEqual(
     allRowIds().sort(),
-    ['commander-mode', 'commander-workflow', 'preset-commander', 'preset-commander-cc'],
+    ['commander-mode', 'commander-workflow', 'preset-commander'],
   );
 });
 

@@ -92,7 +92,7 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
   }
   for (const tool of [
     'write', 'edit', 'apply_patch', 'pwsh', 'bash',
-    'office_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
+    'document_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
     'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
     'terminal_open', 'ssh_exec', 'git_commit', 'annex_add',
     'devkit_sandbox_run', 'devkit_ui_open',
@@ -105,16 +105,16 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
 });
 
 test('1.93.0：computeHiddenTools 的合并语义（基础保留 + 追加保留 + 强制隐藏）', () => {
-  const names = ['read', 'bash', 'write', 'office_convert', 'present', 'skill'];
-  assert.deepEqual(computeHiddenTools(names), ['bash', 'office_convert', 'present', 'write']);
+  const names = ['read', 'bash', 'write', 'document_convert', 'present', 'skill'];
+  assert.deepEqual(computeHiddenTools(names), ['bash', 'document_convert', 'present', 'write']);
   assert.deepEqual(
     computeHiddenTools(names, { keepExtra: ['present'] }),
-    ['bash', 'office_convert', 'write'],
+    ['bash', 'document_convert', 'write'],
     'keepExtra 可追加保留',
   );
   assert.deepEqual(
     computeHiddenTools(names, { hideExtra: ['read'] }),
-    ['bash', 'office_convert', 'present', 'read', 'write'],
+    ['bash', 'document_convert', 'present', 'read', 'write'],
     'hideExtra 优先级高于保留清单',
   );
 });
@@ -127,10 +127,10 @@ test('1.93.0：computeDenyTools = blockedTools ∪ 注意力精简清单', () =>
 });
 
 test('1.93.0：shouldDropToolSection 只丢「被隐藏工具」的 guidance 段落', () => {
-  const hidden = new Set(['bash', 'office_convert']);
+  const hidden = new Set(['bash', 'document_convert']);
   assert.equal(shouldDropToolSection('tool:bash', hidden), true);
   assert.equal(shouldDropToolSection('tool:bash:note', hidden), true);
-  assert.equal(shouldDropToolSection('tool:office_convert', hidden), true);
+  assert.equal(shouldDropToolSection('tool:document_convert', hidden), true);
   assert.equal(shouldDropToolSection('tool:read', hidden), false, '保留工具的 guidance 要留着');
   assert.equal(shouldDropToolSection('tool:subagent:depth', new Set(['bash'])), false, '子串不能误伤');
   assert.equal(shouldDropToolSection('commander:mode', hidden), false, '非 tool: 前缀不处理');
@@ -183,13 +183,14 @@ test('1.93.0 / 1.94.0：normalizeAttentionOptions 默认开、可关、数组只
   );
 });
 
-test('1.93.0：visibleToolNames 读 agent scope 的工具名，读不到返回空数组', () => {
+test('1.93.0/0.3.0：visibleToolNames 读 agent scope 的工具名（`getAll(agent)`），读不到返回空数组', () => {
+  // 0.3.0：`tools.definitions()` 已移除，可见集用 `tools.getAll(agent)` 读（见模块注释）。
   const agent = {
-    ctx: { tools: { definitions: (scope) => (scope === agent ? [{ name: 'read' }, { name: 'write' }, { name: '' }] : []) } },
+    ctx: { tools: { getAll: (scope) => (scope === agent ? [{ name: 'read' }, { name: 'write' }, { name: '' }] : []) } },
   };
   assert.deepEqual(visibleToolNames(agent), ['read', 'write']);
   assert.deepEqual(visibleToolNames({}), []);
-  assert.deepEqual(visibleToolNames({ ctx: { tools: { definitions() { throw new Error('gone'); } } } }), []);
+  assert.deepEqual(visibleToolNames({ ctx: { tools: { getAll() { throw new Error('gone'); } } } }), []);
 });
 
 test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样放行', async () => {
@@ -203,8 +204,8 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
   });
   assert.equal(typeof installed, 'function');
 
-  const root = { delegated: false, ctx: { tools: { definitions: () => [{ name: 'read' }, { name: 'bash' }, { name: 'session_lookup' }] } } };
-  const lead = { delegated: true, ctx: { tools: { definitions: () => [{ name: 'read' }, { name: 'bash' }, { name: 'write' }, { name: 'office_convert' }, { name: 'session_lookup' }] } } };
+  const root = { delegated: false, ctx: { tools: { getAll: () => [{ name: 'read' }, { name: 'bash' }, { name: 'session_lookup' }] } } };
+  const lead = { delegated: true, ctx: { tools: { getAll: () => [{ name: 'read' }, { name: 'bash' }, { name: 'write' }, { name: 'document_convert' }, { name: 'session_lookup' }] } } };
   const assembly = {
     sections: [
       { name: DEVKIT_SECTION_NAME, text: '完整约定' },
@@ -240,7 +241,7 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
 test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工具（前缀保留动态名）', () => {
   const keep = new Set(EXECUTOR_KEEP_TOOLS);
   for (const tool of [
-    'read', 'write', 'edit', 'pwsh', 'bash', 'office_convert', 'team_task_create', 'subagent', 'present',
+    'read', 'write', 'edit', 'pwsh', 'bash', 'document_convert', 'team_task_create', 'subagent', 'present',
     // 1.97.0：执行者唯一的登记册写入口（窄回报，不能结算）。
     'commander_ticket_report',
   ]) {
