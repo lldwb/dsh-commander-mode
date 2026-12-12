@@ -154,6 +154,7 @@ import {
   evaluateBranchLimitUnavailable,
   evaluateOverLimitMessage,
   countDirectChildrenFromRows,
+  renderQuotaExhaustedNotice,
   DEFAULT_MAX_LEADS,
   DEFAULT_MAX_SUBAGENTS_PER_LEAD,
 } from './lib/branch-limits.js';
@@ -888,6 +889,55 @@ export function apply(ctx) {
 
 
   /**
+   * 1.99.21：读「小组长额度是否已满 + 可复用名单」。
+   *
+   * 现场（`session-226682a2`，用户 2026-12-12）：额度满后指挥官只在汇报里写"无法新建小组长"，
+   * 用户追问"不是可以复用吗？还有其他的小组长啊"。根因是**可复用名单不在每回合上下文里**：
+   * 拒绝原文虽然给了复用出路，但压缩后只剩一句"quota exhausted → reuse"（没有名字），
+   * 而指挥者的 `list_agents` 默认被插件拦，模型只能靠记忆。
+   *
+   * 所以这里把「额度状态 + 直属小组长名单」做成**同步、零 IO** 的视图：
+   * - 额度读持久账本（`branch-quota.json`，跨重启保留），与门禁同一口径；
+   * - 名单读 `teamMembers` 后台快照（15s TTL，过期就顺手触发刷新，本轮先用旧快照）。
+   *
+   * @param {object} agent - 指挥官 agent。
+   * @returns {{ created: number, cap: number, leads: { name: string, status: string }[] } | undefined}
+   *   额度视图；未满 / 读不到 / 不是指挥者层时为 undefined（调用方据此不注入）。
+   */
+  function readBranchQuotaView(agent) {
+    try {
+      if (agent === undefined || agent === null) return undefined;
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined) return undefined;
+      const layer = branchLayerOf(agent);
+      if (layer === undefined || layer.kind !== 'lead') return undefined;
+      const cap = Number.isFinite(layer.limit) ? Math.floor(layer.limit) : 0;
+      if (cap <= 0) return undefined; // 0 = 不限
+      ensureBranchLedger();
+      const quota = quotaOf(currentBranchLedger(), sessionId);
+      if (quota.count < cap) return undefined;
+      // 名单：只读最近一份快照；过期就触发后台刷新（不阻塞本回合）。
+      let cached = teamMembers.get(agent);
+      if (cached === undefined || Date.now() - cached.at > TEAM_MEMBERS_MAX_AGE_MS) {
+        void refreshTeamMembers(agent);
+        cached = teamMembers.get(agent);
+      }
+      const members = Array.isArray(cached?.members) ? cached.members : [];
+      const leads = members
+        .filter((row) => row !== null && typeof row === 'object' && (row.depth ?? 1) === 1)
+        .map((row) => ({
+          name: typeof row.name === 'string' ? row.name : '',
+          status: typeof row.status === 'string' ? row.status : '',
+        }))
+        .filter((row) => row.name !== '');
+      return { created: quota.count, cap, leads };
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 读取小组长额度视图失败（忽略）：%o', error);
+      return undefined;
+    }
+  }
+
+  /**
    * Team 通道的**派活**动作（`wait_agent` / `list_agents` 不算派活，它们是等待与读状态）。
    *
    * 6.0.0：Team 成员就是标准 subagent —— 建小组长是 `subagent` / `subagent_fork`，
@@ -1588,6 +1638,17 @@ export function apply(ctx) {
           // 9.0.0：登记册（含 attention / Legacy / Resume Brief / 迁移与写保护提示）。
           const taskText = supervisor.buildContext(agent);
           if (taskText !== '') parts.push(taskText);
+          // 1.99.21：额度已满时，把「只能复用、不能新建」+ 可复用名单摆到眼前。
+          // 现场（session-226682a2）：模型压缩后只剩"quota exhausted → reuse"一句，
+          // 汇报给用户时又退化成"无法新建小组长"，用户不得不追问"不是可以复用吗"。
+          // 这里做成每回合确定性注入，不再依赖模型记忆或一次性工具拒绝。
+          {
+            const quotaView = readBranchQuotaView(agent);
+            if (quotaView !== undefined) {
+              const quotaText = renderQuotaExhaustedNotice(quotaView);
+              if (quotaText !== '') parts.push(quotaText);
+            }
+          }
           // 7.28.0 重启后续做：有离线可续做下级时，先把它摆到眼前。
           // 用户 2026-11-25：「重启后应该复用之前被停止的会话，而不是单独开」。
           {
@@ -3236,7 +3297,7 @@ export function apply(ctx) {
       // + 「建单未派」advisory，都由监督器从登记册派生。同一回合最多一次；内容为空就
       // 不注入（留给下一步的运行时上下文承载，不打断回合）。
       if (typeof agent.inject !== 'function') return;
-      const text = supervisor.buildTurnNotice(agent);
+      const text = supervisor.buildTurnNotice(agent, { quota: readBranchQuotaView(agent) });
       // 1.57.0：吞吐不足提醒——指挥官默认并行推进多条任务，整回合只做一件（或只催办）要点名。
       const throughput = supervisor.noteTurnStopping({ agent, turn: payload?.turn });
       const notice = [text, throughput].filter((part) => typeof part === 'string' && part !== '').join('\n\n');
