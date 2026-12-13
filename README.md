@@ -133,6 +133,12 @@ Claude Code 的场景请在**标准模式**里直接用官方的 Claude Code 子
 
 派活时任务书带 `Timeline: tree=<id>; tasks=<ids>`，执行者按同一棵树回报进展。
 
+**派发即认主（3.3.0）**：`team_task_create` 没有 owner 字段；建任务后把返回的 `task-N`
+写进 `subagent` prompt / `send_message` message 的**首行 `[task:task-N]`**，工具成功后插件
+用直属下级快照把 owner 自动绑到目标小组长（服务层直写，不走 `reassign` 的慢路径）。
+小组长每轮会看到「先 `team_task_get` 读 revision → `team_task_update claim` → 完成 `complete`」
+的确定性指令；指挥者对任务板只读（`claim` / `complete` / `reassign` 会被门禁拒绝）。
+
 **完成语义**：任务的完成以时间线叶子 `done` + 可回查证据为准；子树里还有运行中的下级时，
 由你核对后再说完成，不要凭记忆报状态。
 
@@ -353,7 +359,7 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 | 2 | 禁止等待（`evaluateWaitForbidden`） | `wait_agent`——**整条链**无条件拒绝，传什么 `timeout_ms` 都一样 | 无开关 |
 | 3 | 禁止轮询（`evaluatePollingGuard`） | 同一回合内反复读团队任务板：`team_task_list` / `team_task_get` 累计超过 4 次即拒绝（`list_agents` 归「慢遍历预算」那条） | 无开关 |
 | 4 | 派发通道硬门禁（`evaluateCommanderChannels`） | 指挥者调用 `workflow`、专家模板里的 `subagent_<id>`（一次性专家）、`commander_worker_*` 前缀 | 无开关（`delegationHierarchy: false` 也拦） |
-| 5 | 团队任务板写入（`evaluateBoardWrite`） | 指挥者调 `team_task_update` 的 `claim` / `release` / `complete` / `reopen` / `set_dependencies`（`reassign` / `edit` / `delete` 仍由指挥官做） | `delegationHierarchy` |
+| 5 | 团队任务板写入（`evaluateBoardWrite`） | 指挥者调 `team_task_update` 的 `claim` / `release` / `complete` / `reopen` / `set_dependencies`（`edit` / `delete` 仍由指挥官做；`reassign` 另被慢路径门禁拒绝，owner 由「派发即认主」自动绑定） | `delegationHierarchy` |
 | 6 | 重复建小组长（`evaluateDuplicateLead`） | `subagent` 的定位与已知小组长定位最长公共子串 ≥ 4 字（同功能的活应 `send_message` 复用，inactive 也能冷恢复） | 无单独开关 |
 | 7 | 问用户前先排查（`evaluateAskAfterInvestigation`） | 指挥官本回合没有任何工具结果就调 `ask_user_question` | 无开关 |
 | 8 | 一次只问一个问题（`evaluateOneQuestionAtATime`） | 指挥官调 `ask_user_question` 时 `questions` 数组 ≥ 2 个 | `oneQuestionAtATime`（默认开） |

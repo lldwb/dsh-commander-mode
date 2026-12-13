@@ -1,3 +1,50 @@
+## 3.3.0 — 2026-12-13
+
+**功能改造**：恢复「派发即认主」到官方团队任务板；修掉 3.0.0 迁移后「协议让 reassign、
+门禁拒 reassign、`team_task_create` 又没有 owner 字段」的死结，以及小组长从没被告知要
+claim / complete 的缺口。
+
+### 1. 现场（`session-226682a2`，seq 29759–29766）
+
+指挥官自己说「今晚 8 条新工作一条都没建到板上」「task-146 / task-147 没有 owner」，
+随后两次 `team_task_update action:"reassign"` 被本插件 pre-execute 拒绝，最后它说
+「那我就不改 owner 了」——共享任务板从此不更新。
+
+### 2. 根因（四条叠加）
+
+- 官方 `team_task_create` **没有 owner 字段**；
+- 2.x 的「派发即认主」（`ledger.setOwner` + `bindOwnerSession`）在 3.0.0 整体删除后
+  **没有重新实现**；
+- 协议 4 处仍要求用 `team_task_update action:"reassign"` 指派 owner，而同一插件以
+  「解析 owner 名字会遍历子树（p50 35 秒 / 最长 464 秒）」为由**硬拒绝**该动作；
+- 小组长的上下文里只有「回传预算」，从没有「任务书带 `[task:task-N]` 就 claim / complete」。
+
+### 3. 修法
+
+- 新增 `lib/board-owner-bind.js`：`subagent` / `subagent_fork` / `send_message` 成功后，
+  从任务书里认 `[task:task-N]`，用**直属目录快照**把目标名字解析成 session id（O(1)，
+  不走运行时 `resolveName` 的子树遍历），调 `agentTeams.updateTask({ action:"reassign",
+  owner })` 服务直写；已绑定不覆盖、失败静默、子级未出现时重试；
+- 新增被委派 agent 的「团队任务板」上下文：先 `team_task_get` 读 revision → `claim` →
+  进展 / 阻塞 / `complete` 自己写；只在它真的看得见 `team_task_update` 时注入；
+- 协议 / README / 门禁拒因统一改口：`team_task_create` 无 owner；owner 由派发即认主绑定；
+  `reassign` 被禁用（慢）；小组长必须 claim / complete。
+
+### 验收
+
+- 全量 `node --test "test/**/*.test.mjs"`：**836 通过 / 0 失败**；
+- 新增 `test/board-owner-bind.test.mjs`：纯函数 + 编排 + **接线级**（真 `apply()`、fire
+  `tools/post-execute`，断言 `updateTask` 的 owner 是目标子会话 id）；撤掉 post-execute
+  里的调用立刻红；
+- 协议预算门禁仍绿（section ≤ 21,700 字符）；
+- 真实 Loader 端到端（沙箱里让模型建任务→派发→看板 owner 变化）**未跑**：需要模型在沙箱里
+  真实建板派活；接线级 + 运行时服务契约已覆盖。重启后如仍不认主，把会话 id 给我取证。
+
+### 用户要做什么
+
+**重启 DSH**（Host 半改动；重启会 dispose 正在跑的子代理，先收尾）。之后派活时任务书首行
+带 `[task:task-N]` 即自动认主；小组长会按注入的指令 claim / complete。
+
 ## 3.2.0 — 2026-12-13
 
 **功能改造**：宿主重启后**首回合自动唤醒**离线下级；同时修掉三处「提示与能力不符」和

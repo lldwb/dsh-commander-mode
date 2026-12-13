@@ -62,7 +62,9 @@ test('3.0.0：派活标记是 Timeline: tree=…；不再教 [ticket:t-N]', () =
 
 test('短 section 渲染规则集：计划与进度、协作与派活两节都在', () => {
   assert.ok(SECTION.includes(PLAN_PROGRESS_RULES[0].title), 'section 缺「计划与进度只写时间线」');
-  assert.ok(SECTION.includes(TEAM_TASK_RULES[0].title), 'section 缺「派活 = 建任务 + 建人/发消息」');
+  assert.ok(SECTION.includes(TEAM_TASK_RULES[0].title), 'section 缺「派活 = 建任务 + 建人/发消息 + 派发即认主」');
+  assert.ok(SECTION.includes('派发即认主'), 'section 必须写明 owner 由派发自动绑定');
+  assert.equal(SECTION.includes('`action:"reassign"`'), false, 'section 不能再教指挥官用被禁的 reassign');
 });
 
 test('计划确认的 id 与推荐选项是约定的文案常量', () => {

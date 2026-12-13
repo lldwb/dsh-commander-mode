@@ -1,6 +1,6 @@
 {
   "name": "dsh-commander-mode",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "一个 DSH 模式：三层指挥链（指挥官 → 小组长 → 子智能体），指挥者只接单、按任务形状拆分、派活并逐项验收，自己不执行操作。计划与进度写官方时间线（timeline_*），协作与派活走官方团队任务板（team_task_*），子代理与共享任务状态看原生 Session Panel。含执行边界、禁止等待、累计分支额度与慢遍历工具的确定性门禁，每轮运行时上下文与子代理回传都有字符预算，以及按需加载的六段开发工作流 skill。",
   "type": "module",
   "license": "MIT",

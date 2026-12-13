@@ -77,12 +77,14 @@ import { join } from 'node:path';
 
 import {
   COMMANDER_PROTOCOL,
+  DELEGATE_BOARD_CONTEXT_TEXT,
   SKILL_DESCRIPTION,
   SKILL_NAME,
   SKILL_WHEN_TO_USE,
   renderModeOpening,
   renderReturnBudget,
 } from './lib/protocol.js';
+import { DISPATCH_TOOLS, bindTaskOwnerOnDispatch } from './lib/board-owner-bind.js';
 import { resolveConfig } from './lib/config.js';
 import { applyAttentionRestriction, installPromptSurface } from './lib/attention-surface.js';
 import { installHousekeeping } from './lib/housekeeping.js';
@@ -151,6 +153,8 @@ export const TASK_CONTEXT_NAME = 'devkit:commander-task-context';
 export const TASK_CONTEXT_ORDER = 640;
 /** 3.1.0：被委派 agent（L1 / L2）每轮看到的**回传预算**上下文名。 */
 export const DELEGATE_BUDGET_CONTEXT_NAME = 'commander:delegate-return-budget';
+/** 3.3.0：被委派 agent（L1 / L2）每轮看到的**团队任务板**操作上下文名。 */
+export const DELEGATE_BOARD_CONTEXT_NAME = 'commander:delegate-team-board';
 // 7.28.0 重启后续做：识别离线可续做下级，提示先复用而不是新开。
 import { renderRebootResumeNotice, renderRebootResumeSummary, snapshotChildren } from './lib/reboot-resume.js';
 // 3.2.0 重启自动恢复：首回合直接冷恢复离线的直属下级，不再只靠一句提示。
@@ -1027,6 +1031,32 @@ export function apply(ctx) {
           return renderReturnBudget();
         } catch (error) {
           ctx.logger?.warn?.('commander-mode: 渲染回传预算失败：%o', error);
+          return '';
+        }
+      },
+    });
+  }
+
+  // 3.3.0：被委派 agent 的**团队任务板**操作上下文。
+  //
+  // 现场（`session-226682a2`）：3.0.0 起指挥官只建任务与派发，进展由 owner 小组长写；
+  // 但小组长上下文里从没有「你要 claim / complete」这句话，任务书里也没强制带 task id，
+  // 于是板子上的任务停在无 owner / pending（指挥官自己又被门禁禁止改状态）。
+  // 这里给所有被委派 agent 每轮注入三条确定动作；工具表里没有任务板工具时不注入。
+  if (typeof ctx.systemPrompt.context === 'function') {
+    ctx.systemPrompt.context({
+      name: DELEGATE_BOARD_CONTEXT_NAME,
+      order: TASK_CONTEXT_ORDER + 2,
+      text: (context) => {
+        try {
+          const agent = context?.agent;
+          if (agent === undefined || agent === null) return '';
+          if (!isDelegatedAgent(agent)) return '';
+          const names = agentToolNames(agent);
+          if (Array.isArray(names) && !names.includes('team_task_update')) return '';
+          return DELEGATE_BOARD_CONTEXT_TEXT;
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 渲染任务板上下文失败：%o', error);
           return '';
         }
       },
@@ -2079,6 +2109,48 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录计划清单失败：%o', error);
     }
+    // 3.3.0：**派发即认主**——工具成功后把任务板 owner 绑到目标小组长。
+    // 走 `agentTeams.updateTask` 服务直写，不经过 `tools/pre-execute` 的 reassign 门禁
+    // （那个门禁拦的是"按名字解析 session id"的慢路径；这里用直属快照，O(1)）。
+    // 失败静默：绑不上最多是 owner 空着、让小组长自己 claim，绝不能让派发失败。
+    try {
+      const agent = exec?.agent;
+      if (
+        agent !== undefined && agent !== null
+        && !isDelegatedAgent(agent)
+        && DISPATCH_TOOLS.includes(exec?.name)
+        && _result?.isError !== true
+      ) {
+        void bindTaskOwnerOnDispatch({
+          agent,
+          tool: exec.name,
+          args: exec.arguments,
+          result: _result,
+          agentTeams: getService('agentTeams'),
+          readRows: async () => {
+            // 优先读直属目录（一次 observeSession，能立刻看到刚建好的子级）；
+            // 读不到再退回 15s 快照。
+            const parentSessionId = sessionIdOf(agent);
+            const rows = parentSessionId === undefined
+              ? undefined
+              : await readDirectChildrenCatalog(parentSessionId);
+            if (Array.isArray(rows)) {
+              return rows
+                .filter((row) => row !== null && typeof row === 'object' && typeof row.id === 'string' && row.id !== '')
+                .map((row) => ({
+                  id: row.id,
+                  name: typeof row.path === 'string' && row.path !== '' ? row.path : row.id,
+                }));
+            }
+            const snapshot = readChildSnapshot(agent);
+            return [...snapshot.online, ...snapshot.offline];
+          },
+          logger: ctx.logger,
+        });
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 派发认主调度失败（忽略）：%o', error);
+    }
     return typeof next === 'function' ? next() : undefined;
   });
 
@@ -2265,8 +2337,8 @@ export function apply(ctx) {
       // 父会话 4.7 万事件、100+ 子会话时这一步要几十秒到几分钟；实测该工具
       // **p50 就有 35 秒、max 464 秒**（21 次调用）。
       //
-  // 而指挥者根本不需要它：改负责人用 `send_message` 通知现有小组长，或 `subagent` 换人；
-      // 写入，不解析子会话树）+ `send_message` 通知新 owner 即可。
+      // 而指挥者根本不需要它：owner 由**派发即认主**自动绑定（`lib/board-owner-bind.js`，
+      // 用直属下级快照解析 session id，O(1)），换人用 `send_message` 通知或 `subagent` 建新人。
       if (toolName === 'team_task_update' && !isDelegatedAgent(exec?.agent)) {
         let action = '';
         try {
@@ -2282,11 +2354,11 @@ export function apply(ctx) {
               '需要遍历整棵子会话树——父会话大时**几十秒到几分钟**（实测 p50 35 秒、最长 464 秒），',
               '期间你的回合发不出任何东西，用户看到的只是「卡住」。',
               '',
-              '改用这条（都不解析子会话树，写入是 O(1)）：',
-              '1）**改派给已有小组长**：`send_message` 直接派给它（投递成功本身就证明它可达）；',
-              '2）**要换人**：`subagent` 建一位新小组长，任务书里写清目标/产物/验收，；',
-              '3）**进度与计划**写时间线（`timeline_tasks`），**协作状态**写官方团队任务板',
-              '   （`team_task_update`）——**不要**再用 `reassign` 去改 owner。',
+              'owner 由**派发即认主**自动绑定（O(1)，不解析子树）：',
+              '1）建任务后拿 `task-N`，在 `subagent` prompt / `send_message` message **首行写 `[task:task-N]`**；',
+              '2）工具成功后插件会把 owner 绑到目标小组长；',
+              '3）进度与结算由 owner 小组长自己写（`claim` / `complete`），你只读板与核对；',
+              '4）确实要换人：`send_message` 通知或 `subagent` 建新人，再按 1）派发。',
             ].join('\n'),
           };
         }
