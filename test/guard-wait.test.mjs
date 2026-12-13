@@ -242,7 +242,7 @@ test('只拦 wait_agent：读状态 / 派活 / 唤醒工具一律放行', () => 
     'subagent',
     'interrupt_agent',
     'read',
-    'todo_write',
+    'timeline_tree',
     'ask_user_question',
     'workflow',
     'subagent_architect',

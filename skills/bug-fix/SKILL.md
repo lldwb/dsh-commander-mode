@@ -18,7 +18,7 @@ metadata:
 | `Task` / `Agent` 工具、子代理 | `subagent`（一次性子代理，异步、完成时通知）/ `spawn_teammate`（持久队友）/ `workflow`（批量扇出编排） |
 | `AskUserQuestion` | `ask_user_question` |
 | `SendMessage` / `TaskStop` | `send_message` / `interrupt_agent` |
-| `TodoWrite` / `Task*` | `todo_write`（团队场景用 `team_task_*`） |
+| `TodoWrite` / `Task*` | `timeline_tree` / `timeline_tasks`（团队场景用 `team_task_*`） |
 | `Read` / `Glob` / `Grep` / `Write` / `Edit` | `read` / `glob` / `grep` / `write` / `edit` |
 | `Bash` | `pwsh`（Windows）/ `bash`（类 Unix） |
 | `WebFetch` / `WebSearch` | `web_fetch` / `web_search` |
@@ -126,7 +126,7 @@ metadata:
 
 ## 注意事项
 
-- **任务跟踪按环境能力可选**：环境提供 `todo_write`（团队场景为 `team_task_*`）等任务清单工具时用原生任务清单跟踪（完成一项勾一项、收尾核对无未勾选项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。
+- **任务跟踪按环境能力可选**：环境提供时间线（`timeline_tree` / `timeline_tasks`；团队场景另有 `team_task_*`）时用时间线跟踪（建树、按叶子更新状态、收尾核对无未完成项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。`todo_write` 在指挥者模式不存在，不要用它。
 
 - **先理解再动手**：不要直接改代码，先读相关代码与规范；定位不清时先补取证，不靠猜改试错。
 - **多轮未果先对齐现象**：修复后用户仍报未解决、连续两轮"还是不行"时，停下请用户指认具体位置与现象（截图、行号、操作路径），不基于自己已验证通过的结论继续深挖——自身验证通过与用户所见不符时，先假设存在未被描述的其他问题点，而不是扩大对已验证结论的排查力度。

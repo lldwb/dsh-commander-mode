@@ -106,7 +106,7 @@ test('7.0.0：指挥官的唯一通道（subagent / send_message / team_task_* /
     allows(evaluateCommanderChannels({ agent: LEAD, name }), `Lead 的 ${name}`);
   }
   // 其它工具（只读 / 执行类）不由这条门禁管 —— 它们各自由执行边界等门禁处理。
-  for (const name of ['read', 'glob', 'grep', 'todo_write', 'ask_user_question', 'write', 'pwsh', 'wait_agent']) {
+  for (const name of ['read', 'glob', 'grep', 'timeline_tree', 'ask_user_question', 'write', 'pwsh', 'wait_agent']) {
     allows(evaluateCommanderChannels({ agent: LEAD, name }), `Lead 的 ${name}`);
   }
 });

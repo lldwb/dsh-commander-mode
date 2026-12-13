@@ -171,8 +171,13 @@ test('顶层行 id 与 capabilityRowIds() 一致，顺序稳定', () => {
   // tool-plugin-market。0.3.0 对照 standard：新增 `tool-cordis`、`tool-office` 改名
   // `tool-document`（旧行会让该子行 never started，整个 preset 判坏），所以是 20 行，
   // 末行是 `tool-document`。
-  assert.equal(capabilityRowIds().length, 20);
+  // 2.1.0：`tool-todo` 移除（计划账本只有时间线）→ 19 行；末行仍是 `tool-document`。
+  assert.equal(capabilityRowIds().length, 19);
   assert.equal(capabilityRowIds().at(-1), 'tool-document');
+  // 反过来钉住"它没被悄悄加回来"：`todo_write` 与时间线是竞争关系，两套计划账本并存
+  // 会让模型按多数走（工作区约定 §9 的口径替换教训）。
+  assert.ok(!capabilityRowIds().includes('tool-todo'), '能力行不应再包含 tool-todo');
+  assert.ok(!CAPABILITY_ROWS.some((row) => row.name === '@deepseek-ai/dsh-tool-todo'), '不应再声明 dsh-tool-todo');
 });
 
 test('group 子行 id 与 JS 常量一致', () => {
@@ -229,7 +234,7 @@ test('关键行的 config 与行为一致', () => {
     { id: 'agent-instructions', config: { maxBytes: 65536 } },
     { id: 'tool-fs', config: { applyPatch: false } },
     { id: 'tool-fs-search', config: { sampleOverCapGlobResults: false } },
-    { id: 'tool-todo', config: { allowParallelInProgress: true } },
+    // 2.1.0：`tool-todo` 已移除（计划账本只有时间线），所以这里不再断言它的 config。
     { id: 'tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
   ];
   for (const { id, config } of cases) {

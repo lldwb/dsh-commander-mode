@@ -411,6 +411,144 @@ test('noteTodoWrite：快照进事实源缓存，下一次 tick 能读到', asyn
   assert.deepEqual(entry.sources.todo.items, [{ content: '写测试', status: 'in_progress' }]);
 });
 
+// ------------------------------------------------ 2.1.0：计划事实源 = 时间线 ---
+
+/** 造一个时间线服务替身：`state` 可改，`calls` 记读取次数。 */
+function makeTimelineService(initial = { trees: [], activeTreeId: null, annotations: [] }) {
+  const state = {
+    view: {
+      trees: initial.trees,
+      activeTreeId: initial.activeTreeId ?? null,
+      annotations: initial.annotations ?? [],
+      reports: [],
+      error: null,
+    },
+  };
+  const calls = { stateOf: 0 };
+  return {
+    state,
+    calls,
+    service: {
+      available: () => true,
+      stateOf: () => {
+        calls.stateOf += 1;
+        // 真实 `TimelineStorage.stateOf()` 返回 `TimelineState`（含 `view`），不是 `view` 本身。
+        return state;
+      },
+    },
+  };
+}
+
+/** 一棵最小可用的时间线树（形状照 `records.ts`）。 */
+function makeTimelineTree({ id = 'tree-1', title = '交付 v2.1.0', tasks } = {}) {
+  return {
+    id,
+    title,
+    description: '',
+    createdAt: 1,
+    tasks: tasks ?? [
+      { id: 't-1', parent: null, title: '写实现', status: 'done', done: [1, 1], priority: null, description: '', timeShare: 1, remaining: null, mode: 'serial', note: '', details: '', createdAt: 1, updatedAt: 2 },
+      { id: 't-2', parent: null, title: '写测试', status: 'active', done: [0, 1], priority: 'P0', description: '', timeShare: 1, remaining: null, mode: 'serial', note: '', details: '', createdAt: 1, updatedAt: 2 },
+    ],
+  };
+}
+
+test('2.1.0：buildContext 把时间线计划摆在登记册之前（用户要求"积极使用时间线"的确定性落点）', () => {
+  const clock = { now: 30 * MIN };
+  const timeline = makeTimelineService({ trees: [makeTimelineTree()], activeTreeId: 'tree-1' });
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]), services: { timeline: timeline.service }, clock });
+  supervisor.track(agent);
+  const text = supervisor.buildContext(agent);
+  assert.ok(text.includes('【时间线·计划】'), `上下文应含计划快照：${text}`);
+  assert.ok(text.includes('交付 v2.1.0'), '应点名当前树');
+  assert.ok(text.includes('`t-2`'), '应列出未完成任务 id');
+  assert.ok(text.includes('[P0]'), '应带优先级');
+  // 顺序：计划在登记册之前（"推进什么" → "每张单到哪了"）。
+  assert.ok(text.indexOf('【时间线·计划】') < text.indexOf('【任务登记册】'), `顺序不对：${text.slice(0, 200)}`);
+});
+
+test('2.1.0：有树时时间线优先——todo 快照不再参与（同一事实只有一个来源）', async () => {
+  const clock = { now: 30 * MIN };
+  const timeline = makeTimelineService({ trees: [makeTimelineTree()], activeTreeId: 'tree-1' });
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]), services: { timeline: timeline.service }, clock });
+  supervisor.track(agent);
+  // 故意同时写一份 todo 快照：时间线可用时它必须被忽略。
+  supervisor.noteTodoWrite({ agent, args: { todos: [{ content: '旧口径的待办', status: 'pending' }] } });
+  await flushTick(supervisor);
+  const entry = supervisor.entries.get('session-a');
+  assert.equal(entry.sources.plan.source, 'timeline', '计划来源应为 timeline');
+  assert.equal(entry.sources.plan.hasPlan, true);
+  assert.ok(!JSON.stringify(entry.sources.plan).includes('旧口径的待办'), 'todo 不应混进计划快照');
+});
+
+test('2.1.0：时间线不可用时退回 todo 快照（fail-open 的退回路径真的可用）', async () => {
+  const clock = { now: 30 * MIN };
+  const agent = makeAgent('session-a');
+  // 服务缺失 → 退回路径。
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]), clock });
+  supervisor.track(agent);
+  supervisor.noteTodoWrite({ agent, args: { todos: [{ content: '退回路径的待办', status: 'in_progress' }] } });
+  await flushTick(supervisor);
+  const entry = supervisor.entries.get('session-a');
+  assert.equal(entry.sources.plan.source, 'todo');
+  assert.equal(entry.sources.plan.hasPlan, true);
+  assert.ok(entry.sources.plan.items.some((item) => item.content === '退回路径的待办'));
+});
+
+test('2.1.0：时间线工具写入后计划缓存立刻失效（否则上下文会显示旧树）', async () => {
+  const clock = { now: 30 * MIN };
+  const timeline = makeTimelineService({ trees: [makeTimelineTree()], activeTreeId: 'tree-1' });
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]), services: { timeline: timeline.service }, clock });
+  supervisor.track(agent);
+  // 第一次读进缓存。
+  supervisor.buildContext(agent);
+  const firstCalls = timeline.calls.stateOf;
+  assert.ok(firstCalls >= 1, '首次读应真的调 stateOf');
+  // TTL 内再读：命中缓存，不再调服务。
+  supervisor.buildContext(agent);
+  assert.equal(timeline.calls.stateOf, firstCalls, 'TTL 内应命中缓存');
+  // 树变了 + 时间线工具写入 → 缓存失效 → 下一次读拿到新树。
+  timeline.state.view.trees = [makeTimelineTree({ id: 'tree-2', title: '新的树' })];
+  timeline.state.view.activeTreeId = 'tree-2';
+  await supervisor.noteToolCall({ agent, name: 'timeline_tasks', args: {}, result: {} });
+  const text = supervisor.buildContext(agent);
+  assert.ok(timeline.calls.stateOf > firstCalls, '时间线工具写入后应重读，而不是继续用旧快照');
+  assert.ok(text.includes('新的树'), `应看到新树：${text}`);
+});
+
+test('2.1.0：非时间线工具不触发计划重读（缓存只在该失效时失效）', async () => {
+  const clock = { now: 30 * MIN };
+  const timeline = makeTimelineService({ trees: [makeTimelineTree()], activeTreeId: 'tree-1' });
+  const agent = makeAgent('session-a');
+  const { supervisor } = makeSupervisor({ ledger: makeLedger([makeTask()]), services: { timeline: timeline.service }, clock });
+  supervisor.track(agent);
+  supervisor.buildContext(agent);
+  const calls = timeline.calls.stateOf;
+  await supervisor.noteToolCall({ agent, name: 'read', args: {}, result: {} });
+  supervisor.buildContext(agent);
+  assert.equal(timeline.calls.stateOf, calls, '只读工具不该让计划缓存失效');
+});
+
+test('2.1.0：supervisor.todoProjection=false 时不再记录 todo 快照（这个开关 2.1.0 才真正被消费）', () => {
+  const ledger = makeLedger([makeTask()]);
+  const agent = makeAgent('session-a');
+  const supervisor = new TaskSupervisor({
+    bootGraceMs: 0,
+    getService: (name) => {
+      if (name === 'commanderLedger') return ledger;
+      if (name === 'commanderSettings') return { options: () => ({ supervisor: { todoProjection: false } }) };
+      return undefined;
+    },
+    now: () => 30 * MIN,
+  });
+  supervisor.track(agent);
+  supervisor.noteTodoWrite({ agent, args: { todos: [{ content: '不该被记录', status: 'pending' }] } });
+  assert.equal(supervisor.entries.get('session-a').cache.get('todo'), undefined);
+});
+
 // ---------------------------------------------------------------- 健壮性 ---
 
 test('tick：账本缺失 / 服务全抛错 / 任务板读不到都不抛', async () => {

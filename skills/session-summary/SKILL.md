@@ -18,7 +18,7 @@ metadata:
 | `Task` / `Agent` 工具、子代理 | `subagent`（一次性子代理，异步、完成时通知）/ `spawn_teammate`（持久队友）/ `workflow`（批量扇出编排） |
 | `AskUserQuestion` | `ask_user_question` |
 | `SendMessage` / `TaskStop` | `send_message` / `interrupt_agent` |
-| `TodoWrite` / `Task*` | `todo_write`（团队场景用 `team_task_*`） |
+| `TodoWrite` / `Task*` | `timeline_tree` / `timeline_tasks`（团队场景用 `team_task_*`） |
 | `Read` / `Glob` / `Grep` / `Write` / `Edit` | `read` / `glob` / `grep` / `write` / `edit` |
 | `Bash` | `pwsh`（Windows）/ `bash`（类 Unix） |
 | `WebFetch` / `WebSearch` | `web_fetch` / `web_search` |
@@ -150,7 +150,7 @@ session-summary 自身的迭代**只在流程最后执行**——自迭代的输
 
 ## 注意事项
 
-- **任务跟踪按环境能力可选**：环境提供 `todo_write`（团队场景为 `team_task_*`）等任务清单工具时用原生任务清单跟踪（完成一项勾一项、收尾核对无未勾选项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。
+- **任务跟踪按环境能力可选**：环境提供时间线（`timeline_tree` / `timeline_tasks`；团队场景另有 `team_task_*`）时用时间线跟踪（建树、按叶子更新状态、收尾核对无未完成项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。`todo_write` 在指挥者模式不存在，不要用它。
 
 - **教训的归属先于写法**：技能该记的进本仓库、项目该记的进目标仓库——把项目特有的机制写进技能会让技能带上具体项目色彩（本仓库技能一律脱敏、面向所有项目）；反过来把通用的约束只写进某个项目，其他项目就享受不到。归属拿不准时按"换个项目还成立吗"判：成立进技能，不成立进项目。
 - **会话记忆不替代回流**：目标仓库的教训**先落它自己的 `AGENTS.md`**（随仓库走、协作者与他人可见）；会话记忆（memory 文件）是本机的补充，不是回流。实测踩过：同一轮会话把 4 条仓库级教训只写进项目 memory、`AGENTS.md` 只落了 1 条——换个机器或换个协作者就取不到。审视时逐条问"这条换台机器还看得到吗"，看不到的补进 `AGENTS.md`。

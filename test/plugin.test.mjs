@@ -1957,3 +1957,89 @@ test('7.2.0 接线：没有下级的工单（自己干完的活）照常可以�
   }, next);
   assert.deepEqual(decision, { kind: 'allow' });
 });
+
+// ------------------------------------------- 2.1.0：派活前先建树（可读提醒） ---
+
+/**
+ * 造一个时间线服务替身（`stateOf()` 返回带 `view` 的 TimelineState）。
+ *
+ * @param {object[]} trees - 计划树（空数组 = 还没建树）。
+ * @returns {object} 服务替身。
+ */
+function timelineService(trees = []) {
+  return {
+    available: () => true,
+    stateOf: () => ({ view: { trees, activeTreeId: trees[0]?.id ?? null, annotations: [], reports: [], error: null } }),
+  };
+}
+
+test('2.1.0 接线：首个派发前没有计划树 → 真实 pre-execute 注入一次可读提醒（不拒绝）', async () => {
+  // 用户 2026-12-13：「指挥官模式插件，需要积极使用时间线功能」。
+  // 判据：**放行**（不 deny）+ **注入一次**（同一会话不重复）+ 提醒里点名 timeline_tree。
+  const settings = makeSettings({ options: { requireMandate: false, requireTicket: false } });
+  const { record } = boot({ settings, extraServices: { timeline: timelineService([]) } });
+  const listener = preExecute(record);
+  const agent = {
+    id: 'session-lead',
+    session: { id: 'session-lead', header: { id: 'session-lead' } },
+    inject: (message) => record.injected.push(message),
+  };
+
+  const { next } = spyNext();
+  const first = await listener({ name: 'subagent', agent, arguments: { name: 'new-lead', prompt: '做事' } }, next);
+  assert.notEqual(first?.kind, 'deny', '提醒不是硬拒绝：派发必须照常放行');
+  assert.equal(record.injected.length, 1, '首个派发前应注入一次提醒');
+  assert.ok(record.injected[0].content[0].text.includes('timeline_tree'), record.injected[0].content[0].text);
+
+  // 同一会话第二次派发：不再提醒（重复提醒只是噪音）。
+  await listener({ name: 'subagent', agent, arguments: { name: 'new-lead-2', prompt: '再做' } }, spyNext().next);
+  assert.equal(record.injected.length, 1, '同一会话只提醒一次');
+});
+
+test('2.1.0 接线：已经有计划树 → 不提醒（别在正常会话里刷屏）', async () => {
+  const tree = {
+    id: 'tree-1', title: '已有计划', description: '', createdAt: 1,
+    tasks: [{ id: 't-1', parent: null, title: '做事', status: 'active', done: [0, 1], priority: null, description: '', timeShare: 1, remaining: null, mode: 'serial', note: '', details: '', createdAt: 1, updatedAt: 2 }],
+  };
+  const settings = makeSettings({ options: { requireMandate: false, requireTicket: false } });
+  const { record } = boot({ settings, extraServices: { timeline: timelineService([tree]) } });
+  const listener = preExecute(record);
+  const agent = {
+    id: 'session-lead',
+    session: { id: 'session-lead', header: { id: 'session-lead' } },
+    inject: (message) => record.injected.push(message),
+  };
+  await listener({ name: 'subagent', agent, arguments: { name: 'lead-a', prompt: '做事' } }, spyNext().next);
+  assert.equal(record.injected.length, 0, '有树时不该提醒');
+});
+
+test('2.1.0 接线：时间线服务缺失 → 不提醒（建不了树，提醒只会变成做不到的指令）', async () => {
+  const settings = makeSettings({ options: { requireMandate: false, requireTicket: false } });
+  const { record } = boot({ settings });
+  const listener = preExecute(record);
+  const agent = {
+    id: 'session-lead',
+    session: { id: 'session-lead', header: { id: 'session-lead' } },
+    inject: (message) => record.injected.push(message),
+  };
+  await listener({ name: 'subagent', agent, arguments: { name: 'lead-a', prompt: '做事' } }, spyNext().next);
+  assert.equal(record.injected.length, 0, '没有 timeline 服务时提醒无意义');
+});
+
+test('2.1.0 接线：非派发工具 / 被门禁拒掉的派发都不提醒', async () => {
+  const settings = makeSettings({ options: { requireMandate: false, requireTicket: false } });
+  const { record } = boot({ settings, extraServices: { timeline: timelineService([]) } });
+  const listener = preExecute(record);
+  const agent = {
+    id: 'session-lead',
+    session: { id: 'session-lead', header: { id: 'session-lead' } },
+    inject: (message) => record.injected.push(message),
+  };
+  // 只读工具：不是派发，不提醒。
+  await listener({ name: 'read', agent, arguments: { path: 'a' } }, spyNext().next);
+  assert.equal(record.injected.length, 0);
+  // 被硬门禁拒掉的派发（`workflow` 对指挥官一律拒绝）：提醒不该跟着失败一起出现。
+  const denied = await listener({ name: 'workflow', agent, arguments: { prompt: 'x' } }, spyNext().next);
+  assert.equal(denied?.kind, 'deny');
+  assert.equal(record.injected.length, 0, '被拒的派发不该收到"先建树"提醒');
+});

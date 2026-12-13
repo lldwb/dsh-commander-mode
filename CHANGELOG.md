@@ -1,3 +1,94 @@
+## 2.1.0 — 2026-12-13
+
+**功能改造**：让指挥官**积极使用时间线**——计划事实源从 `todo_write` 快照迁到时间线，
+并从 preset 能力行移除 `tool-todo`（计划账本只留一份）。
+
+用户原话：「指挥官模式插件，需要积极使用时间线功能，就像之前依赖智能体团队协作一样」。
+
+### 用户要做什么
+
+1. **升级后不需要改配置**：计划改由时间线承载，`timeline_*` 五个工具原本就在工具表里。
+2. **`todo_write` 不再存在**：preset 里已移除 `@deepseek-ai/dsh-tool-todo`。若你的 profile
+   patch 里手写过这一行的 config，那段可以删掉（留着也不会生效，不报错）。
+3. Host 半改动需要**重启应用**才生效（新增模块与 `tools/pre-execute` 接线）。
+
+### 口径替换（不是叠加）
+
+工作区约定 §9 的教训：两套相反口径同时在场时，模型按"多数"走，新规则等于没加。所以：
+
+- **长文 skill 正文**（`COMMANDER_PROTOCOL`）：
+  - 「用 `todo_write` 把计划记下来（进度板）」→ **把计划落成时间线树**（`timeline_tree` 建树、
+    `timeline_tasks` 更新），并明确 `todo_write` 在本模式不存在、也不要只写在正文里；
+  - 允许工具清单里的 `todo_write` → **时间线五件**；
+  - 历史例子里的 `todo_write 只调了 5 次` → 改成「修法不是再提醒一次，而是把账本收成两本」
+    （计划进时间线、验收进登记册），不再留下"todo 是进度板"的暗示。
+- **紧凑 section**（每轮注入）：`TIMELINE_RULES` 只写**分工**（时间线=计划 / `team_task_*`=协作 /
+  登记册=验收），并明确 `todo_write` 不存在；怎么用时间线由时间线插件自己的
+  `timeline:planning` section 每步注入，**不在本插件里抄第二遍**（省常驻预算）。
+- **20 个技能文档**（`skills/*/SKILL.md`）：`TodoWrite → todo_write` 的工具映射改成
+  `timeline_tree` / `timeline_tasks`；「任务跟踪按环境能力可选」一条改成时间线优先、
+  其余退回文本清单。
+- **过时工具名同步**：`desktop_*`（desktop-control 0.8.0 已移除）→ 本机桌面 `cua_run_code`、
+  远程桌面 `ssh_desktop_*`；`create_worktree` → `enter_worktree` / `exit_worktree`。
+- **门禁**：`test/protocol.test.mjs` 新增渲染层断言——section/opening/长文都必须点名时间线、
+  明确 `todo_write` 不存在，且**不得再出现**「用 `todo_write` 把计划记下来」这类正向指令
+  （断言用碎片拼接，避免断言自己被 `grep` 命中）。
+
+### 计划事实源：`todo` 快照 → 时间线
+
+- **新增 `lib/timeline-source.js`**：用 `ctx.timeline.stateOf(session)` 读时间线只读投影，
+  归一化成**计划快照**（树标题 / 任务 id、标题、状态、优先级 / 未完成·进行中·阻塞计数 /
+  当前树 / 未处理留言数 / 与旧 todo 等价的 `items`）。
+  - **只读**：不调 `edit()`（那是客户端入口，写由模型的 `timeline_*` 工具做）；
+  - **节流**：按 session id 缓存 15 秒；时间线工具写入后 `invalidate()`，所以"刚更新就看到"；
+  - **fail-open**：服务缺失 / 非活会话 / `stateOf()` 抛错都降级成 `available:false` +
+    原因码，**绝不抛错**，也不让插件激活失败；同一原因只记一次日志（不刷屏）。
+- **`lib/task-sources.js`**：`collectSources()` 新增 `plan`（时间线优先 → todo 快照退回 → 空），
+  与任务板 / goal / 成员并列；`todo` 字段保留为**退回路径**。
+- **`lib/supervisor.js`**：
+  - `buildContext()` 在**登记册之前**渲染计划快照（"接下来推进什么"永远在眼前）；没有树时
+    给一句可执行的下一步（先 `timeline_tree` 建树）；
+  - `noteToolCall()` 对 `timeline_*` 使计划缓存失效；
+  - 新增 `readPlan(agent)` 供提醒判定复用同一条读取路径 / 同一份缓存；
+  - `noteTodoWrite()` 降级为**退回路径**，并**首次真正消费** `supervisor.todoProjection`
+    （9.0.0 起这个配置键一直只声明、没人读——`supervisor.todoProjection: false` 之前完全不生效）。
+- **`lib/capabilities.js`**：移除 `tool-todo` 能力行（19 行，末行仍是 `tool-document`）。
+  依据：① 两套计划账本并存必然漂移；② 时间线在 `planningOwner` 命中时会
+  `agent.ctx.tools.restrict({ deny: ['todo_write'] })` 遮住它并拒绝残留调用，留着只是
+  一个永远不可用的名字 + 一份 schema；③ 退回路径不受影响（手动加回 `tool-todo` 仍工作）。
+- **`lib/attention-surface.js`**：两套保留清单都不再列 `todo_write`（它已不存在），
+  并加负向断言钉住"它没被悄悄加回来"。
+
+### 派活前提醒（可读、不硬拒）
+
+当指挥官要**新建工作**（`subagent` / `subagent_fork` / `commander_workflow`）而本会话
+**还没有任何计划树**时，注入**一次**可读提醒：「先 `timeline_tree` 建树，再派活」。
+
+- 位置在**所有门禁放行之后**（被拒的派发不该收到提醒，否则看起来像拒绝理由）；
+- 同一会话只提醒一次（进程内记录，重启后可再提醒一次 = 合理的新起点）；
+- 时间线不可用 / 不是指挥官 / 读不到状态 → **静默放行**（fail-open）；
+- **绝不拒绝调用**（硬拒会让"只想快速派一件事"的会话卡死）。
+
+### 测试
+
+- 新增 `test/timeline-source.test.mjs`（24 条）：有树 / 无树 / 服务缺失 / 读取抛错 /
+  `available()===false` / `available()` 抛错 / 节流与失效 / 无 session / 自定义 TTL /
+  todo 退回形状 / 渲染（有树、无树、不可用、留言、截断）/ 提醒器四态。
+- `test/supervisor.test.mjs` 新增 6 条接线：计划在登记册之前、时间线优先于 todo、
+  退回路径真的可用、时间线工具使缓存失效、只读工具不失效、`todoProjection:false` 生效。
+- `test/plugin.test.mjs` 新增 4 条**真实 pre-execute 接线**：首个派发注入一次提醒且放行、
+  已有树不提醒、服务缺失不提醒、被门禁拒掉的派发不提醒。
+- 旧断言按新语义改写（保留覆盖）：`capabilities`（19 行 + 负向断言）、`guard*` /
+  `commander-channels` / `hierarchy-wiring` 的工具名样例换成 `timeline_tree`、
+  `attention-surface` 把 `todo_write` 移到负向断言并加时间线五件。
+- **1461 pass / 0 fail**（基线 1425，+36）。
+
+### 提示词预算
+
+- section 21,641 字符（预算 21,700）、开场 21,892（预算 21,950）、名册版 ≤ 22,000。
+- 净增靠**删等价冗余**吸收：时间线"怎么用"不再抄进 section（时间线插件自己的
+  `timeline:planning` 每步都在讲），section 只留三本账分工；「跑命令不止本地」那条压缩了措辞。
+
 ## 2.0.1 — 2026-12-13
 
 ### 跟随 dsh-desktop-control 0.8.0 清理死条目；修正 worktree 工具名

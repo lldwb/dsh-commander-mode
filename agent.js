@@ -161,6 +161,7 @@ import {
   withTimeout,
 } from './lib/with-timeout.js';
 import { createAgentToolView } from './lib/agent-tool-view.js';
+import { PLAN_REMINDER_TEXT, createPlanReminder } from './lib/timeline-source.js';
 import { buildTicketTools, ticketReportTool } from './lib/ticket-tools.js';
 import { createWorkflowTool } from './lib/workflow-tool.js';
 import { resolveRootSessionId } from './lib/root-session.js';
@@ -450,6 +451,18 @@ export function apply(ctx) {
     // 判据换成"用户说过话没有"，重启后内存态为空 = 一直静默，直到用户开口。
     isSessionDormant: (sessionId) => typeof sessionId === 'string' && !userActivated.has(sessionId),
   });
+
+  // 2.1.0：**派活前先建树**的一次性提醒（可读提醒，不是硬拒绝）。
+  //
+  // 用户 2026-12-13：「指挥官模式插件，需要积极使用时间线功能，就像之前依赖智能体团队协作一样」。
+  // 光把时间线设成硬依赖（`lib/timeline-mode.js` 只保证 Loader 行启用）不够——模型可以不建树
+  // 就开始派活，计划永远只在聊天里。这里的判据是确定性的：**要新建工作，且本会话还没有任何
+  // 计划树** → 注入一次可读提醒。它复用监督器的计划读取器（同一个节流缓存），并且：
+  //
+  // - 只提醒**一次**（同一会话重复提醒只会变成噪音）；
+  // - 时间线不可用时不提醒（建不了树的部署，提醒 = 做不到的指令）；
+  // - 绝不拒绝调用（硬拒绝会让"用户只想快速派一件事"的会话卡死）。
+  const planReminder = createPlanReminder({ planSource: supervisor.planSource, logger: ctx.logger });
 
   // 1.68.1：执行类工具的**工具表屏蔽**改在「指挥者自己的 agent scope」上做。
   //
@@ -3166,8 +3179,12 @@ export function apply(ctx) {
     }
   }
 
-  // 计划清单只在 `todo_write` 成功之后才算更新（整表替换语义）。记它的作用有两个：
-  // ① 判断"任务结算之后计划清单有没有更新过"；② 看板里给出清单的完成进度。
+  // 计划清单只在 `todo_write` 成功之后才算更新（整表替换语义）。
+  //
+  // 2.1.0：**计划事实源已经换成时间线**（`ctx.timeline.stateOf()`，见 `lib/timeline-source.js`），
+  // `tool-todo` 也从这个 preset 的能力行里移除了。这里保留的是**退回路径**：只有用户手动把
+  // `@deepseek-ai/dsh-tool-todo` 加回组合、且时间线不可用时，这份快照才会被 `collectSources()`
+  // 读到（`planFromTodo`）。正常部署下这段永远不会触发。
   ctx.on('tools/post-execute', (exec, _result, next) => {
     try {
       const agent = exec?.agent;
@@ -3807,6 +3824,30 @@ export function apply(ctx) {
       {
         const branchDecision = await evaluateBranchGate(exec);
         if (branchDecision !== undefined) return branchDecision;
+      }
+      // 2.1.0：**放行之后**才提醒「先建树」——被上面任何一道门禁拒掉的尝试不该收到它
+      // （那句话会跟着一次失败的派发出现，看起来像是拒绝理由）。这里是"一定会执行工具"
+      // 的位置，也是最接近"派活前"的时刻；提醒本身**不改变决策**（不 deny、不 delay）。
+      if (!isDelegatedAgent(exec?.agent) && isNewWorkTool(toolName)) {
+        try {
+          const session = exec?.agent?.session;
+          if (planReminder.shouldRemind(session)) {
+            planReminder.markReminded(sessionIdOf(exec?.agent) ?? '');
+            if (typeof exec.agent.inject === 'function') {
+              exec.agent.inject({
+                id: randomUUID(),
+                role: 'user',
+                content: [{ type: 'text', text: PLAN_REMINDER_TEXT }],
+                // 插件提醒，不是用户发言：与其余注入保持同一 `source` 形状。
+                source: { kind: 'dsh-commander-mode', form: 'notice', summary: '时间线建树提醒' },
+              });
+              ctx.logger?.info?.('commander-mode: 首个派发前注入「先建树」提醒（%s）', toolName);
+            }
+          }
+        } catch (error) {
+          // 提醒失败绝不能让派发失败。
+          ctx.logger?.debug?.('commander-mode: 注入「先建树」提醒失败（忽略）：%o', error);
+        }
       }
       if (ledgerEnabled()) {
         // 门禁通过后记一次 Assignment（写失败不影响派发）。

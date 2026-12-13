@@ -81,7 +81,9 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
   for (const tool of [
     'read', 'glob', 'grep', 'read_image',
     'web_search', 'web_fetch',
-    'skill', 'ask_user_question', 'todo_write',
+    'skill', 'ask_user_question',
+    // 2.1.0：计划账本只有时间线（`todo_write` 已随 `tool-todo` 能力行移除，见下方负向断言）。
+    'timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply',
     'team_task_create', 'team_task_list',
     'subagent', 'subagent_fork', 'send_message', 'list_agents',
     'commander_ticket_create', 'commander_ticket_update', 'commander_tickets',
@@ -99,6 +101,9 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     // 指挥者只调度不亲自操作（原来这里断言的是 `desktop_*`，已随 desktop-control 0.8.0 移除）。
     'cua_run_code',
     'devkit_sandbox_run', 'devkit_ui_open',
+    // 2.1.0：`tool-todo` 已从能力行移除，计划只写时间线——`todo_write` 连注册都没有，
+    // 保留清单里也不该再出现它（出现 = 有人以为它还在）。
+    'todo_write',
     // 1.97.0：执行者窄回报通道只对 delegated 可见，指挥者用 commander_ticket_update 记录回报。
     'commander_ticket_report',
   ]) {

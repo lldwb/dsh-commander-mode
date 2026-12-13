@@ -179,6 +179,11 @@
         # 监督器按 12 条确定性规则催办、续跑、汇总等人项、做完成门禁。
         # 子字段（加载期配置，改完需重载本行）：enabled / intervalMs / taskStaleMs /
         # requireEvidence / resumeBrief / todoProjection / attentionDigestMs。
+        #
+        # 2.1.0：**计划事实源是时间线**（`@deepseek-ai/dsh-timeline` 的 `timeline_*`，
+        # `lib/timeline-source.js` 读 `ctx.timeline.stateOf()`）。`todoProjection` 现在只
+        # 管**退回路径**：只有你手动把 `@deepseek-ai/dsh-tool-todo` 加回组合、且时间线不可用时，
+        # `todo_write` 快照才会被当计划事实源读到；正常部署下它恒为空。
         supervisor:
           enabled: true
           intervalMs: 30000

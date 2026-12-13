@@ -95,13 +95,30 @@ DeepSeek Harness（dsh）的**一个模式**（agent preset）加**一个可选�
 
 本模式把 **`@deepseek-ai/dsh-timeline`** 当作硬依赖：计划与进度落在时间线
 （`timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` / `timeline_reply`），
-不靠聊天或 `todo_write` 记。
+不靠聊天记。**本模式不提供 `todo_write`**（`@deepseek-ai/dsh-tool-todo` 能力行已从 preset 移除）：
+计划账本只有时间线一份，两套并存的后果是模型按多数走、两套都漂移。
 
 - **随附包里就有它**（bundle 名 `@deepseek-ai/dsh-timeline`）。插件会在启动、
   指挥官会话创建、切到本模式、以及每回合（节流 30 秒）检查这一行是否启用；
 - **行被禁用** → 自动重新启用并记一条 info；
 - **bundle 没装** → 记 `error`（硬依赖缺失），请在「设置 → 插件」里启用
   `@deepseek-ai/dsh-timeline`；没有它时 `timeline_*` 工具不存在，模式仍能工作但失去计划主账本。
+
+### 计划事实源是怎么读的
+
+`lib/timeline-source.js` 用 `ctx.timeline.stateOf(session)` 读时间线的**只读投影**（不调
+`edit()`，那是客户端入口），归一化成一份**计划快照**：树标题、任务 id/标题/状态/优先级、
+未完成/进行中/阻塞计数、当前树、未处理留言数。这份快照有三个用途：
+
+1. **每轮运行时上下文**（`supervisor.buildContext`）在登记册**之前**渲染它——"接下来推进什么"
+   永远在眼前；没有树时给一句确定性的下一步（先 `timeline_tree` 建树）；
+2. **监督器事实源**（`collectSources().plan`），与任务板 / goal / 成员并列，供规则与诊断使用；
+3. **派活前提醒**：要新建工作（`subagent` / `subagent_fork` / `commander_workflow`）而本会话
+   还没有计划树时，注入**一次**可读提醒（同一会话只一次，**不拒绝**调用）。
+
+读取按会话 id 节流（默认 15 秒），时间线工具写入后立即失效，所以"刚更新就看到"。
+时间线不可用（服务缺失 / 非活会话 / 读取失败）时**退回**旧的 todo 快照形状并记一次日志，
+绝不影响插件激活；`supervisor.todoProjection: false` 可关掉这条退回路径。
 
 三本账的分工是固定的：
 
@@ -1028,7 +1045,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `escalateOnConflict` | `true` | 是否强制"子代理之间有分歧时交回用户" |
 | `maxTeammates` | `8` | 一位指挥者**累计创建**的小组长**额度上限**（0–64，0 = 不限；硬门禁；下级结束不归还，按官方记录统计、跨重启保留） |
 | `delegationHierarchy` | `true` | 是否启用"任务板写入 / 工单推进状态"两条层级门禁；`false` 只留协议。**放不开派发通道硬门禁** |
-| `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 投影、attention 摘要去重窗口 |
+| `supervisor` | `{ enabled: true, intervalMs: 30000, taskStaleMs: 720000, requireEvidence: true, resumeBrief: true, todoProjection: true, attentionDigestMs: 600000 }` | 监督器：12 条规则的开关、巡检间隔、停滞阈值、是否要求证据、恢复简报、todo 退回路径、attention 摘要去重窗口 |
 | `autoMigrate` | `true` | 启动时自动把 schemaVersion 1 账本迁移到 2（备份 + 原子写；失败进入写保护） |
 | `maxTasks` | `200` | 账本最多保留任务数（超出裁剪最老的已结束任务；未结束任务永远保留） |
 | `degenerationGuard` | `true` | 退化输出看门狗：重复循环时在生成中途掐断；`false` 完全关闭 |
@@ -1166,12 +1183,13 @@ node --test "test/**/*.test.mjs"
 | `lib/protocol.js` | 指挥者协议（紧凑版注入 system prompt，长文注册成 skill） |
 | `lib/team-model.js` | 团队模型的**唯一正文来源**（三层职责 + 十条规则，含团队形状与完成语义） |
 | `lib/timeline-mode.js` | 时间线硬依赖：找到 `@deepseek-ai/dsh-timeline` 的 Loader 行，被禁用就重新启用 |
+| `lib/timeline-source.js` | 时间线**计划事实源**：`stateOf()` → 计划快照（树/任务/计数/留言），按会话节流、写入即失效、fail-open 退回 todo、以及「派活前先建树」提醒器 |
 | `lib/discipline.js` | 工作纪律的**唯一真源**（Team 优先 / 禁止等待 / 禁人日 / git 分类提交与版本号 / 经验教训） |
 | `lib/settings-service.js` | 配置行与模式行之间的桥：读配置/模板、广播 volatile 变化 |
 | `lib/specialists.js` | 模板清洗、人设渲染、specialist preset 定义、`subagent_<id>` 工具的自实现 |
 | `lib/presets.js` | 出厂预置模板（`DEFAULT_SPECIALISTS`） |
 | `lib/task-register.js` | 任务登记册 v2：Task 记录清洗、七态状态机、验收/证据/依赖/有界裁剪、`taskView`（JSON-lossless） |
-| `lib/task-sources.js` | 事实源采集与对账：团队任务板、goal、成员树、todo 快照，容错降级、以板为权威回写 |
+| `lib/task-sources.js` | 事实源采集与对账：团队任务板、goal、成员树、**时间线计划快照**（todo 快照作退回路径），容错降级、以板为权威回写 |
 | `lib/ledger-migrate.js` | schema 1 → 2 迁移（备份、原子写、回读校验、幂等）与启动时自动迁移 |
 | `lib/ledger.js` / `lib/ledger-service.js` | 账本存储层（原子写、损坏备份、schema 清洗、路径解析、写保护）与 `commanderLedger` 服务 |
 | `lib/supervisor-rules.js` | 12 条监督规则的纯函数（时间从 `now` 传入、无 I/O、确定性） |

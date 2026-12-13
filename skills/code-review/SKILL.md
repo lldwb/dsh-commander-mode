@@ -18,7 +18,7 @@ metadata:
 | `Task` / `Agent` 工具、子代理 | `subagent`（一次性子代理，异步、完成时通知）/ `spawn_teammate`（持久队友）/ `workflow`（批量扇出编排） |
 | `AskUserQuestion` | `ask_user_question` |
 | `SendMessage` / `TaskStop` | `send_message` / `interrupt_agent` |
-| `TodoWrite` / `Task*` | `todo_write`（团队场景用 `team_task_*`） |
+| `TodoWrite` / `Task*` | `timeline_tree` / `timeline_tasks`（团队场景用 `team_task_*`） |
 | `Read` / `Glob` / `Grep` / `Write` / `Edit` | `read` / `glob` / `grep` / `write` / `edit` |
 | `Bash` | `pwsh`（Windows）/ `bash`（类 Unix） |
 | `WebFetch` / `WebSearch` | `web_fetch` / `web_search` |
@@ -111,7 +111,7 @@ metadata:
 
 ## 注意事项
 
-- **任务跟踪按环境能力可选**：环境提供 `todo_write`（团队场景为 `team_task_*`）等任务清单工具时用原生任务清单跟踪（完成一项勾一项、收尾核对无未勾选项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。
+- **任务跟踪按环境能力可选**：环境提供时间线（`timeline_tree` / `timeline_tasks`；团队场景另有 `team_task_*`）时用时间线跟踪（建树、按叶子更新状态、收尾核对无未完成项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。`todo_write` 在指挥者模式不存在，不要用它。
 - 取数脚本的 `summary.txt` 中 diff 默认截断至 500 行（超限头部有告警）；看完整改动读 `raw.diff`。
 - merge 提交取第一父级 diff（聚焦主分支合入内容）；若要核对合并全部分支的差异，可用 `git diff <sha>^1 <sha>` 等自行展开。
 - 定位 `file:line` 用 grep 工具找类/方法定义、read 工具定位；行号以当前工作区代码为准（提交时间早于工作区时可能有偏差，须注明）。

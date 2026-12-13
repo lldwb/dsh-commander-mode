@@ -308,6 +308,8 @@ test('0.6.0：patch 写全账本与计划授权配置（默认开）', () => {
 
 test('9.0.0：patch 写全任务登记册与监督器配置（supervisor 七键 + autoMigrate）', () => {
   // supervisor 是加载期配置：按 id 定向覆盖会整块替换 config，漏写子键就等于重置默认。
+  // 2.1.0：`todoProjection` 保留为**退回路径**开关（正常部署下计划事实源是时间线）；
+  // 它仍属于这七键，删掉会让"整块替换"把退回路径一起重置掉。
   for (const key of [
     'enabled',
     'intervalMs',

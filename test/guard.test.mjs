@@ -95,7 +95,7 @@ test('指挥者自己调用执行类工具会被拒绝', () => {
 });
 
 test('只读工具与派发工具永远不被拦', () => {
-  const allowed = ['read', 'glob', 'grep', 'read_image', 'web_search', 'web_fetch', 'skill', 'todo_write',
+  const allowed = ['read', 'glob', 'grep', 'read_image', 'web_search', 'web_fetch', 'skill', 'timeline_tree',
     'ask_user_question', 'present', 'subagent', 'send_message', 'wait_agent', 'list_agents',
     'interrupt_agent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'workflow'];
   for (const name of allowed) {
@@ -174,7 +174,7 @@ test('派发工具清单恰好是 7.0.0 的四个派发入口（workflow 已移�
 // 模型找不到那个工具，**当场卡住** —— 既不能自己动手，也没被指引到它真正能用的那条路。
 
 test('拒绝理由只点名 agent 真正拥有的派发工具', () => {
-  const headless = ['read', 'write', 'edit', 'pwsh', 'subagent', 'send_message', 'workflow', 'todo_write'];
+  const headless = ['read', 'write', 'edit', 'pwsh', 'subagent', 'send_message', 'workflow', 'timeline_tree'];
   // 6.0.0：`subagent` / `subagent_fork` 是建小组长的 Team 通道（旧 `spawn_teammate` 已移除），
   // 所以视图里有 `subagent` 时**必须**点名它；「只点名它真有的工具」这条仍然成立 ——
   // 它没有 team_task_create / ask_user_question，就不能点名它们。

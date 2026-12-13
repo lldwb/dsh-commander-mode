@@ -341,6 +341,51 @@ test('9.0.0：渲染层不再出现同步看板 / 计划镜像 / 停滞看门狗
   }
 });
 
+// ------------------------------------------------- 2.1.0：计划账本 = 时间线 ---
+
+test('2.1.0：渲染层把计划交给时间线，且不再教模型用 `todo_write` 记计划', () => {
+  const timelineTools = ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply'];
+  // ① 该出现的：**长文**要点名全部五件（它是 skill 正文，模型按需加载时才看得到细节）；
+  //    section / opening 是每轮注入的那份，只留"写哪里"的三件起步动作——五件全列一遍是
+  //    常驻冗余（预算门禁 test/33 就是在拦这个）。
+  for (const tool of timelineTools) {
+    assert.ok(LONG.includes(tool), `长文缺时间线工具 ${tool}`);
+  }
+  for (const [label, text] of [['section', SECTION], ['opening', OPENING]]) {
+    for (const tool of ['timeline_tree', 'timeline_tasks', 'timeline_pull']) {
+      assert.ok(text.includes(tool), `${label} 缺时间线工具 ${tool}`);
+    }
+    assert.ok(text.includes('todo_write'), `${label} 必须明确说明 todo_write 不存在（否则模型会去找）`);
+    assert.match(text, /不存在|不在本模式的工具表里|不要找它/u, `${label} 缺少"todo_write 不可用"的可执行表述`);
+  }
+  // ② 不该出现的：任何"用 todo_write 记计划 / 当进度板"的正向指令。
+  //    用碎片拼接，避免这条防回归断言自己被 `git grep todo_write` 命中。
+  const forbidden = [
+    ['用', '`todo_write` 把计划记下来'],
+    ['`todo_write`', '（这是给用户和你自己看的进度板）'],
+    ['思考、规划、拆分、', '`todo_write`'],
+    ['`create_worktree`'],
+    ['`desktop_mouse_', '*`'],
+    ['`desktop_key_press`'],
+    ['`desktop_ui_invoke`'],
+  ].map((parts) => parts.join(''));
+  for (const [label, text] of [['section', SECTION], ['opening', OPENING], ['长文', LONG]]) {
+    for (const phrase of forbidden) {
+      assert.ok(!text.includes(phrase), `${label} 仍残留旧口径：${phrase}`);
+    }
+  }
+});
+
+test('2.1.0：过时的执行类工具名已按 0.3.0-rc.1 更新（cua_run_code / ssh_desktop_* / enter_worktree）', () => {
+  // 长文里列举"什么算执行操作"时，工具名必须真实存在——点名不存在的工具会让模型
+  // 去找一个它没有的东西（工作区约定 §14.8「模型可见文案与能力一致」）。
+  for (const name of ['cua_run_code', 'ssh_desktop_', 'enter_worktree', 'exit_worktree']) {
+    assert.ok(LONG.includes(name), `长文缺当前工具名 ${name}`);
+  }
+  // 本机桌面已由运行时 cua 提供，desktop-control 0.8.0 不再注册 `desktop_*`。
+  assert.ok(!LONG.includes('`desktop_'), '长文不应再点名已移除的 desktop_* 工具');
+});
+
 test('9.0.0：不再有旧工单状态列表（review / blocked / failed / waiting 作为状态）', () => {
   for (const text of [SECTION, LONG]) {
     assert.ok(!text.includes('`review / blocked / failed / waiting`'), '旧工单状态列表必须删除');

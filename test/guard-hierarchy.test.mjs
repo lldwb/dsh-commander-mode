@@ -112,7 +112,7 @@ test('任务板门禁：teammate（小组长 / 子智能体）与身份读不到
     allows(evaluateBoardWrite({ agent, name: 'team_task_update', args: { action: 'claim' } }), `身份读不到（${JSON.stringify(agent)}）`);
   }
   // 不是 team_task_update 的工具完全不受这条门禁影响。
-  for (const name of ['team_task_create', 'team_task_list', 'team_task_get', 'write', 'todo_write']) {
+  for (const name of ['team_task_create', 'team_task_list', 'team_task_get', 'write', 'timeline_tree']) {
     allows(evaluateBoardWrite({ agent: LEAD, name, args: { action: 'claim' } }), name);
   }
 });
@@ -278,7 +278,7 @@ test('子智能体派发门禁：拒因按实际可用工具生成，不点名�
 test('6.0.0：无 Team 通道时 Lead 调 subagent_<id> 仍然被拒（3.4.0 降级放行已移除）', () => {
   // 工具视图里没有 subagent / subagent_fork / send_message，只剩名册生成的一次性专家工具
   // —— 旧 3.4.0 语义下这会放行；6.0.0 起团队能力常驻，拒绝不看通道。
-  const noTeam = ['read', 'write', 'glob', 'subagent_architect', 'subagent_reviewer', 'workflow', 'todo_write'];
+  const noTeam = ['read', 'write', 'glob', 'subagent_architect', 'subagent_reviewer', 'workflow', 'timeline_tree'];
   for (const name of ['subagent_architect', 'subagent_reviewer']) {
     const reason = denyReason(evaluateSpecialistDispatch({ agent: LEAD, name, availableTools: noTeam }));
     assert.ok(reason.includes('小组长'), `${name}：拒因应点名小组长：${reason}`);
@@ -376,7 +376,7 @@ test('3.4.0 hasUsableDispatchChannel：无 Team 且 subagent_* 也被 block → 
 });
 
 test('3.4.0 hasUsableDispatchChannel：只有 read（无任何派活通道）→ false', () => {
-  for (const tools of [['read', 'write', 'glob'], ['read', 'write', 'todo_write'], []]) {
+  for (const tools of [['read', 'write', 'glob'], ['read', 'write', 'timeline_tree'], []]) {
     assert.equal(hasUsableDispatchChannel({ availableTools: tools, blocked: [] }), false, JSON.stringify(tools));
   }
 });
