@@ -107,10 +107,51 @@ export function discoverPresetComponents(ctx) {
  * @param {object} config - 本行 config（只含声明元数据）。
  * @returns {Promise<void>} 注册结果。
  */
+/**
+ * 3.1.0：读配置行（`commander-mode`，profile 顶层）的 `delegateMaxOutputTokens`。
+ *
+ * ## 为什么从 Loader 读，而不是从服务读
+ *
+ * 本行（`preset-commander`）在 Loader 里的位置在配置行之后，但**服务是否已发布**取决于
+ * `ctx.inject` 的求值时机；而 preset 的 `plugins` 是**声明时**算好的一次性组合。用
+ * `ctx.get('loader').entries()` 读配置行的 `options.config` 是**同步、必然可读**的
+ * （Loader 树在本行 mount 前就已建好），没有时序假设。
+ *
+ * 读不到（没有 loader 服务 / 没有这一行 / 字段缺失）时返回 **0 = 不设**——与 schema 默认
+ * 一致；**绝不**因为读不到就塞一个非零值（那会让用户没配也吃到截断）。
+ *
+ * @param {object} ctx - Cordis 插件上下文。
+ * @returns {number} token 上限；0 = 不设。
+ */
+export function delegateMaxOutputTokensOf(ctx) {
+  try {
+    const loader = typeof ctx?.get === 'function' ? ctx.get('loader') : undefined;
+    if (loader === undefined || typeof loader.entries !== 'function') return 0;
+    for (const entry of loader.entries()) {
+      const id = typeof entry?.options?.id === 'string' ? entry.options.id : entry?.id;
+      const name = typeof entry?.options?.name === 'string' ? entry.options.name : '';
+      if (id !== 'commander-mode' && name !== 'dsh-commander-mode') continue;
+      const raw = entry?.options?.config?.delegateMaxOutputTokens;
+      const value = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(value) || value <= 0) return 0;
+      return Math.round(value);
+    }
+  } catch {
+    // 读不到就当没配：默认是"不设硬闸"，读失败不能让子代理被静默截断。
+  }
+  return 0;
+}
+
 export function apply(ctx, config) {
   const dir = packageSkillsDir();
   const { components, warnings } = discoverPresetComponents(ctx);
   for (const warning of warnings) ctx.logger?.warn?.(`preset-commander: ${warning}`);
-  const plugins = commanderPresetPlugins({ skillDirs: dir === undefined ? [] : [dir], components });
+  const plugins = commanderPresetPlugins({
+    skillDirs: dir === undefined ? [] : [dir],
+    components,
+    // 3.1.0：子代理输出硬闸（0 = 不设）。取值来自配置行，**改完要重启**——preset 组合是
+    // 声明期算好的，onim/skills 的变动不会重算它。
+    delegateMaxOutputTokens: delegateMaxOutputTokensOf(ctx),
+  });
   return declarePreset(ctx, { ...(config ?? {}), plugins }, 'preset-commander');
 }

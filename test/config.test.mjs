@@ -48,14 +48,18 @@ test('resolveConfig 的 options 覆盖除 volatile 之外的每个 schema 键（
   assert.deepEqual(missing, [], `这些键声明了但 resolveConfig 没读：${missing.join(', ')}`);
 });
 
-test('默认值：confirmPlan / 退化看门狗 / 分支额度都按 3.0.0 的口径开', () => {
+test('默认值：confirmPlan / 退化看门狗 / 分支额度 / 上下文预算（3.1.0 口径）', () => {
   const { options, warnings } = resolveConfig(undefined);
   assert.deepEqual(warnings, []);
   assert.equal(options.confirmPlan, true);
   assert.equal(options.degenerationGuard, true);
   assert.equal(options.delegationHierarchy, true);
-  assert.equal(options.maxTeammates, 8);
-  assert.equal(options.maxFanoutPerLead, 4);
+  // 3.1.0：8 → 16 / 4 → 6（用户 2026-12-13 选 A）。
+  assert.equal(options.maxTeammates, 16);
+  assert.equal(options.maxFanoutPerLead, 6);
+  // 3.1.0：上下文预算默认 1500（0 = 不限）；子代理输出硬闸默认 0（不设）。
+  assert.equal(options.runtimeContextBudget, 1500);
+  assert.equal(options.delegateMaxOutputTokens, 0);
   assert.equal(options.oneQuestionAtATime, true);
   assert.equal(options.asyncDelegation, true);
   assert.equal(options.eventInbox, true);
@@ -83,8 +87,24 @@ test('废弃键（2.x 工单/账本时代）单独告警并被忽略', () => {
   assert.match(warnings[0], /已废弃并被忽略/u);
 });
 
-test('maxTeammates / maxFanoutPerLead：0 表示不限，负数回落到默认', () => {
+test('maxTeammates / maxFanoutPerLead：0 表示不限，负数回落到默认（3.1.0 默认 16 / 6）', () => {
   assert.equal(resolveConfig({ maxTeammates: 0 }).options.maxTeammates, 0);
-  assert.equal(resolveConfig({ maxTeammates: -3 }).options.maxTeammates, 8);
+  assert.equal(resolveConfig({ maxTeammates: -3 }).options.maxTeammates, 16);
   assert.equal(resolveConfig({ maxFanoutPerLead: 0 }).options.maxFanoutPerLead, 0);
+  assert.equal(resolveConfig({ maxFanoutPerLead: -3 }).options.maxFanoutPerLead, 6);
+});
+
+test('3.1.0：runtimeContextBudget 的 0 = 不限（不能被当成"未配置"夹回 1500）', () => {
+  // §9 的老坑：显式 0 被兜底吞掉，用户以为放开了、其实还压着。
+  assert.equal(resolveConfig({ runtimeContextBudget: 0 }).options.runtimeContextBudget, 0);
+  assert.equal(resolveConfig({ runtimeContextBudget: 8000 }).options.runtimeContextBudget, 8000);
+  // 负数/非法回落默认，而不是变成"不限"。
+  assert.equal(resolveConfig({ runtimeContextBudget: -1 }).options.runtimeContextBudget, 1500);
+  assert.equal(resolveConfig({ runtimeContextBudget: 'abc' }).options.runtimeContextBudget, 1500);
+});
+
+test('3.1.0：delegateMaxOutputTokens 默认 0（不设硬闸），正数原样生效', () => {
+  assert.equal(resolveConfig(undefined).options.delegateMaxOutputTokens, 0);
+  assert.equal(resolveConfig({ delegateMaxOutputTokens: 4096 }).options.delegateMaxOutputTokens, 4096);
+  assert.equal(resolveConfig({ delegateMaxOutputTokens: -5 }).options.delegateMaxOutputTokens, 0);
 });

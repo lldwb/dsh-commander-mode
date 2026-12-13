@@ -235,8 +235,8 @@ test('指挥者模式：禁止等待是无条件门禁（整条链、delegationH
     assert.ok(reason.includes('整条链都不许等'), `${label}：拒因要说明整条链：${reason}`);
   }
 
-  // 3.2.0：整条链生效 —— teammate（小组长）与 subagent 调 wait_agent **同样被拒**。
-  // 3.1.0 这里曾是"放行"，用户明确「不要等」后语义反转（不要恢复成放行）。
+  // 整条链生效 —— teammate（小组长）与 subagent 调 wait_agent **同样被拒**。
+  // 早期这里曾是"放行"；用户明确「不要等」后语义反转（不要恢复成放行）。
   const { listener } = boot(applyCommander);
   for (const [label, agent] of [['teammate', TEAMMATE], ['subagent', SUBAGENT], ['身份读不到', undefined]]) {
     assertDenied(

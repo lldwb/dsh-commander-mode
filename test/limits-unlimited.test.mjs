@@ -21,13 +21,16 @@ import test from 'node:test';
 import { Config, readMaxTeammates, resolveConfig } from '../lib/config.js';
 import { evaluateBranchLimit } from '../lib/branch-limits.js';
 
-test('3.0.0：两个默认值仍是 8 / 4（maxActiveTasks 已随自建任务系统删除）', () => {
+test('3.1.0：默认值 16 / 6（maxActiveTasks 已随自建任务系统删除）', () => {
   // 用 resolveConfig 的 options 拿默认值（schemastery 的 dict 上没有稳定形状）
   const { options } = resolveConfig(undefined);
-  assert.equal(options.maxTeammates, 8);
-  assert.equal(options.maxFanoutPerLead, 4);
+  assert.equal(options.maxTeammates, 16);
+  assert.equal(options.maxFanoutPerLead, 6);
+  // 3.1.0：配置覆盖面扩大，但 `maxActiveTasks` 仍然不许回来。
   const shape = Config.dict ?? Config.shape ?? {};
   assert.equal('maxActiveTasks' in shape, false, 'maxActiveTasks 应已删除');
+  assert.ok('runtimeContextBudget' in shape, 'runtimeContextBudget 必须在 schema 里');
+  assert.ok('delegateMaxOutputTokens' in shape, 'delegateMaxOutputTokens 必须在 schema 里');
 });
 
 test('1.87.2：limit = 0 → 门禁放行（0 = 不限，不能回退成默认值）', () => {

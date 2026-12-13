@@ -75,7 +75,14 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
-import { COMMANDER_PROTOCOL, SKILL_DESCRIPTION, SKILL_NAME, SKILL_WHEN_TO_USE, renderModeOpening } from './lib/protocol.js';
+import {
+  COMMANDER_PROTOCOL,
+  SKILL_DESCRIPTION,
+  SKILL_NAME,
+  SKILL_WHEN_TO_USE,
+  renderModeOpening,
+  renderReturnBudget,
+} from './lib/protocol.js';
 import { resolveConfig } from './lib/config.js';
 import { applyAttentionRestriction, installPromptSurface } from './lib/attention-surface.js';
 import { installHousekeeping } from './lib/housekeeping.js';
@@ -108,7 +115,9 @@ import {
   LIST_AGENTS_NODE_BUDGET,
   estimateSubtreeSize,
   renderQuotaExhaustedNotice,
+  renderQuotaExhaustedSummary,
 } from './lib/branch-limits.js';
+import { applyContextBudget } from './lib/context-budget.js';
 import {
   BRANCH_SEED_FAILURE_COOLDOWN_MS,
   BRANCH_SEED_TIMEOUT_MS,
@@ -140,10 +149,17 @@ import { installSpecialist, outputText, MAX_RESULT_CHARS } from './lib/specialis
 // 3.0.0：自建任务登记册已删除。运行时上下文只需要两个常量（section 名与排序）。
 export const TASK_CONTEXT_NAME = 'devkit:commander-task-context';
 export const TASK_CONTEXT_ORDER = 640;
+/** 3.1.0：被委派 agent（L1 / L2）每轮看到的**回传预算**上下文名。 */
+export const DELEGATE_BUDGET_CONTEXT_NAME = 'commander:delegate-return-budget';
 // 7.28.0 重启后续做：识别离线可续做下级，提示先复用而不是新开。
-import { renderRebootResumeNotice, snapshotChildren } from './lib/reboot-resume.js';
+import { renderRebootResumeNotice, renderRebootResumeSummary, snapshotChildren } from './lib/reboot-resume.js';
 // 谷峰暂停后续做：识别「被高峰暂停打断」的下级，提示它们会自己恢复、别当失败重派。
-import { collectOffpeakPaused, isOffpeakPausedSession, renderOffpeakPausedNotice } from './lib/offpeak-paused.js';
+import {
+  collectOffpeakPaused,
+  isOffpeakPausedSession,
+  renderOffpeakPausedNotice,
+  renderOffpeakPausedSummary,
+} from './lib/offpeak-paused.js';
 
 /** Cordis 插件名（Loader 诊断用）。 */
 export const name = 'commander-mode-agent';
@@ -216,6 +232,235 @@ export function apply(ctx) {
     }
   };
 
+  // ------------------------------------------------ 团队快照（异步刷新 + 同步读） ---
+  //
+  // ## 3.1.0：这块基础设置曾被 3.0.0 的重构**删掉了，但调用点留着**
+  //
+  // 现场（本次 3.1.0 沙箱验收中发现）：`readChildSnapshot` / `readBranchQuotaView` /
+  // `readExecutorMembers` / `refreshTeamMembers` 四个函数在 3.0.0（提交 354dbe6）随
+  // 「自建任务系统」一起被删，但**四处调用点仍在 `apply()` 里**。后果是运行时上下文每次
+  // 渲染都在第一个 `readBranchQuotaView` 处抛 `ReferenceError`，被 catch 成一条 warn 后
+  // 返回空串 —— 于是「额度已满 / 重启后续做 / 谷峰暂停」三段从 3.0.0 起**一次都没注入过**，
+  // 而 786 个单测全绿（它们用的是自己构造的上下文，不走这条真实渲染路径）。
+  //
+  // 这正是 §13 那类「门禁/上下文从没生效」的缺陷：**接线坏了，逻辑全对**。3.1.0 的
+  // 上下文预算（`runtimeContextBudget`）必须跑在这条路径上，所以先把这块基建恢复。
+  //
+  // ## 为什么是「异步刷新 + 同步读缓存」
+  //
+  // `systemPrompt.context` 的 `text` 是**同步**渲染，而 `subagents.listDescendants()` 是异步的。
+  // 所以：后台刷新快照（15 秒 TTL），同步渲染只读最近一份（过期就顺手再触发一次刷新）。
+  // 快照过期最多让提示晚一轮，不会给出错误结论。
+
+  /** 团队成员快照：agent → `{ members, at }`（只读 L1，见 `refreshTeamMembers`）。 */
+  const teamMembers = new WeakMap();
+  /** 快照有效期（毫秒）。过期只触发后台刷新，不阻塞本回合。 */
+  const TEAM_MEMBERS_MAX_AGE_MS = 15_000;
+  /** 「可续做下级」的离线/在线/暂停分组：agent → `{ offline, online, paused, at }`。 */
+  const childSnapshot = new WeakMap();
+  /** 谷峰暂停判定缓存：子会话 id → `{ paused, at }`（避免每轮重读整份日志）。 */
+  const offpeakPausedCache = new Map();
+  /** 谷峰暂停判定的缓存有效期。 */
+  const OFFPEAK_READ_TTL_MS = 60 * 1000;
+
+  /**
+   * 只读**直属下级**目录（一次 `observeSession(root)`，不递归）。
+   *
+   * 大树场景的降级路径：`listDescendants()` 会对**每个节点**各做一次 `observeSession`，
+   * 325 个节点时 p50 518 秒（见 `lib/branch-limits.js` 的 `LIST_AGENTS_NODE_BUDGET`）。
+   * 快照只需要 L1，所以超预算时改读根会话一次，取 `subagentCatalog`（与运行时
+   * `listChildren()` 同源）。
+   *
+   * @param {string} sessionId - 父会话 id。
+   * @returns {Promise<object[] | undefined>} 直属下级行（形状兼容 `listDescendants`）；读不到返回 undefined。
+   */
+  const readDirectChildrenCatalog = async (sessionId) => {
+    const query = getService('sessionQuery');
+    if (query === undefined || typeof query.observeSession !== 'function') return undefined;
+    let observation;
+    try {
+      observation = await query.observeSession(sessionId);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 读取直属下级目录失败（按未知处理）：%o', error);
+      return undefined;
+    }
+    try {
+      const entries = observation?.projections?.values?.subagentCatalog;
+      if (!Array.isArray(entries)) return undefined;
+      return entries
+        .filter((row) => row !== null && typeof row === 'object')
+        .map((row) => ({
+          id: typeof row.sessionId === 'string' ? row.sessionId : row.id,
+          kind: 'child',
+          parentId: sessionId,
+          depth: 1,
+          path: typeof row.name === 'string' ? row.name : undefined,
+          activity: row.status === 'running' ? 'running' : 'inactive',
+        }));
+    } finally {
+      try {
+        observation?.[Symbol.dispose]?.();
+      } catch {
+        // 观测释放失败不影响快照。
+      }
+    }
+  };
+
+  /** 触发一次后台刷新（同一 agent 不并发刷新）。 */
+  const refreshingTeams = new WeakSet();
+
+  /**
+   * 找出「被谷峰高峰暂停打断」的直接下级。
+   *
+   * 读不到 `sessionQuery` / 日志损坏时按「不是暂停」处理——宁可少提示一次，也不要把正常
+   * 下级误报成暂停。结果按会话 id 缓存 `OFFPEAK_READ_TTL_MS`，避免每 15 秒整读一遍。
+   *
+   * @param {any[]} rows - `subagents.listDescendants()` 的结果。
+   * @returns {Promise<{ id: string, name: string }[]>} 被暂停的下级。
+   */
+  const readOffpeakPausedChildren = async (rows) => {
+    const sessionQuery = getService('sessionQuery');
+    if (sessionQuery === undefined || typeof sessionQuery.readSession !== 'function') return [];
+    return collectOffpeakPaused({
+      rows,
+      readSession: (id) => sessionQuery.readSession(id),
+      cache: offpeakPausedCache,
+      ttlMs: OFFPEAK_READ_TTL_MS,
+    });
+  };
+
+  /**
+   * 异步刷新某个指挥者的团队快照（成员分组 + 可续做下级 + 谷峰暂停）。
+   *
+   * 失败静默、按「未知」处理：快照缺失只会让提示晚一轮，绝不能因此阻断回合。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @returns {Promise<void>} 刷新完成。
+   */
+  const refreshTeamMembers = async (agent) => {
+    const subagents = getService('subagents');
+    if (subagents === undefined || typeof subagents.listDescendants !== 'function') return;
+    if (refreshingTeams.has(agent)) return;
+    const sessionId = sessionIdOf(agent);
+    if (sessionId === undefined) return;
+    refreshingTeams.add(agent);
+    try {
+      // 大树降级：只读直属下级，避免每 15 秒重复一次昂贵的全树遍历。
+      const estimate = estimateSubtreeSize(branchRegistry, sessionId);
+      const rows = estimate.total > LIST_AGENTS_NODE_BUDGET
+        ? await readDirectChildrenCatalog(sessionId)
+        : await subagents.listDescendants(sessionId);
+      const members = (Array.isArray(rows) ? rows : [])
+        .filter((row) => row !== null && typeof row === 'object' && row.kind === 'child')
+        .map((row) => ({
+          // `list_agents` 的名字是相对根的完整路径（`reviewer/checker`）；无名历史用会话 id。
+          name: typeof row.path === 'string' && row.path !== '' ? row.path : String(row.id ?? ''),
+          status: row.activity === 'running' ? 'running' : 'inactive',
+          role: 'member',
+          depth: typeof row.depth === 'number' ? row.depth : 1,
+        }));
+      teamMembers.set(agent, { members, at: Date.now() });
+      const paused = await readOffpeakPausedChildren(rows);
+      childSnapshot.set(agent, {
+        ...snapshotChildren(rows, (id) => getService('agents')?.get?.(id) !== undefined),
+        paused,
+        at: Date.now(),
+      });
+    } catch (error) {
+      // 读不到名册按「未知」处理：提示只会在证据充分时报。
+      ctx.logger?.debug?.('commander-mode: 读取 subagent 成员快照失败（按未知处理）：%o', error);
+    } finally {
+      refreshingTeams.delete(agent);
+    }
+  };
+
+  /**
+   * 同步读成员快照（`readExecutorMembers` 的 3.1.0 恢复版）。
+   *
+   * @param {object} agent - 任意 agent（指挥者 / 小组长）。
+   * @param {{ refresh?: boolean }} [options] - `refresh: false` 时**只读缓存不触发刷新**：
+   *   门禁路径（`tools/pre-execute`）必须零 IO，否则一次派发要等一次子树遍历。
+   * @returns {object[]} 成员行；读不到返回空数组。
+   */
+  function readExecutorMembers(agent, { refresh = true } = {}) {
+    try {
+      const cached = teamMembers.get(agent);
+      if (refresh && (cached === undefined || Date.now() - cached.at > TEAM_MEMBERS_MAX_AGE_MS)) {
+        // 同步渲染不能 await：触发后台刷新，本轮先用已有缓存（可能为空）。
+        void refreshTeamMembers(agent);
+      }
+      const rows = teamMembers.get(agent)?.members;
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 同步读「可续做下级」的离线 / 在线 / 谷峰暂停分组。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @returns {{ offline: object[], online: object[], paused: object[] }} 分组；读不到返回三个空数组。
+   */
+  function readChildSnapshot(agent) {
+    try {
+      const cached = childSnapshot.get(agent);
+      if (cached === undefined || Date.now() - cached.at > TEAM_MEMBERS_MAX_AGE_MS) {
+        void refreshTeamMembers(agent);
+      }
+      const latest = childSnapshot.get(agent);
+      return {
+        offline: Array.isArray(latest?.offline) ? latest.offline : [],
+        online: Array.isArray(latest?.online) ? latest.online : [],
+        paused: Array.isArray(latest?.paused) ? latest.paused : [],
+      };
+    } catch {
+      return { offline: [], online: [], paused: [] };
+    }
+  }
+
+  /**
+   * 读「小组长额度是否已满 + 可复用名单」。
+   *
+   * ## 口径（3.1.0 适配）
+   *
+   * - 额度用 `branchRegistry.createdCount(sessionId)`：与**门禁同一份**内存计数
+   *   （本会话累计创建、只增不减）；3.0.0 删掉了旧的落盘账本，不能再用 `quotaOf`。
+   * - 名单读 `teamMembers` 后台快照（15s TTL，过期顺手触发刷新，本轮先用旧快照）。
+   *
+   * 为什么这条值得每轮注入：用户 2026-12-12 在 `session-226682a2` 里只看到「不能新建」，
+   * 追问「不是可以复用吗」。可复用名单不在上下文里，模型就只能靠记忆。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @returns {{ created: number, cap: number, leads: { name: string, status: string }[] } | undefined}
+   *   额度视图；未满 / 读不到 / 不是指挥者层时为 undefined（调用方据此不注入）。
+   */
+  function readBranchQuotaView(agent) {
+    try {
+      if (agent === undefined || agent === null) return undefined;
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined) return undefined;
+      const layer = branchLayerOf(agent);
+      if (layer === undefined || layer.kind !== 'lead') return undefined;
+      const cap = Number.isFinite(layer.limit) ? Math.floor(layer.limit) : 0;
+      if (cap <= 0) return undefined; // 0 = 不限
+      const created = branchRegistry.createdCount(sessionId);
+      if (!Number.isFinite(created) || created < cap) return undefined;
+      const members = readExecutorMembers(agent);
+      const leads = members
+        .filter((row) => row !== null && typeof row === 'object' && (row.depth ?? 1) === 1)
+        .map((row) => ({
+          name: typeof row.name === 'string' ? row.name : '',
+          status: typeof row.status === 'string' ? row.status : '',
+        }))
+        .filter((row) => row.name !== '');
+      return { created, cap, leads };
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 读取小组长额度视图失败（忽略）：%o', error);
+      return undefined;
+    }
+  }
+
   // ------------------------------------------------ prompt 注意力面 ---
   //
   // 只对**指挥者根会话**生效（小组长 / 子智能体共享 preset scope，必须保留完整提示）：
@@ -280,7 +525,10 @@ export function apply(ctx) {
    */
   const leadRolesOf = (agent) => {
     try {
-      const members = readExecutorMembers(agent);
+      // 3.1.0：**只读缓存、不触发刷新**。这条在 `tools/pre-execute` 上（每次派发都会走），
+      // 而刷新一次快照要 `listDescendants` 或一次 `observeSession`——门禁路径不能做 IO。
+      // 冷启动时拿到空名册 = 门禁放行（它的默认方向本来就是"宁可漏拦"）。
+      const members = readExecutorMembers(agent, { refresh: false });
       const roles = {};
       for (const row of Array.isArray(members) ? members : []) {
         const full = typeof row?.name === 'string' ? row.name : '';
@@ -519,13 +767,23 @@ export function apply(ctx) {
 
           // 3.0.0：被委派 agent 不再有插件注入的执行者看板（自建任务登记册已移除）。
           if (isDelegatedAgent(agent)) return '';
-          const parts = [];
+          // 3.1.0：每段都带一个**同源摘要**与**优先级**，超预算时由
+          // `applyContextBudget` 按优先级把整段换成摘要（而不是砍半句话）。
+          // 优先级：额度已满（当轮就必须照做）> 重启后续做（决定要不要新建）> 谷峰暂停（只读结论）。
+          const sections = [];
           // 1.99.21：额度已满时，把「只能复用、不能新建」+ 可复用名单摆到眼前。
           {
             const quotaView = readBranchQuotaView(agent);
             if (quotaView !== undefined) {
               const quotaText = renderQuotaExhaustedNotice(quotaView);
-              if (quotaText !== '') parts.push(quotaText);
+              if (quotaText !== '') {
+                sections.push({
+                  key: 'quota',
+                  text: quotaText,
+                  summary: renderQuotaExhaustedSummary(quotaView),
+                  priority: 3,
+                });
+              }
             }
           }
           // 7.28.0 重启后续做：有离线可续做下级时，先把它摆到眼前。
@@ -533,14 +791,19 @@ export function apply(ctx) {
             const { offline, online } = readChildSnapshot(agent);
             if (offline.length > 0) {
               const tools = agentToolNames(agent);
-              const resumeText = renderRebootResumeNotice({
-                offline,
-                online,
-                resumeToolPresent: Array.isArray(tools)
-                  ? tools.includes('session_resume_subagents')
-                  : true,
-              });
-              if (resumeText !== '') parts.push(resumeText);
+              const resumeToolPresent = Array.isArray(tools)
+                ? tools.includes('session_resume_subagents')
+                : true;
+              const resumeInput = { offline, online, resumeToolPresent };
+              const resumeText = renderRebootResumeNotice(resumeInput);
+              if (resumeText !== '') {
+                sections.push({
+                  key: 'reboot-resume',
+                  text: resumeText,
+                  summary: renderRebootResumeSummary(resumeInput),
+                  priority: 2,
+                });
+              }
             }
           }
           // 谷峰暂停后续做：有「被高峰暂停打断」的下级时，明确告诉指挥官它们会自己恢复。
@@ -548,19 +811,66 @@ export function apply(ctx) {
             const { paused } = readChildSnapshot(agent);
             if (Array.isArray(paused) && paused.length > 0) {
               const tools = agentToolNames(agent);
-              const pausedText = renderOffpeakPausedNotice({
-                paused,
-                resumeToolPresent: Array.isArray(tools)
-                  ? tools.includes('session_resume_subagents')
-                  : true,
-              });
-              if (pausedText !== '') parts.push(pausedText);
+              const resumeToolPresent = Array.isArray(tools)
+                ? tools.includes('session_resume_subagents')
+                : true;
+              const pausedInput = { paused, resumeToolPresent };
+              const pausedText = renderOffpeakPausedNotice(pausedInput);
+              if (pausedText !== '') {
+                sections.push({
+                  key: 'offpeak-paused',
+                  text: pausedText,
+                  summary: renderOffpeakPausedSummary(pausedInput),
+                  priority: 1,
+                });
+              }
             }
           }
-          return parts.join('\n');
+          // 3.1.0：每轮注入的运行时上下文有**字符硬上限**（`runtimeContextBudget`，
+          // 默认 1500，0 = 不限）。实测基线 p50 2.4–3.0K、累计 310–548 万字符——明细
+          // 每轮都在烧上下文。裁剪后末尾固定一行说明"已压缩 N 项、明细去哪读"。
+          const budgeted = applyContextBudget({
+            sections,
+            budget: readOptions().runtimeContextBudget,
+          });
+          return budgeted.text;
         } catch (error) {
           // 运行时上下文抛错会让每个请求都失败；读不到就当没有可报的。
           ctx.logger?.warn?.('commander-mode: 渲染运行时上下文失败：%o', error);
+          return '';
+        }
+      },
+    });
+  }
+
+  // 3.1.0：**回传预算**——每轮注入给**被委派 agent**（L1 小组长 + L2 子智能体）的预算提醒。
+  //
+  // ## 为什么不能用"改写派发 prompt"来实现
+  //
+  // 运行时的 seam 都不允许改工具参数：`tools/pre-execute` 只能 allow / deny / cancel / ask，
+  // `tools/execute` 只能换 `exec.signal`，`tool-subagent` 的 `agentOptions` 只认
+  // provider / model / reasoningEffort / maxTokens。所以"在派发 prompt 头部自动加一句"
+  // 只能靠协议让模型自己写（`lib/protocol.js` 的 A2A 规则 + 长文 skill 的派发模板）。
+  //
+  // 但协议遵从率不是 100%，而**下级知不知道自己的回传预算**这件事必须确定：完成通知里
+  // 带的是它的最终答复**原文**（实测 p50 1.77K / max 16.5K），写长了就是给父级上下文
+  // 持续加负。所以这里再补一道**确定性的**：所有被委派 agent 每轮都看得见这条预算。
+  //
+  // 判据用 `isDelegatedAgent`（parentSession / origin / delegationDepth>0 任一命中），
+  // 所以 L1 与 L2 都覆盖，不依赖 `delegationDepth === 1`。
+  if (typeof ctx.systemPrompt.context === 'function') {
+    ctx.systemPrompt.context({
+      name: DELEGATE_BUDGET_CONTEXT_NAME,
+      order: TASK_CONTEXT_ORDER + 1,
+      text: (context) => {
+        try {
+          const agent = context?.agent;
+          if (agent === undefined || agent === null) return '';
+          // 指挥者本人不注入（它看到的是协议里的「不许粘原文」，不是自己的预算）。
+          if (!isDelegatedAgent(agent)) return '';
+          return renderReturnBudget();
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 渲染回传预算失败：%o', error);
           return '';
         }
       },
@@ -1735,7 +2045,7 @@ export function apply(ctx) {
         }
       }
 
-      // 3.1.0 / 3.2.0「禁止等待子智能体」：本模式里任何 agent 调 `wait_agent` **无条件拒绝**。
+      // 「禁止等待子智能体」：本模式里任何 agent 调 `wait_agent` **无条件拒绝**。
       // 用户 2026-11-11 补充要求：禁止等待、不设开关；随后追加「不要等」→ 整条链都不许等
       // （指挥官、小组长、子智能体一视同仁）。所以这里不读任何配置项
       // （`delegationHierarchy` / `blockedTools` / 已移除的 `maxWaitMs` 都不影响它）。
@@ -2095,6 +2405,9 @@ export function apply(ctx) {
                     onAsyncStarted: asyncStarted,
                     asyncCapacityReason,
                     asyncSignal: () => asyncController.signal,
+                    // 3.1.0：子代理每次响应输出上限（0 = 不设）。specialist 的 preset 也走
+                    // 同一套 delegation 行，所以这里必须一起带上，否则"配置了却没生效"。
+                    delegateMaxOutputTokens: readOptions().delegateMaxOutputTokens,
                   }),
                 );
                 installed.push(specialist);

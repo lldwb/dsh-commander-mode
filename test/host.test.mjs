@@ -99,7 +99,7 @@ test('行名与设置命名空间一致（commander-mode）', () => {
   assert.equal(name, 'commander-mode');
 });
 
-test('导出 Config，volatile 字段 = 名册 + 三个限额', () => {
+test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文预算', () => {
   assert.ok(Config, 'index.js 必须导出 Config');
   assert.equal(Config.dict.specialists.meta.volatile, true);
   // volatile 字段解析后是引用（有 .get()），不是普通数组。
@@ -108,11 +108,13 @@ test('导出 Config，volatile 字段 = 名册 + 三个限额', () => {
   // 默认是出厂预置名册（按主流开发流程划分的 6 个专家，模型继承指挥者）。
   assert.deepEqual(value.map((entry) => entry.id), defaultSpecialistIds());
   assert.ok(value.length >= 5, '开箱应当带一套覆盖开发流程的专家');
-  // 1.87.0：三个**用户可调**的运行期额度也是 volatile，必须出现在设置页。
+  // 1.87.0 / 3.1.0：**用户可调**的运行期额度也是 volatile，必须出现在设置页。
   // （其余加载期配置仍不该 volatile：改了不生效，暴露编辑入口只会误导。）
   const volatileKeys = Object.keys(Config.dict).filter((key) => Config.dict[key].meta?.volatile === true);
-  // 顺序 = schema 里的声明顺序（specialists 在文件靠前，其余三个在各自位置）。
-  assert.deepEqual(volatileKeys, ['specialists', 'maxTeammates', 'maxFanoutPerLead']);
+  // 顺序 = schema 里的声明顺序（specialists 在文件靠前，其余在各自位置）。
+  // 3.1.0：`runtimeContextBudget` 是 volatile（设置页可调、每轮读取），
+  // `delegateMaxOutputTokens` **不是**（它决定 preset 组合，改完要重启）。
+  assert.deepEqual(volatileKeys, ['specialists', 'maxTeammates', 'maxFanoutPerLead', 'runtimeContextBudget']);
 });
 
 test('specialist 的 schema 与 SpecialistSchema 同义（字段集一致）', () => {

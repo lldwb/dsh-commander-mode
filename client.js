@@ -100,14 +100,14 @@ window.__ModuleLoader__.load({
       rosterSectionTitle: 'Specialist templates',
       // 1.87.0: numeric concurrency limits.
       limitsTitle: 'Limits',
-      limitsIntro: '0 = unlimited. The active count is simultaneous tasks; lifetime caps never free up when a child finishes (they survive restarts).',
-      limitMaxActiveTasks: 'Active task cap',
-      limitMaxActiveTasksHint: 'Tasks in the working state, 0-16.',
+      limitsIntro: '0 = unlimited. Lifetime caps never free up when a child finishes (they survive restarts); they are a runaway guard, not a context optimisation.',
       limitMaxTeammates: 'Team lead lifetime cap',
-      limitMaxTeammatesHint: 'Team leads this session may create in total, 0-64; once used up, reuse existing members.',
+      limitMaxTeammatesHint: 'Team leads this session may create in total, 0-64; default 16. Once used up, reuse existing members (lifetime caps never free up).',
       limitMaxFanout: 'Subagents per lead lifetime cap',
-      limitMaxFanoutHint: 'Subagents each lead may start in total, 0-64.',
-      invalidLimits: 'Limits must be integers: active cap 0-16, lifetime caps 0-64; 0 = unlimited.',
+      limitMaxFanoutHint: 'Subagents each lead may start in total, 0-64; default 6.',
+      limitRuntimeContextBudget: 'Runtime-context budget (characters)',
+      limitRuntimeContextBudgetHint: 'Hard cap on the context injected every turn, 0-20000; default 1500, 0 = unlimited. Over-budget details are replaced by a summary line.',
+      invalidLimits: 'Limits must be integers: lifetime caps 0-64, context budget 0-20000; 0 = unlimited.',
       save: 'Save',
       saving: 'Saving…',
       savingFailed: 'The deployment rejected these templates; your edits were kept.',
@@ -161,14 +161,14 @@ window.__ModuleLoader__.load({
       rosterSectionTitle: '专家模板',
       // 1.87.0：数值限额（活跃任务 / 小组长 / 每位小组长的子智能体）。
       limitsTitle: '限额',
-      limitsIntro: '0 = 不限。活跃数按同时进行计；累计额度只增不减，下级结束也不归还，跨重启保留。',
-      limitMaxActiveTasks: '活跃任务上限',
-      limitMaxActiveTasksHint: '同时处于 working 的任务数，0–16。',
+      limitsIntro: '0 = 不限。累计额度只增不减，下级结束也不归还，跨重启保留；它是防失控的兜底，不是上下文优化手段。',
       limitMaxTeammates: '小组长累计上限',
-      limitMaxTeammatesHint: '本会话累计可创建的小组长数，0–64；用完只能复用已有成员。',
+      limitMaxTeammatesHint: '本会话累计可创建的小组长数，0–64，默认 16；用完只能复用已有成员。',
       limitMaxFanout: '每位小组长的子智能体累计上限',
-      limitMaxFanoutHint: '每位小组长累计可派出的子智能体数，0–64。',
-      invalidLimits: '限额需为 0–64 的整数（活跃任务 0–16），0 = 不限。',
+      limitMaxFanoutHint: '每位小组长累计可派出的子智能体数，0–64，默认 6。',
+      limitRuntimeContextBudget: '运行时上下文预算（字符）',
+      limitRuntimeContextBudgetHint: '每轮注入上下文的硬上限，0–20000，默认 1500，0 = 不限；超预算的明细会被一行摘要替代。',
+      invalidLimits: '限额需为整数：累计额度 0–64、上下文预算 0–20000；0 = 不限。',
       save: '保存',
       saving: '保存中…',
       savingFailed: '本部署未接受这份模板，已保留你的改动。',
@@ -255,30 +255,33 @@ window.__ModuleLoader__.load({
     const ROSTER_FIELD = 'specialists';
 
     /**
-     * 1.87.0：三个**数值限额**字段（都是 Host 的 volatile 标量，设置页可直接改）。
+     * 1.87.0：**数值限额**字段（都是 Host 的 volatile 标量，设置页可直接改）。
      *
      * 用户 2026-12-04：「活跃任务是 8，小组长上限是 16，每个小组长下面的子智能体是 16，
-     * 这些都要可以设置」。三者都改成 volatile 后由本卡片读写：
+     * 这些都要可以设置」。改成 volatile 后由本卡片读写：
      *
-     * - `maxActiveTasks`：单会话**活跃**任务上限（处于 working 的任务数；**0 = 不限**）；
      * - `maxTeammates`：一位指挥者**本会话累计创建**的小组长**额度**上限（硬门禁；结束不归还）；
      * - `maxFanoutPerLead`：一位小组长**本会话累计创建**的子智能体**额度**上限（硬门禁；结束不归还）。
+     * - `runtimeContextBudget`：每轮注入的运行时上下文字符上限（0 = 不限；超预算自动压缩成摘要）。
+     *
+     * 3.1.0：删掉 `maxActiveTasks`——3.0.0 移除自建任务系统后它已是**死字段**（schema 里没有、
+     * `resolveConfig` 不读），留在界面上等于让用户配一个永远不生效的开关。
      *
      * 为什么放在这张卡片而不是自动生成的表单：本插件用 `configure({ auto: false })` 关掉了
      * 自动生成页（模板是 array-of-objects，自动表单表达不了），所以标量字段也得自己画。
      */
     const LIMIT_FIELDS = [
-      // 1.91.0：活跃任务（并发）保持 0–16；两个累计额度抬到 0–64（长会话需要更大预算）。
-      { field: 'maxActiveTasks', labelKey: 'limitMaxActiveTasks', hintKey: 'limitMaxActiveTasksHint', min: 0, max: 16, fallback: 6 },
-      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 64, fallback: 8 },
-      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 64, fallback: 4 },
+      // 1.91.0：两个累计额度 0–64（长会话需要更大预算）；3.1.0：默认 16 / 6。
+      { field: 'maxTeammates', labelKey: 'limitMaxTeammates', hintKey: 'limitMaxTeammatesHint', min: 0, max: 64, fallback: 16 },
+      { field: 'maxFanoutPerLead', labelKey: 'limitMaxFanout', hintKey: 'limitMaxFanoutHint', min: 0, max: 64, fallback: 6 },
+      { field: 'runtimeContextBudget', labelKey: 'limitRuntimeContextBudget', hintKey: 'limitRuntimeContextBudgetHint', min: 0, max: 20_000, fallback: 1_500 },
     ];
 
     /**
-     * 从快照里读三个限额（`snapshot.value` 是整份 config）。
+     * 从快照里读限额（`snapshot.value` 是整份 config）。
      *
      * @param {object | undefined} snapshot - `scope.getSnapshot()`。
-     * @returns {object} `{ maxActiveTasks, maxLeads, maxSubagentsPerLead }`（字符串形式，便于 input 编辑）。
+     * @returns {object} `{ maxTeammates, maxFanoutPerLead, runtimeContextBudget }`（字符串形式，便于 input 编辑）。
      */
     function readLimits(snapshot) {
       const value = snapshot !== undefined && snapshot !== null ? snapshot.value : undefined;

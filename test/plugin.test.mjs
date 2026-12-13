@@ -62,7 +62,7 @@ function makeSettings(initial = {}) {
     // 7.0.1：Worker 实现已删除，配置服务不再提供这五个键（schema 仍保留以兼容旧 patch）。
     ticketStallMs: 10 * 60 * 1000,
     maxTickets: 100,
-    // 3.1.0：`maxWaitMs` 已随「禁止等待子智能体、不设开关」删除，夹具里不再提供。
+    // `maxWaitMs` 已随「禁止等待子智能体、不设开关」删除，夹具里不再提供。
     ...(initial.options ?? {}),
   };
   let roster = initial.specialists ?? [];
@@ -356,8 +356,10 @@ test('没有配置服务时用默认值降级（模式仍然成立）', () => {
   preExecute(made.record);
   // 默认值来自 resolveConfig(undefined)，与 schema 默认一致。
   assert.equal(FALLBACK_OPTIONS.confirmPlan, true);
-  // 1.95.0（用户 2026-12-08）：默认 6 / 8 / 4；小组长额度回落到 8。
-  assert.equal(FALLBACK_OPTIONS.maxTeammates, 8);
+  // 3.1.0：默认 16 / 6（用户 2026-12-13 选 A）；上下文预算 1500。
+  assert.equal(FALLBACK_OPTIONS.maxTeammates, 16);
+  assert.equal(FALLBACK_OPTIONS.maxFanoutPerLead, 6);
+  assert.equal(FALLBACK_OPTIONS.runtimeContextBudget, 1_500);
   assert.equal(FALLBACK_OPTIONS.delegationHierarchy, true, '三层指挥链门禁默认开启');
 });
 
@@ -985,7 +987,7 @@ test('7.13.0：中间夹了干活就不会被当成轮询', async () => {
   assert.ok(true, '交替调用全程放行');
 });
 
-// -------------------------------------- 3.1.0 禁止等待（3.2.0 整条链生效） ---
+// --------------------------------------------- 禁止等待（整条链生效） ---
 
 test('禁止等待：Lead 调 wait_agent 一律被拒（不是"超长才拒"）', async () => {
   // 用户 2026-11-11 补充要求：**禁止等待子智能体，且不设开关**。2.0.0 的"超长才拒"
@@ -996,7 +998,7 @@ test('禁止等待：Lead 调 wait_agent 一律被拒（不是"超长才拒"）'
     assert.equal(decision?.kind, 'deny', `args=${JSON.stringify(args)} 时 wait_agent 应被拒绝`);
     assert.ok(decision.reason.includes('硬禁用'), decision.reason);
     assert.ok(decision.reason.includes('没有开关'), decision.reason);
-    // 3.2.0：拒因要写明整条链都不许等（用户追加的「不要等」）。
+    // 拒因要写明整条链都不许等（用户追加的「不要等」）。
     assert.ok(decision.reason.includes('整条链都不许等'), decision.reason);
     assert.ok(decision.reason.includes('完成通知'), decision.reason);
   }
@@ -1017,14 +1019,14 @@ test('禁止等待：没有开关（配置里没有 maxWaitMs，任何配置都�
   assert.equal(settings.options().maxWaitMs, 0, '夹具确实带着旧配置键（用于证明它被忽略）');
 });
 
-test('3.2.0 整条链：读状态 / 派活工具放行；teammate / subagent / 身份读不到调 wait_agent 也拒', async () => {
+test('整条链：读状态 / 派活工具放行；teammate / subagent / 身份读不到调 wait_agent 也拒', async () => {
   // 只拦 `wait_agent`：被拒之后该用的正是这些工具（与身份无关）。
   const listener = preExecute(boot().record);
   for (const toolName of ['team_task_get', 'team_task_list', 'team_task_get', 'send_message', 'interrupt_agent']) {
     const decision = await listener({ name: toolName, agent: LEAD, arguments: { timeout_ms: 1_800_000 } }, spyNext().next);
     assert.deepEqual(decision, { kind: 'allow' }, `${toolName} 不该被禁止等待门禁拦`);
   }
-  // 3.2.0：用户明确「不要等」→ 整条链都不许等。3.1.0 这里曾放行 teammate，
+  // 用户明确「不要等」→ 整条链都不许等。早期这里曾放行 teammate，
   // 现在语义反转：小组长 / 子智能体 / 身份读不到一律拒（**不要**恢复成放行）。
   for (const [label, agent] of [['teammate', TEAMMATE], ['subagent', SUBAGENT], ['身份读不到', undefined]]) {
     for (const args of [undefined, { timeout_ms: 1_800_000 }]) {
