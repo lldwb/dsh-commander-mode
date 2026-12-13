@@ -52,6 +52,12 @@
   `test/restart-recovery-wiring.test.mjs`（真的 `apply()` + fire `session/event`：只唤醒空位数、
   只对离线下级、每会话一次、开关关闭不投递、被委派 agent 跳过）。撤掉自动恢复的接线或
   名额截断，这两组立刻红；
+- 真实 Loader（web 沙箱 + 指挥者模式）：起一个 sleep-probe 小组长（`pwsh` 90 秒）→
+  `devkit_ui_close(stopServer)` dispose 全部 agent → 重开服务器 → 在指挥者会话发「继续」。
+  子会话日志出现重启后的新 `turn/start`（seq 30），紧随其后的 `user/message`（seq 33）正是
+  「（宿主重启后自动恢复）宿主重启把你这一轮打断了……」，子代理回 `STATUS: ready` 后停下；
+  根会话 seq 51 的推理也写明 "runtime auto-woke sleep-probe via cold resume"。服务器日志无
+  `会话事件观察失败` / `ReferenceError`；插件 `is loaded`、无 `did not activate`；
 - `test/context-wiring` / `reboot-resume-728` / `offpeak-paused` / `context-budget` /
   `attention-surface` 同步改到新契约。
 
