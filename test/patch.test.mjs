@@ -208,18 +208,12 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
     // 3.0.0：三层指挥链门禁开关（默认开）。漏写它，按 id 定向覆盖时会被整块替换回默认值。
     'delegationHierarchy',
     // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
-    'supervisor',
-    'autoMigrate',
     'blockedTools',
     'registerSkill',
     'maxSpecialists',
-    'ledger',
     'stateDir',
-    'requireMandate',
-    'requireTicket',
     'asyncDelegation',
     'maxAsyncTasks',
-    'maxTasks',
     'eventInbox',
     'eventPollMs',
   ]) {
@@ -292,44 +286,6 @@ test('1.91.0：patch 不写限额键（走 schema 默认值），三层指挥链
   assert.match(PATCH, /关掉退化为只靠协议约束/u);
 });
 
-test('0.6.0：patch 写全账本与计划授权配置（默认开）', () => {
-  assert.match(PATCH, /\n {8}ledger: true/u);
-  assert.match(PATCH, /\n {8}requireMandate: true/u);
-  assert.match(PATCH, /\n {8}requireTicket: true/u);
-  assert.match(PATCH, /\n {8}stateDir: ''/u);
-  // 9.0.0：旧的 ticketStallMs / maxTickets 已删除（进 DEPRECATED_CONFIG_KEYS，只 warning），
-  // 由 supervisor.taskStaleMs / maxTasks 取代。
-  assert.match(PATCH, /\n {8}maxTasks: 200/u);
-  assert.ok(!/\n {8}ticketStallMs:/u.test(PATCH), 'ticketStallMs 已删除，不应再写');
-  assert.ok(!/\n {8}maxTickets:/u.test(PATCH), 'maxTickets 已删除，不应再写');
-  // 为什么默认开：注释要能让用户知道关掉后的后果（回退 0.5 行为）。
-  assert.match(PATCH, /关掉后退化为 0\.5\.0/u);
-});
-
-test('9.0.0：patch 写全任务登记册与监督器配置（supervisor 七键 + autoMigrate）', () => {
-  // supervisor 是加载期配置：按 id 定向覆盖会整块替换 config，漏写子键就等于重置默认。
-  // 2.1.0：`todoProjection` 保留为**退回路径**开关（正常部署下计划事实源是时间线）；
-  // 它仍属于这七键，删掉会让"整块替换"把退回路径一起重置掉。
-  for (const key of [
-    'enabled',
-    'intervalMs',
-    'taskStaleMs',
-    'requireEvidence',
-    'resumeBrief',
-    'todoProjection',
-    'attentionDigestMs',
-  ]) {
-    assert.match(PATCH, new RegExp(`\\n {10}${key}:`, 'u'), `supervisor 缺 ${key}`);
-  }
-  assert.match(PATCH, /\n {8}autoMigrate: true/u);
-  // 旧的同步看板/停滞看门狗配置键必须从 patch 消失（schema 仍接受，但默认配置不再写）。
-  assert.ok(!/\n {8}syncGuard:/u.test(PATCH), 'syncGuard 已废弃，不应再写');
-  assert.ok(!/\n {8}stallWatchdog:/u.test(PATCH), 'stallWatchdog 已废弃，不应再写');
-  // 注释要说明迁移的两条安全语义（备份 + 失败写保护），否则用户不知道 autoMigrate 的风险边界。
-  assert.match(PATCH, /备份/u);
-  assert.match(PATCH, /写保护/u);
-});
-
 test('3.6.0：所有 locale JSON 可解析，且中英键完全一致', () => {
   // 3.5.0 发布时踩过：改 `locale/en.json` 的描述时写进了未转义的双引号
   // （`... the bundled "Agent preset definition".)`），文件变成非法 JSON，而当时没有任何
@@ -349,5 +305,24 @@ test('3.6.0：所有 locale JSON 可解析，且中英键完全一致', () => {
       assert.ok(typeof locale.meta?.title === 'string' && locale.meta.title.length > 0, `${dir} 缺 meta.title`);
       assert.ok(typeof locale.meta?.description === 'string' && locale.meta.description.length > 0, `${dir} 缺 meta.description`);
     }
+  }
+});
+
+
+test('3.0.0：patch 不再写已删除的自建任务系统配置键', () => {
+  // 3.0.0 把工单/账本/监督器整体删除；这些键已从 schema 移除，patch 再写就是"文档教人
+  // 写一个不存在的键"（用户抄模板会立刻看到「未知配置键」警告）。
+  for (const gone of [
+    'ledger', 'requireMandate', 'requireTicket', 'requireTeamTask', 'requireTeamTaskMarker',
+    'teamTaskProjection', 'maxTasks', 'maxActiveTasks', 'sameAreaParallel', 'autoMigrate',
+    'taskAdvisor', 'supervisor', 'taskRegister',
+  ]) {
+    assert.ok(!new RegExp(`\\n {8}${gone}:`, 'u').test(PATCH), `patch 不应再写已删除的配置键 ${gone}`);
+  }
+  // 仍然保留的键：stateDir（额度账本与事件目录都用它）。
+  assert.match(PATCH, /\n {8}stateDir: ''/u);
+  // 剩下的加载期键必须写全（按 id 定向覆盖会整块替换 config）。
+  for (const key of ['confirmPlan', 'escalateOnConflict', 'delegationHierarchy', 'registerSkill', 'asyncDelegation']) {
+    assert.match(PATCH, new RegExp(`\\n {8}${key}:`, 'u'), `patch 缺 ${key}`);
   }
 });

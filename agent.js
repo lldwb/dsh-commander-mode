@@ -1446,7 +1446,7 @@ export function apply(ctx) {
         }
       }
     } catch (error) {
-      ctx.logger?.debug?.('commander-mode: 监督器会话事件观察失败：%o', error);
+      ctx.logger?.debug?.('commander-mode: 会话事件观察失败（忽略）：%o', error);
     }
   });
 
