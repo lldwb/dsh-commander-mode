@@ -85,7 +85,7 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     'team_task_create', 'team_task_list',
     'subagent', 'subagent_fork', 'send_message', 'list_agents',
     'commander_ticket_create', 'commander_ticket_update', 'commander_tickets',
-    'ssh_host', 'terminal_read', 'desktop_screenshot', 'browser_snapshot',
+    'ssh_host', 'terminal_read', 'browser_snapshot',
     'devkit_status', 'devkit_sandbox_list', 'devkit_sandbox_compose',
   ]) {
     assert.ok(keep.has(tool), `${tool} 应保留（判断/调度/只读侦察需要）`);
@@ -95,6 +95,9 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     'document_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
     'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
     'terminal_open', 'ssh_exec', 'git_commit', 'annex_add',
+    // 0.3.0-rc.1：本机桌面由运行时 cua 提供；`cua_run_code` 能操作鼠标/键盘，属执行类，
+    // 指挥者只调度不亲自操作（原来这里断言的是 `desktop_*`，已随 desktop-control 0.8.0 移除）。
+    'cua_run_code',
     'devkit_sandbox_run', 'devkit_ui_open',
     // 1.97.0：执行者窄回报通道只对 delegated 可见，指挥者用 commander_ticket_update 记录回报。
     'commander_ticket_report',

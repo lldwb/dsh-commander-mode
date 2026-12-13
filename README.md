@@ -312,16 +312,16 @@ git 写操作也不能各做各的。协议、纪律与工具三层一起把这�
 |---|---|
 | 本地执行 | `write` `edit` `pwsh` `bash` `job_kill` `plugin_manager` |
 | 远程执行 | `ssh_exec` `ssh_job` `ssh_upload` `ssh_download` `ssh_fetch` |
-| 桌面注入 | `desktop_mouse_move` `desktop_mouse_click` `desktop_mouse_drag` `desktop_mouse_scroll` `desktop_key_press` `desktop_type_text` `desktop_ui_invoke` `desktop_ui_set_value` `desktop_window_focus` |
+| 桌面注入 | `cua_run_code`（运行时自带 Computer Use：截图 / 鼠标 / 键盘 / 窗口 / 无障碍；本机桌面不再由插件提供） |
 | 浏览器改动 | `browser_connect` `browser_disconnect` `browser_navigate` `browser_click` `browser_type` `browser_fill` `browser_press_key` `browser_hover` `browser_drag` `browser_upload_file` `browser_handle_dialog` `browser_evaluate` `browser_close_page` |
 | 模拟器控制 | `android_avd_create` `android_emulator_start` `android_emulator_stop` `android_apk_install` `android_app_launch` `android_app_stop` `android_ui_tap` `android_ui_swipe` `android_ui_input` `android_ui_key` |
 | 持久终端 | `terminal_open` `terminal_send` `terminal_signal` `terminal_close` |
-| 仓库状态 | `create_worktree` |
+| 仓库状态 | `git_worktree`（管理）；进入/退出用官方 `enter_worktree` / `exit_worktree` |
 | 沙箱执行（devkit） | `devkit_sandbox_create` `devkit_sandbox_install` `devkit_sandbox_run` `devkit_sandbox_destroy` `devkit_ui_open` `devkit_ui_act` `devkit_ui_close` |
 
 **只读侦察不受限**（不在清单里）：`read` / `glob` / `grep` / `read_image` / `web_*` /
-`skill` / `session_*`、`ssh_host`、`desktop_screenshot` / `desktop_screen_info` /
-`desktop_ui_dump` / `desktop_windows_list`、`browser_status` / `browser_snapshot` /
+`skill` / `session_*`、`ssh_host`、
+`browser_status` / `browser_snapshot` /
 `browser_screenshot` / `browser_console` / `browser_network` / `browser_list_pages` /
 `browser_ping` / `browser_wait_for`、`android_status` / `android_screenshot` /
 `android_ui_dump` / `android_ui_wait` / `android_logcat`、`terminal_read` / `terminal_list`、

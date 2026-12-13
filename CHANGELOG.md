@@ -1,3 +1,17 @@
+## 2.0.1 — 2026-12-13
+
+### 跟随 dsh-desktop-control 0.8.0 清理死条目；修正 worktree 工具名
+
+- **注意力面**：删掉 desktop_screenshot / desktop_screen_info / desktop_ui_dump /
+  desktop_windows_list 与执行者前缀 desktop_——dsh-desktop-control 0.8.0 起不再注册
+  本地桌面工具（本机桌面由运行时 cua_run_code 提供）；远程 Windows 桌面仍是 ssh_desktop_*，
+  走已有的 ssh_ 前缀，不受影响。
+- **worktree 工具名**：create_worktree 在 0.3.0-rc.1 已不存在，执行者保留清单改为官方
+  enter_worktree / exit_worktree（forge bundle 提供）；README 的「仓库状态」行同步
+  （管理用 git_worktree，进入/退出用官方工具）。
+- **测试**：ttention-surface.test.mjs 的保留清单断言同步（cua_run_code 属执行类、不进
+  指挥者保留清单；执行者侧断言 enter/exit）。1425 pass / 0 fail。
+
 ## 2.0.0 — 2026-12-13
 
 **整体变化（破坏性）**：适配 DSH 0.3.0-rc.1；移除「指挥者 · CC 模式」；把时间线
