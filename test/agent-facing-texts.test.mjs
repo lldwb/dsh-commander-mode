@@ -79,16 +79,6 @@ test('1.97.2 能力一致性：模型可见文本里的 commander_* 工具名都
   );
 });
 
-test('1.97.2 能力一致性：回报通道的文案与五态实现一致', () => {
-  const section = textOf(renderCommanderSection({}));
-  // 新通道必须在协议里出现（否则模型不知道它存在）。
-  assert.ok(section.includes('commander_ticket_report'), '协议必须点名执行者回报通道');
-  // dropped 不在 report 工具里（schema 是五态）——这句话是 M1 的回归锚点。
-  assert.ok(section.includes('不在该工具里'), '协议必须写清 dropped 不在 report 工具里');
-  // 不允许再把 dropped 说成 report 工具做的映射。
-  assert.ok(!/由 `commander_ticket_report`[^。]*`dropped→cancelled`/u.test(section), '不得声称 report 映射 dropped→cancelled');
-});
-
 test('1.97.2 能力一致性：README 工具表覆盖全部已注册工具', () => {
   for (const name of REGISTERED_TOOLS) {
     assert.ok(README.includes(name), `README 缺工具说明：${name}`);

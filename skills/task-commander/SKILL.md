@@ -93,7 +93,7 @@ metadata:
 
 ## 注意事项
 
-- **任务跟踪按环境能力可选**：环境提供时间线（`timeline_tree` / `timeline_tasks`；团队场景另有 `team_task_*`）时用时间线跟踪（建树、按叶子更新状态、收尾核对无未完成项），否则退回对话内文本清单或落盘勾选（`.tasks/` 下 `- [x]`、未完成项写明处置）——不硬性依赖任一形态。`todo_write` 在指挥者模式不存在，不要用它。
+- **任务跟踪用官方账本**：计划与进度写时间线（`timeline_tree` 建树、`timeline_tasks` 按叶子更新、收尾 `timeline_pull` 核对无未完成/阻塞项）；跨 agent 的派活与依赖写官方任务板（`team_task_create` / `team_task_list` / `team_task_get` / `team_task_update`，owner 用小组长名）；派活时带上 `Timeline: tree=<id>; tasks=<ids>`。不要把计划只写在回复正文里，也不要自造第二套清单。
 - **触发语 ≠ 技能名**：「查一下」按对象映射——查日志给 `log-diagnose`（带 trace_id）、查业务数据给 `db-query`、查提交给 `code-review`（带修订号）；映射永远以 `skill-router` 路由结果为准，不按动词硬配。
 - **与 `skill-router` 的分工**：它只判断不代执行（止于推荐与派发指令）；本技能接判断结果继续编排执行——两者之间**不再多一道"用户手动复制派发指令"**，但确认点①的确认省不得。
 - **与 `feature-dev` 的分工**：`feature-dev` 是需求开发固定管线（实现 / 测试 / 对抗性审查三环节专职子代理已内建，属流程纪律、不按改动面豁免）；用户点名它就不经本技能；判断不确定时把该选项带进确认点①交用户选。

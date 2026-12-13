@@ -80,7 +80,7 @@ test('指挥者模式：Lead 改任务板进展被拒、reassign 也被拒、edi
       `Lead 的 team_task_update ${action}`,
     );
     assert.ok(reason.includes('小组长'), `${action} 的拒因应点名小组长：${reason}`);
-    assert.ok(reason.includes('reassign'), `${action} 的拒因应给出 reassign 出路：${reason}`);
+    assert.ok(reason.includes('send_message') || reason.includes('reassign'), `${action} 的拒因应给出可执行出路：${reason}`);
   }
 
   // 1.72.0：reassign 改为**拒绝** —— 它要把 owner 名字解析成 session id（遍历子会话树），
@@ -89,7 +89,9 @@ test('指挥者模式：Lead 改任务板进展被拒、reassign 也被拒、edi
     await decide(listener, 'team_task_update', LEAD, { action: 'reassign', task_id: 'task-1' }),
     'Lead 的 team_task_update reassign',
   );
-  assert.ok(reassignReason.includes('commander_ticket_update'), reassignReason);
+  assert.ok(reassignReason.includes('subagent'), reassignReason);
+  // 3.0.0：工单工具已删除，出路改为「send_message / subagent / 时间线」。
+  assert.equal(reassignReason.includes('commander_ticket_update'), false, '不应再点名已删除的工单工具');
   assert.ok(reassignReason.includes('send_message'), reassignReason);
 
   for (const action of ['edit', 'delete']) {
@@ -98,30 +100,6 @@ test('指挥者模式：Lead 改任务板进展被拒、reassign 也被拒、edi
       `Lead 的 team_task_update ${action}`,
     );
   }
-});
-
-test('指挥者模式：Lead 改工单推进状态被拒、done/cancelled 放行', async () => {
-  const { listener } = boot(applyCommander);
-
-  for (const status of ['progress', 'waiting', 'ready', 'blocked', 'failed']) {
-    const reason = assertDenied(
-      await decide(listener, 'commander_ticket_update', LEAD, { ticket: 't-1', status }),
-      `Lead 的 commander_ticket_update ${status}`,
-    );
-    assert.ok(reason.includes('小组长'), `${status} 的拒因应点名小组长：${reason}`);
-  }
-
-  for (const status of ['done', 'cancelled']) {
-    assertAllowed(
-      await decide(listener, 'commander_ticket_update', LEAD, { ticket: 't-1', status }),
-      `Lead 的 commander_ticket_update ${status}`,
-    );
-  }
-  // 只改描述字段（没有 status）也放行。
-  assertAllowed(
-    await decide(listener, 'commander_ticket_update', LEAD, { ticket: 't-1', acceptance: '新判据' }),
-    'Lead 只改 acceptance',
-  );
 });
 
 test('指挥者模式：Lead 直接派一次性专家被拒，workflow 也被拒（7.0.0 硬通道门禁）', async () => {
@@ -174,31 +152,6 @@ test('指挥者模式：teammate（小组长）三条门禁全部放行（否则
   ]) {
     assertAllowed(await decide(listener, name, TEAMMATE, args), `teammate 的 ${name}`);
   }
-});
-
-test('指挥者模式：delegationHierarchy:false 只关掉任务板/工单门禁，**不放开**派发通道硬规则', async () => {
-  const { listener } = boot(applyCommander, { options: { delegationHierarchy: false } });
-
-  // 两条「谁来做」门禁（任务板写入 / 工单推进状态）确实被关掉了（回退 2.x 的只靠协议）。
-  for (const [name, args] of [
-    ['team_task_update', { action: 'claim' }],
-    ['team_task_update', { action: 'complete' }],
-    ['commander_ticket_update', { ticket: 't-1', status: 'progress' }],
-  ]) {
-    assertAllowed(await decide(listener, name, LEAD, args), `关闭层级门禁后 Lead 的 ${name}`);
-  }
-  // 7.0.0：派发通道硬门禁**不可配置** —— workflow / 一次性专家 / Worker Session 仍然被拒。
-  for (const name of ['workflow', 'subagent_architect', 'commander_worker_spawn']) {
-    const reason = assertDenied(await decide(listener, name, LEAD, {}), `关闭层级门禁后 Lead 的 ${name}`);
-    assert.ok(reason.includes('建小组长'), `${name}：拒因应给出「建小组长」：${reason}`);
-    assert.ok(reason.includes('不要换通道'), `${name}：拒因应说明不要换通道：${reason}`);
-  }
-  // 建小组长的通道照常放行。
-  for (const name of ['subagent', 'subagent_fork', 'send_message']) {
-    assertAllowed(await decide(listener, name, LEAD, {}), `Lead 的 ${name}`);
-  }
-  // 但执行边界不受影响：Lead 仍然不能自己写文件。
-  assertDenied(await decide(listener, 'write', LEAD, {}), '关闭层级门禁后 Lead 的 write');
 });
 
 test('指挥者模式：派发通道硬门禁排在 Mandate 派发门禁之前（Lead 拿到的是通道理由）', async () => {

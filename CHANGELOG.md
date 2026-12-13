@@ -1,3 +1,86 @@
+## 3.0.0 — 2026-12-13
+
+**整体变化**：移除插件自建的「任务系统」——工单四件套（`commander_ticket_create` /
+`commander_ticket_update` / `commander_ticket_report` / `commander_tickets`）、任务登记册与账本
+服务、监督器、派发 / 计划授权门禁、客户端「指挥官看板」、工单写作用域与证据门禁，以及
+`commander-status` / `commander-migrate` 两个 CLI。计划与协作改由运行时官方的**时间线**
+（`timeline_*`）与**团队任务板**（`team_task_*`）承载；状态看原生 Session Panel
+（子代理 / 共享任务 / 后台任务）。
+
+模型可见的工具面收敛为三类：`commander_workflow`（指挥者）、`commander_node_report`
+（正在跑工作流节点的会话）、`subagent_<id>`（每位配置的专家一个，小组长调用）。
+
+这是**不向后兼容**的改动（删除工具名与配置键），按整体变化档升 `3.0.0`。
+
+### 用户要做什么
+
+1. **重启应用**：协议、门禁、工具注册与 preset 组合都在启动时装配，热挂载不会让新协议生效。
+2. **从 profile patch 删掉已移除的配置键**：`supervisor`（整块，含 `todoProjection` /
+   `requireEvidence` / `resumeBrief` / `taskStaleMs` / `leadSilentMs` / `heartbeatMs` /
+   `attentionDigestMs` / `intervalMs`）、`taskAdvisor`、`autoMigrate`、`maxTasks`、
+   `maxActiveTasks`、`sameAreaParallel`、`ledger`、`requireMandate`、`requireTicket`、
+   `teamTaskProjection`、`requireTeamTask`、`requireTeamTaskMarker`。留着会得到一条
+   「未知配置键 …」警告（不影响启动），删掉即消失。极旧的 `syncGuard` / `stallWatchdog` /
+   `ticketStallMs` / `maxTickets` 只产生 deprecation warning。
+3. **旧账本可留可删**：`<DSH_HOME>/commander/<profile>.json` 及其 `.bak-*` 不再被读取；
+   分支额度账本 `branch-ledger.json` **保留**且路径不变——已累计的分支额度不会丢。
+4. **自定义提示词 / 外部脚本迁移**：原先按 `commander_ticket_*` 与 `STATUS:` / `[ticket:…]`
+   写的文本与脚本，改到时间线（`timeline_tree` / `timeline_tasks`）与团队任务板
+   （`team_task_*`）；执行者回报改用消息与时间线，不再有窄回报工具。
+5. **外部事件改用 `--session` 路由**：`bin/commander-event.mjs` 的 `--ticket` 不再解析目标
+   会话；事件载荷里的 `ticket` 字段保留（对外契约），路由只认 `session`。
+6. **左栏「指挥官看板」图标消失是预期行为**（不是插件坏了）：子代理 / 共享任务 / 后台任务
+   看原生 Session Panel。
+
+### 移除
+
+| 对象 | 说明 |
+|---|---|
+| `commander_ticket_create/update/report/tickets` | 四个工具全部不再注册 |
+| 任务登记册 / 账本服务 / `lib/ledger*` | 跨回合任务状态改由时间线承载 |
+| 监督器（`lib/supervisor*`、`taskAdvisor`） | 12 条巡检规则与通知队列删除 |
+| 派发门禁 / 计划授权门禁 | 不再要求工单、Mandate、任务板投影或 `[task:…]` 标记 |
+| 工单写作用域 / 证据门禁 | `done` 前不再强制 `kind:"file"|"commit"` 证据 |
+| `evaluateTicketWrite` / `evaluateTicketSettle` | 工单状态写入与结算门禁删除 |
+| 客户端「指挥官看板」 | 含左栏图标与 `/commander-board` 数据口 |
+| `commander-status` / `commander-migrate` | 两个账本 CLI 删除（`commander-event` 保留） |
+
+配置键删除：`supervisor`、`taskAdvisor`、`autoMigrate`、`maxTasks`、`maxActiveTasks`、
+`sameAreaParallel`、`ledger`、`requireMandate`、`requireTicket`、`teamTaskProjection`、
+`requireTeamTask`、`requireTeamTaskMarker`。
+
+### 替代
+
+| 需求 | 现在用什么 |
+|---|---|
+| 计划与进度 | 时间线：`timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` / `timeline_reply` |
+| 派发与协作 | 团队任务板：`team_task_create` / `team_task_list` / `team_task_get` / `team_task_update` |
+| 看团队状态 | 原生 Session Panel（子代理 / 共享任务 / 后台任务）+ `list_agents` |
+| 执行者回报 | 消息（`send_message`）与时间线任务状态；没有窄回报工具 |
+| 工作区级编排 | 不变：`commander_workflow` + `commander_node_report` |
+| 外部事件 | `commander-event`（`--session` 路由） |
+
+### 保留（行为不变）
+
+- **时间线是硬依赖**：被关掉会在下一轮开回来；bundle 缺失记 `error`。
+- **智能体团队强制开启**且没有关闭配置项。
+- **分支额度硬门禁**：`maxTeammates`（本会话累计创建的小组长）、`maxFanoutPerLead`
+  （每位小组长累计创建的子智能体），`0` = 不限；落盘 `branch-ledger.json`，放行即记账、
+  失败返还、跨重启保留。
+- **注意力面**（指挥者 / 小组长 / 子智能体三层精简）、**执行边界**（56 项默认拦截）、
+  禁止等待 / 禁止轮询、派发通道硬门禁、重复建小组长、问用户前先排查、一次只问一个问题。
+- **专家模板**（`subagent_<id>` + 设置页）、**六段工作流** skill、**devkit 预设组件**接入、
+  **外部事件**队列、**重启后续做**与**谷峰暂停**提示。
+
+### 文档
+
+- `README.md` 按新口径全篇重写：工具表只列 `commander_workflow` / `commander_node_report` /
+  `subagent_<id>`；配置表与 `lib/config.js` 的 schema / `KNOWN_CONFIG_KEYS` 对齐；
+  删除工单、登记册、监督器、看板与计划授权的全部描述，新增「官方账本：时间线与团队任务板」
+  与「从 2.x 升级到 3.0」两节。
+- 发版自检：`node <devkit>/scripts/check-plugin-release.mjs` 通过（README 规则：无版本标注、
+  无过程叙述、无记录日期、加载方式标记与仓库地址齐全）。
+
 ## 2.1.0 — 2026-12-13
 
 **功能改造**：让指挥官**积极使用时间线**——计划事实源从 `todo_write` 快照迁到时间线，

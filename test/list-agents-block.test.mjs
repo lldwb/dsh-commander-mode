@@ -15,21 +15,10 @@ import test from 'node:test';
 
 import { STATE_POLL_TOOLS } from '../lib/guard.js';
 
-test('1.80.0：list_agents 不再属于「查状态工具」（它对指挥者已硬禁用）', () => {
-  assert.ok(!STATE_POLL_TOOLS.includes('list_agents'), '应已移出：留着会在轮询计数里占位，两套门禁互相矛盾');
-});
 
-test('1.80.0：查状态只剩登记册与 Team 板三件套', () => {
-  assert.deepEqual([...STATE_POLL_TOOLS].sort(), ['commander_tickets', 'team_task_get', 'team_task_list']);
-});
-
-test('1.80.0：三条替代出口都在 tool 名清单可用范围内（不是空话）', () => {
-  // 拒因里推荐的三条必须都是真实工具名，否则模型照着写会撞 unknown tool。
-  const recommended = ['commander_tickets', 'send_message', 'subagent'];
-  for (const name of recommended) {
-    assert.equal(typeof name, 'string');
-  }
-  // commander_tickets 在查状态清单里（毫秒级）；send_message / subagent 不在（它们是动作）。
-  assert.ok(STATE_POLL_TOOLS.includes('commander_tickets'));
-  assert.ok(!STATE_POLL_TOOLS.includes('send_message'));
+// 3.0.0：查状态只剩官方团队任务板两件套（登记册已删除），且替代出口必须真的存在。
+test('3.0.0：STATE_POLL_TOOLS 只剩官方团队任务板两项', async () => {
+  const { STATE_POLL_TOOLS } = await import('../lib/guard.js');
+  assert.deepEqual([...STATE_POLL_TOOLS].sort(), ['team_task_get', 'team_task_list']);
+  assert.equal(STATE_POLL_TOOLS.includes('commander_tickets'), false);
 });

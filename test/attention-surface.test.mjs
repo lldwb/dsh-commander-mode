@@ -86,7 +86,7 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     'timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply',
     'team_task_create', 'team_task_list',
     'subagent', 'subagent_fork', 'send_message', 'list_agents',
-    'commander_ticket_create', 'commander_ticket_update', 'commander_tickets',
+    'team_task_get', 'team_task_update',
     'ssh_host', 'terminal_read', 'browser_snapshot',
     'devkit_status', 'devkit_sandbox_list', 'devkit_sandbox_compose',
   ]) {
@@ -104,8 +104,8 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     // 2.1.0：`tool-todo` 已从能力行移除，计划只写时间线——`todo_write` 连注册都没有，
     // 保留清单里也不该再出现它（出现 = 有人以为它还在）。
     'todo_write',
-    // 1.97.0：执行者窄回报通道只对 delegated 可见，指挥者用 commander_ticket_update 记录回报。
-    'commander_ticket_report',
+    // 3.0.0：自建工单/窄回报通道已删除（协作走官方团队任务板）。
+    'commander_ticket_report', 'commander_ticket_update',
   ]) {
     assert.ok(!keep.has(tool), `${tool} 不应保留（执行类/与指挥无关）`);
   }
@@ -250,8 +250,8 @@ test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工�
   const keep = new Set(EXECUTOR_KEEP_TOOLS);
   for (const tool of [
     'read', 'write', 'edit', 'pwsh', 'bash', 'document_convert', 'team_task_create', 'subagent', 'present',
-    // 1.97.0：执行者唯一的登记册写入口（窄回报，不能结算）。
-    'commander_ticket_report',
+    // 3.0.0：执行者用官方团队任务板写进度（claim/complete 归它）。
+    'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   ]) {
     assert.ok(keep.has(tool), `${tool} 应保留给执行者`);
   }
@@ -259,10 +259,10 @@ test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工�
     assert.ok(!keep.has(tool), `${tool} 不应保留给执行者`);
   }
   // 指挥者专属的工单工具（建单 / 结算 / 查册）不留给执行者；窄回报工具单列。
-  for (const tool of ['commander_ticket_create', 'commander_ticket_update', 'commander_tickets']) {
+  for (const tool of ['commander_ticket_create', 'commander_ticket_update', 'commander_tickets', 'commander_ticket_report']) {
     assert.ok(!keep.has(tool), `${tool} 是指挥者专属，不应保留给执行者`);
   }
-  const names = ['read', 'write', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal', 'commander_ticket_report', 'commander_ticket_update'];
+  const names = ['read', 'write', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal', 'team_task_update', 'commander_ticket_update'];
   const hidden = computeHiddenTools(names, { keep: EXECUTOR_KEEP_TOOLS, keepPrefixes: EXECUTOR_KEEP_PREFIXES });
   assert.deepEqual(hidden, ['commander_ticket_update', 'create_goal', 'schedule_create', 'session_lookup']);
 });

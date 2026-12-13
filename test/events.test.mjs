@@ -23,7 +23,8 @@ function valid(overrides = {}) {
   return {
     kind: 'ci-failed',
     summary: 'build #42 失败：test/auth 3 个用例',
-    ticket: 't-3',
+    session: 'session-3',
+  ticket: 't-3',
     ...overrides,
   };
 }
@@ -39,23 +40,23 @@ test('resolveEventDir：默认在账本同级 events/，stateDir 三种写法都
 });
 
 test('normalizeEvent：必填缺失直接判无效，并说明缺什么', () => {
-  assert.deepEqual(normalizeEvent({ summary: 'x', ticket: 't-1' }).errors, ['kind 必填（事件类型，例如 ci-failed / issue-comment / alert）']);
-  assert.deepEqual(normalizeEvent({ kind: 'ci', ticket: 't-1' }).errors, ['summary 必填（一句话说清发生了什么、要人/指挥者做什么）']);
-  assert.deepEqual(normalizeEvent({ kind: 'ci', summary: 'x' }).errors, ['ticket 与 session 至少写一个（事件要投递给哪个指挥者会话）']);
+  assert.deepEqual(normalizeEvent({ summary: 'x', session: 'session-1' }).errors, ['kind 必填（事件类型，例如 ci-failed / issue-comment / alert）']);
+  assert.deepEqual(normalizeEvent({ kind: 'ci', session: 'session-1' }).errors, ['summary 必填（一句话说清发生了什么、要人/指挥者做什么）']);
+  assert.deepEqual(normalizeEvent({ kind: 'ci', summary: 'x' }).errors, ['session 必填（事件要投递给哪个指挥者会话；3.0.0 起 ticket 不再用于路由）']);
   assert.deepEqual(normalizeEvent(null).errors, ['事件必须是 JSON 对象']);
   assert.deepEqual(normalizeEvent([1, 2]).errors, ['事件必须是 JSON 对象']);
 });
 
 test('normalizeEvent：清洗字段、补缺省 id/createdAt、截断超长字段', () => {
-  const { event, errors } = normalizeEvent(valid({ detail: ' 细节 ', source: ' github-actions ', session: '' }), { now: 1793787000000 });
+  const { event, errors } = normalizeEvent(valid({ detail: ' 细节 ', source: ' github-actions ' }), { now: 1793787000000 });
   assert.deepEqual(errors, []);
   assert.equal(event.version, 1);
   assert.equal(event.kind, 'ci-failed');
   assert.equal(event.summary, 'build #42 失败：test/auth 3 个用例');
   assert.equal(event.detail, '细节');
   assert.equal(event.source, 'github-actions');
-  assert.equal(event.session, '');
   assert.equal(event.ticket, 't-3');
+  assert.equal(event.session, 'session-3');
   assert.match(event.id, /^evt-1793787000000-/u);
   assert.equal(event.createdAt, 1793787000000);
 
@@ -79,7 +80,7 @@ test('renderEventNotice：包含类型/摘要/工单/来源/事件 id 与"这不
     '【指挥者·外部事件】ci-failed',
     'build #42 失败：test/auth 3 个用例',
     'https://ci.example.com/builds/42',
-    '关联工单：t-3',
+    '外部单据：t-3',
     '来源：github-actions',
     `事件 ID：${event.id}`,
     '这是外部系统推送的事件，不是用户消息',

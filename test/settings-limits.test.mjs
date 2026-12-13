@@ -28,13 +28,6 @@ test('1.87.0：设置页声明了三个限额字段', () => {
   }
 });
 
-test('1.87.1：三个字段在 Host Config 里都是 volatile（否则设置页存不进去）', () => {
-  // 直接读 schema 的 meta，别用正则扫源码——`.max(32)` 这类括号会让正则提前截断（踩过一次）。
-  for (const field of ['maxActiveTasks', 'maxTeammates', 'maxFanoutPerLead']) {
-    assert.equal(Config.dict[field]?.meta?.volatile, true, `${field} 必须是 volatile`);
-  }
-});
-
 test('1.87.0：限额区块有中文与英文文案（不能只写一边）', () => {
   for (const key of ['limitsTitle', 'limitsIntro', 'limitMaxActiveTasks', 'limitMaxTeammates', 'limitMaxFanout', 'invalidLimits']) {
     const hits = CLIENT.split(`${key}:`).length - 1;

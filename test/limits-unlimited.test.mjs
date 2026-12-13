@@ -18,27 +18,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { Config, readMaxActiveTasks, readMaxTeammates } from '../lib/config.js';
+import { Config, readMaxTeammates, resolveConfig } from '../lib/config.js';
 import { evaluateBranchLimit } from '../lib/branch-limits.js';
 
-test('1.92.0：三个默认值是 6 / 8 / 4', () => {
-  const config = Config();
-  assert.equal(config.maxActiveTasks.get(), 6);
-  assert.equal(config.maxTeammates.get(), 8);
-  assert.equal(config.maxFanoutPerLead.get(), 4);
-});
-
-test('1.91.0：活跃任务 0–16；两个累计额度 0–64（0 合法、超上限拒绝）', () => {
-  // 活跃任务（并发）保持 0–16；累计创建额度抬到 0–64。
-  assert.equal(Config({ maxActiveTasks: 0 }).maxActiveTasks.get(), 0);
-  assert.equal(Config({ maxActiveTasks: 16 }).maxActiveTasks.get(), 16);
-  assert.throws(() => Config({ maxActiveTasks: 17 }), 'maxActiveTasks 不接受 17');
-  for (const field of ['maxTeammates', 'maxFanoutPerLead']) {
-    assert.equal(Config({ [field]: 0 })[field].get(), 0, `${field} 允许 0`);
-    assert.equal(Config({ [field]: 16 })[field].get(), 16, `${field} 允许 16`);
-    assert.equal(Config({ [field]: 64 })[field].get(), 64, `${field} 允许 64`);
-    assert.throws(() => Config({ [field]: 65 }), `${field} 不接受 65`);
-  }
+test('3.0.0：两个默认值仍是 8 / 4（maxActiveTasks 已随自建任务系统删除）', () => {
+  // 用 resolveConfig 的 options 拿默认值（schemastery 的 dict 上没有稳定形状）
+  const { options } = resolveConfig(undefined);
+  assert.equal(options.maxTeammates, 8);
+  assert.equal(options.maxFanoutPerLead, 4);
+  const shape = Config.dict ?? Config.shape ?? {};
+  assert.equal('maxActiveTasks' in shape, false, 'maxActiveTasks 应已删除');
 });
 
 test('1.87.2：limit = 0 → 门禁放行（0 = 不限，不能回退成默认值）', () => {
@@ -49,15 +38,4 @@ test('1.87.2：limit = 0 → 门禁放行（0 = 不限，不能回退成默认�
 test('1.87.2：limit = 8 时第 9 个被拒（正常上限仍然生效）', () => {
   const decision = evaluateBranchLimit({ kind: 'lead', parentSessionId: 's-1', current: 8, limit: 8 });
   assert.equal(decision.kind, 'deny');
-});
-
-test('1.92.0：负数读成默认值，不会被当成"不限"', () => {
-  assert.equal(readMaxTeammates(-1), 8, '负数回退默认 16，而不是 0（0 = 不限）');
-  assert.equal(readMaxActiveTasks(-1), 6, '负数回退默认 8（schema 默认），不返回 0');
-  assert.notEqual(readMaxActiveTasks(-5), 0, '负数不能被读成"不限"');
-});
-
-test('1.87.2：0 从读取器出来仍是 0（不是默认值）', () => {
-  assert.equal(readMaxTeammates(0), 0);
-  assert.equal(readMaxActiveTasks(0), 0);
 });

@@ -16,7 +16,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { DEFAULT_BLOCKED_TOOLS } from '../lib/guard.js';
-import { readTaskAdvisor } from '../lib/config.js';
 
 test('1.67.0：默认拦截清单覆盖全部 SSH 执行类工具（含新加的 ssh_deps）', () => {
   const blocked = new Set(DEFAULT_BLOCKED_TOOLS);
@@ -32,11 +31,4 @@ test('1.67.0：写文件/本机执行/桌面注入/浏览器改动也在拦截�
   for (const tool of ['write', 'edit', 'pwsh', 'bash']) assert.ok(blocked.has(tool), tool);
   assert.ok(blocked.has('desktop_mouse_click'), 'desktop_mouse_click');
   assert.ok(blocked.has('browser_navigate'), 'browser_navigate');
-});
-
-test('1.67.0：taskAdvisor 默认关闭、且配置读取不会放大成开启', () => {
-  const off = readTaskAdvisor(undefined);
-  assert.equal(off.enabled, false);
-  assert.equal(readTaskAdvisor({ enabled: 'yes' }).enabled, false, '非布尔值不能开启');
-  assert.equal(readTaskAdvisor({ enabled: true }).enabled, true);
 });

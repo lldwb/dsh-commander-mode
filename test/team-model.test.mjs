@@ -118,36 +118,6 @@ test('九条规则各自覆盖用户 2026-11-11 / 2026-11-14 的一条要求（�
 
 // ---------------------------------------------------------------- 7.0.0 派发通道硬规则 ---
 
-test('7.0.0：第 8 条规则钉死「只有一条通道」与「需要小组长 / 失败」的恢复阶梯', () => {
-  // 用户 2026-11-12 硬要求：「不能出现这种另辟蹊径开子智能体的方法，需要把这种
-  // 指挥官->小组长->小组长的手下 这种分发没问题」；口径明确「连 Worker Session 一起禁」。
-  // 并追问过「如果遇到需要小组长怎么办，比如 session-fb21d6a0 这种会话」。
-  const rule = TEAM_MODEL_RULES.find((entry) => entry.id === 'dispatch-channel-hard');
-  assert.ok(rule, '缺少第 8 条 dispatch-channel-hard');
-  for (const phrase of [
-    '只有一条',
-    'subagent',
-    'subagent_fork',
-    'send_message',
-    'workflow',
-    '一次性专家',
-    'Worker Session',
-    '恢复阶梯',
-    '需要小组长',
-    'inactive',
-    '停滞',
-    '接管同一张工单',
-    'blocked',
-    '内部错误',
-    '任何一步都不许换通道',
-    '不要换通道',
-  ]) {
-    assert.ok(rule.detail.includes(phrase), `dispatch-channel-hard 缺：${phrase}`);
-  }
-  // 为什么里要写清现场（两次真实会话都是"另辟蹊径"）。
-  assert.match(rule.why, /session-2cd6ae3c|session-fb21d6a0/u);
-});
-
 // ------------------------------------------------- 7.1.0 团队形状（扇出者负责扇入） ---
 
 test('7.1.0 / 7.3.0：第 9 条规则钉死「一条任务链归一个小组长统筹」', () => {

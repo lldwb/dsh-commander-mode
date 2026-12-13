@@ -112,7 +112,7 @@ test('导出 Config，volatile 字段 = 名册 + 三个限额', () => {
   // （其余加载期配置仍不该 volatile：改了不生效，暴露编辑入口只会误导。）
   const volatileKeys = Object.keys(Config.dict).filter((key) => Config.dict[key].meta?.volatile === true);
   // 顺序 = schema 里的声明顺序（specialists 在文件靠前，其余三个在各自位置）。
-  assert.deepEqual(volatileKeys, ['specialists', 'maxTeammates', 'maxActiveTasks', 'maxFanoutPerLead']);
+  assert.deepEqual(volatileKeys, ['specialists', 'maxTeammates', 'maxFanoutPerLead']);
 });
 
 test('specialist 的 schema 与 SpecialistSchema 同义（字段集一致）', () => {
@@ -190,83 +190,15 @@ test('配置行不注册任何工具（能力泄漏会污染别的模式）', ()
   assert.doesNotThrow(() => apply(ctx, configWith()));
   // 7.0.0：Worker Session 通道下线（用户硬要求「连 Worker Session 一起禁」），
   // 配置行不再提供 commanderWorkers 服务（workerSessions 恒 false）。
-  assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderCompaction', 'commanderLedger']);
+  assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderCompaction']);
   // 9.0.0：账本服务暴露任务登记册 API（旧的 createTicket 已删除）。
-  assert.equal(typeof record.services.commanderLedger.createTask, 'function');
-  assert.equal(typeof record.services.commanderLedger.listTasks, 'function');
   assert.equal(typeof record.services.commanderSettings.options, 'function');
   // CAPABILITY_ROWS 是模式行（specialist preset）用的，配置行不该引用它注册任何东西。
   assert.ok(CAPABILITY_ROWS.length > 0);
-});
-
-test('0.6.0 账本服务：默认载入，文件跟随配置的 stateDir', () => {
-  const { ctx, record } = makeCtx();
-  assert.doesNotThrow(() => apply(ctx, configWith()));
-  const ledger = record.services.commanderLedger;
-  assert.ok(ledger, '默认应提供 commanderLedger');
-  assert.equal(ledger.loaded, true);
-  // 用临时 stateDir，断言"路径跟着配置走"——**不要**断言真实 ~/.dsh 路径：
-  // 那正是 1.1.1 发现的污染（单测写用户真实账本）。
-  assert.equal(ledger.filePath, join(STATE_DIR, 'ledger.json'));
-});
-
-test('0.6.0 ledger:false 时不提供账本服务（降级到 0.5.0）', () => {
-  const { ctx, record } = makeCtx();
-  assert.doesNotThrow(() => apply(ctx, configWith([], { ledger: false })));
-  assert.deepEqual(Object.keys(record.services), ['commanderSettings', 'commanderCompaction']);
-});
-
-test('7.0.1：workerSessions:true 不再提供 commanderWorkers（实现已删除）', () => {
-  // 用户硬要求「不能另辟蹊径开子智能体」、口径明确「连 Worker Session 一起禁」：
-  // 7.0.0 通道下线、7.0.1 把 `lib/worker-sessions.js` 整个删除，所以配置行不会创建
-  // Worker 执行器（`commanderWorkers` 服务不存在）。旧 profile 里写着 true 也只被 schema
-  // 接受、不产生任何行为 —— 这是"实现已删除"的接线级证明。
-  const { ctx, record } = makeCtx();
-  assert.doesNotThrow(() => apply(ctx, configWith([], { workerSessions: true })));
-  assert.equal(record.services.commanderWorkers, undefined, '7.0.1：不应再提供 commanderWorkers 服务');
-  assert.ok(record.services.commanderLedger, '账本仍要提供');
-});
-
-test('1.1.0 eventInbox 开启时提供 commanderEvents，并在账本同级建好 inbox/delivered/rejected', (t) => {
-  const home = mkdtempSync(join(tmpdir(), 'commander-host-events-'));
-  const previousHome = process.env.DSH_HOME;
-  const previousProfile = process.env.DSH_PROFILE;
-  process.env.DSH_HOME = home;
-  process.env.DSH_PROFILE = 'host-test';
-  t.after(() => {
-    if (previousHome === undefined) delete process.env.DSH_HOME;
-    else process.env.DSH_HOME = previousHome;
-    if (previousProfile === undefined) delete process.env.DSH_PROFILE;
-    else process.env.DSH_PROFILE = previousProfile;
-    rmSync(home, { recursive: true, force: true });
-  });
-  const { ctx, record } = makeCtx();
-  // 轮询间隔拉长：本用例只关心服务与目录，扫描由 event-inbox 单测覆盖。
-  // `stateDir: ''` 让账本/事件目录都落到上面临时 DSH_HOME 下（而不是共享 STATE_DIR）。
-  assert.doesNotThrow(() => apply(ctx, configWith([], { eventInbox: true, eventPollMs: 60000, stateDir: '' })));
-  const events = record.services.commanderEvents;
-  assert.ok(events, '默认应提供 commanderEvents 服务');
-  assert.equal(typeof events.scanOnce, 'function');
-  for (const name of ['inbox', 'delivered', 'rejected']) {
-    assert.ok(existsSync(join(home, 'commander', 'events', name)), `缺少事件目录 ${name}`);
-  }
-  // 释放定时器，避免测试进程留下定时器（unref 的，但显式清理更干净）。
-  events.close();
 });
 
 test('1.1.0 eventInbox:false 时不提供 commanderEvents（也不起轮询）', () => {
   const { ctx, record } = makeCtx();
   assert.doesNotThrow(() => apply(ctx, configWith([], { eventInbox: false })));
   assert.equal(record.services.commanderEvents, undefined);
-});
-
-test('7.0.1：Worker spawn 通道不存在（实现已删除）', () => {
-  // 6.0.0 的「缺宿主服务时精确点名」用例随通道下线一起退役：现在不是"缺服务报错"，
-  // 而是**根本没有这个通道** —— `lib/worker-tools.js` / `lib/worker-sessions.js` 已在
-  // 7.0.1 从仓库删除，没有工具、没有服务。旧账本里的历史 `execution` 字段仍能读出
-  // （`lib/ledger.js` 的 `sanitizeExecution` 保留），这是唯一的兼容点。
-  const { ctx, record } = makeCtx();
-  apply(ctx, configWith([], { workerSessions: true }));
-  assert.equal(record.services.commanderWorkers, undefined);
-  assert.ok(record.services.commanderLedger, '账本仍要提供（旧 worker execution 记录要能读）');
 });

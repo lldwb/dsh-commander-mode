@@ -41,7 +41,7 @@ test('发布事件：退出 0、写入 inbox/<id>.json，内容符合契约', as
   const result = await run(
     '--dir', dir,
     '--id', 'evt-test-1',
-    '--ticket', 't-3',
+    '--session', 'session-3',
     '--kind', 'ci-failed',
     '--summary', 'build #42 失败',
     '--detail', 'https://ci/42',
@@ -62,7 +62,7 @@ test('发布事件：退出 0、写入 inbox/<id>.json，内容符合契约', as
   assert.equal(normalized.event.summary, 'build #42 失败');
   assert.equal(normalized.event.detail, 'https://ci/42');
   assert.equal(normalized.event.source, 'github-actions');
-  assert.equal(normalized.event.ticket, 't-3');
+  assert.equal(normalized.event.session, 'session-3');
 });
 
 test('--session 也可作为路由；人类可读输出包含 id 与路径', async (t) => {
@@ -76,9 +76,9 @@ test('--session 也可作为路由；人类可读输出包含 id 与路径', asy
 
 test('--id 幂等：同一 id 重复写入返回 duplicate 且不覆盖', async (t) => {
   const dir = tempDir(t);
-  const first = await run('--dir', dir, '--id', 'evt-same', '--ticket', 't-1', '--kind', 'ci', '--summary', '第一次', '--json');
+  const first = await run('--dir', dir, '--id', 'evt-same', '--session', 'session-1', '--kind', 'ci', '--summary', '第一次', '--json');
   assert.equal(first.code, 0);
-  const second = await run('--dir', dir, '--id', 'evt-same', '--ticket', 't-1', '--kind', 'ci', '--summary', '第二次', '--json');
+  const second = await run('--dir', dir, '--id', 'evt-same', '--session', 'session-1', '--kind', 'ci', '--summary', '第二次', '--json');
   assert.equal(second.code, 0);
   const output = JSON.parse(second.stdout);
   assert.equal(output.duplicate, true);
@@ -92,7 +92,7 @@ test('--list：列出待投递事件；空目录也能正常退出', async (t) =
   assert.equal(empty.code, 0);
   assert.match(empty.stdout, /没有待投递事件/u);
 
-  await run('--dir', dir, '--id', 'evt-list', '--ticket', 't-2', '--kind', 'issue', '--summary', '新评论');
+  await run('--dir', dir, '--id', 'evt-list', '--session', 'session-2', '--kind', 'issue', '--summary', '新评论');
   const listed = await run('--dir', dir, '--list', '--json');
   assert.equal(listed.code, 0);
   const output = JSON.parse(listed.stdout);
@@ -103,13 +103,13 @@ test('--list：列出待投递事件；空目录也能正常退出', async (t) =
 
 test('用法错误：缺 kind/summary、缺路由、未知参数 → 退出 2', async (t) => {
   const dir = tempDir(t);
-  const missingKind = await run('--dir', dir, '--ticket', 't-1', '--summary', 'x');
+  const missingKind = await run('--dir', dir, '--session', 'session-1', '--summary', 'x');
   assert.equal(missingKind.code, 2);
   assert.match(missingKind.stderr, /kind 必填/u);
 
   const missingRoute = await run('--dir', dir, '--kind', 'ci', '--summary', 'x');
   assert.equal(missingRoute.code, 2);
-  assert.match(missingRoute.stderr, /ticket 与 session 至少写一个/u);
+  assert.match(missingRoute.stderr, /session 必填/u);
 
   const unknown = await run('--dir', dir, '--nope', 'x');
   assert.equal(unknown.code, 2);

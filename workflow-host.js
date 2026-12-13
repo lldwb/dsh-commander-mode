@@ -39,7 +39,6 @@ import {
   workspaceOfAgent,
 } from './lib/workflow-service.js';
 import { createAgentToolView } from './lib/agent-tool-view.js';
-import { BOARD_PREFIX, createBoardRoute } from './lib/board-rpc.js';
 import { REPORT_STATUS } from './lib/workflow-contract.js';
 import { findNode } from './lib/workflow-graph.js';
 
@@ -311,29 +310,6 @@ export function createWorkflowHost({
         return;
       }
 
-      // ---- 1.5 看板数据口（浏览器半的 fetch 目标）----
-      //
-      // 用自建 prefix 路由而不是 Remote namespace：第三方插件注册不了 Remote namespace
-      // （能力集是构建时固定的）。路由默认 auth='required'（页面已带 cookie）。
-      try {
-        ctx.inject(['webServer'], (webCtx) => {
-          webCtx.effect(() => {
-            const route = createBoardRoute({ getService: () => service, logger });
-            const dispose = webCtx.webServer.register(route);
-            info('commander-workflow: 看板数据口已挂载（%s）', BOARD_PREFIX);
-            return () => {
-              try {
-                dispose?.();
-              } catch {
-                // 作用域销毁时路由可能已释放。
-              }
-            };
-          }, 'commander-workflow: 看板路由');
-        });
-      } catch (error) {
-        warn('commander-workflow: 看板路由接线失败（看板不可用，工具仍可用）：%v', error);
-      }
-
       // ---- 2. 全局 relay：只处理本服务派发过的会话 ----
       try {
         if (typeof ctx.on === 'function') {
@@ -432,5 +408,4 @@ export const workflowHost = createWorkflowHost();
 export function apply(ctx) {
   return workflowHost.apply(ctx);
 }
-
 

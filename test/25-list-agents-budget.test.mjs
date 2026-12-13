@@ -128,14 +128,6 @@ test('接线：list_agents 的拒绝是**条件式**的，且用的是规模估�
   assert.equal(/本会话建过 325 个/.test(block), false, '拒绝文案不该写死历史会话的 325');
 });
 
-test('接线：后台快照刷新也受预算保护（大树不走全树遍历）', () => {
-  const source = fs.readFileSync(new URL('../agent.js', import.meta.url), 'utf8');
-  assert.match(source, /readDirectChildrenCatalog/, '必须有"只读直属下级"的降级路径');
-  const refresh = source.slice(source.indexOf('const refreshTeamMembers'), source.indexOf('const refreshTeamMembers') + 3000);
-  assert.match(refresh, /estimate\.total > LIST_AGENTS_NODE_BUDGET/, '快照刷新要按同一预算降级');
-  assert.match(refresh, /readDirectChildrenCatalog\(sessionId\)/, '超预算时改用单次 observeSession');
-});
-
 test('默认预算 = 40（与默认上限 8×4 对齐，改任一都要同步）', () => {
   assert.equal(LIST_AGENTS_NODE_BUDGET, 40);
 });

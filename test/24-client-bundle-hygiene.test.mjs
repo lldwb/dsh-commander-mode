@@ -61,19 +61,11 @@ test('client.js 用了 hooks 就必须 require(react)（否则渲染时才抛）
   assert.equal(usesHooks, false, '本插件看板是 props 驱动（槽位 inject），不应直接调 hooks');
 });
 
-test('看板两个槽位必须用同一个 id（否则点左栏不切面板，且不报错）', () => {
-  const source = readRepoFile('client.js');
-  assert.match(source, /id:\s*BOARD_ID/u, 'sidebar.panellist 必须用 BOARD_ID');
-  assert.match(source, /key:\s*BOARD_ID/u, 'main 必须用同一个 BOARD_ID');
-  const idMatch = /const BOARD_ID = '([^']+)';/u.exec(source);
-  assert.ok(idMatch !== null);
-  assert.equal(idMatch[1], 'commander-board');
-});
-
-test('看板不得依赖插件侧猜工作区（必须用面板的 useWorkspaces）', () => {
-  const source = readRepoFile('client.js');
-  assert.match(source, /props\.useWorkspaces/u, '面板必须从槽位标准 props 取工作区');
-  assert.match(source, /actions\.setWorkspace\(workspaceFromSlot\)/u, '面板必须把工作区报给控制器');
+test('3.0.0：客户端不再有「指挥官看板」（左栏入口与中央面板都已删除）', () => {
+  const source = stripComments(readRepoFile('client.js'));
+  assert.equal(source.includes('sidebar.panellist'), false, '左栏看板入口必须已删除');
+  assert.equal(source.includes('commander-board'), false, '看板 id / 数据口前缀必须已删除');
+  assert.equal(source.includes('BOARD_ID'), false, '看板常量必须已删除');
 });
 
 // ------------------------------------------------------------ 清单 BOM ---

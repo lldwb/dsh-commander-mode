@@ -53,7 +53,6 @@ function inboxOf({ home, agents, sessions, ledger = null, options = {}, deps = {
   const built = makeContext({ agents: agents ?? new Map(), sessions });
   const events = new CommanderEventInbox({
     ctx: built.ctx,
-    ledger: ledger ?? { sessionOfTicket: () => null },
     getOptions: () => ({
       stateDir: '',
       eventInbox: true,
@@ -82,67 +81,14 @@ function eventDirOf(home) {
   return resolveEventDir({ env: { DSH_HOME: home, DSH_PROFILE: 'test' } });
 }
 
-test('按 ticket 路由：找到所属会话 → steer 唤醒 → 文件移进 delivered/', async (t) => {
-  const home = tempHome(t);
-  const agent = makeAgent('session-1');
-  const agents = new Map([['session-1', agent]]);
-  const { events } = inboxOf({ home, agents, ledger: { sessionOfTicket: (ticket) => (ticket === 't-3' ? 'session-1' : null) } });
-  writeEvent(home, 'evt-1.json', {
-    kind: 'ci-failed',
-    summary: 'build #42 失败',
-    detail: 'https://ci/42',
-    ticket: 't-3',
-    source: 'github-actions',
-  });
-  assert.equal(events.pendingCount(), 1);
-
-  const result = await events.scanOnce();
-  assert.deepEqual(result, { delivered: 1, rejected: 0, deferred: 0 });
-  assert.equal(agent.record.steers.length, 1);
-  const message = agent.record.steers[0];
-  assert.equal(message.role, 'user');
-  assert.match(message.content[0].text, /【指挥者·外部事件】ci-failed/u);
-  assert.match(message.content[0].text, /build #42 失败/u);
-  assert.match(message.content[0].text, /关联工单：t-3/u);
-  assert.deepEqual(message.source, { kind: 'dsh-commander-mode', form: 'notice', summary: '外部事件：ci-failed' });
-
-  assert.equal(events.pendingCount(), 0);
-  assert.equal(readdirSync(join(eventDirOf(home), 'delivered')).includes('evt-1.json'), true);
-});
-
-test('按 session 路由优先于 ticket；目标会话不可用时事件留在 inbox，恢复后补投', async (t) => {
-  const home = tempHome(t);
-  const agents = new Map();
-  const { events } = inboxOf({ home, agents, ledger: { sessionOfTicket: () => 'session-by-ticket' } });
-  writeEvent(home, 'evt-2.json', {
-    kind: 'alert',
-    summary: '磁盘 90%',
-    session: 'session-explicit',
-    ticket: 't-1',
-  });
-
-  assert.deepEqual(await events.scanOnce(), { delivered: 0, rejected: 0, deferred: 1 });
-  assert.equal(events.pendingCount(), 1, '不可投递时不能丢事件');
-  assert.ok(existsSync(join(eventDirOf(home), 'inbox', 'evt-2.json')));
-
-  // 会话恢复后应投给显式 session，而不是 ticket 反查出来的会话。
-  const explicit = makeAgent('session-explicit');
-  const byTicket = makeAgent('session-by-ticket');
-  agents.set('session-explicit', explicit);
-  agents.set('session-by-ticket', byTicket);
-  assert.deepEqual(await events.scanOnce(), { delivered: 1, rejected: 0, deferred: 0 });
-  assert.equal(explicit.record.steers.length, 1);
-  assert.equal(byTicket.record.steers.length, 0);
-});
-
 test('sessions.resolveAgent 兜底：实时注册表没有时仍能投递', async (t) => {
   const home = tempHome(t);
   const agent = makeAgent('session-9');
   const sessions = {
     resolveAgent: async (id) => (id === 'session-9' ? { agent } : { error: { code: 'session/not-found' } }),
   };
-  const { events } = inboxOf({ home, sessions, ledger: { sessionOfTicket: () => 'session-9' } });
-  writeEvent(home, 'evt-3.json', { kind: 'issue', summary: '新评论', ticket: 't-1' });
+  const { events } = inboxOf({ home, sessions });
+  writeEvent(home, 'evt-3.json', { kind: 'issue', summary: '新评论', session: 'session-9' });
   assert.deepEqual(await events.scanOnce(), { delivered: 1, rejected: 0, deferred: 0 });
   assert.equal(agent.record.steers.length, 1);
 });
@@ -153,10 +99,9 @@ test('坏 JSON / 缺必填：进 rejected/，不投递、不无限重试', async
   const { events } = inboxOf({
     home,
     agents: new Map([['session-1', agent]]),
-    ledger: { sessionOfTicket: () => 'session-1' },
   });
   writeEvent(home, 'broken.json', '{ not json');
-  writeEvent(home, 'missing-summary.json', { kind: 'ci', ticket: 't-1' });
+  writeEvent(home, 'missing-summary.json', { kind: 'ci', session: 'session-1' });
   const result = await events.scanOnce();
   assert.deepEqual(result, { delivered: 0, rejected: 2, deferred: 0 });
   assert.equal(agent.record.steers.length, 0);
@@ -171,7 +116,6 @@ test('同 id 只投一次（归档失败也不重复投递）', async (t) => {
   const { events } = inboxOf({
     home,
     agents: new Map([['session-1', agent]]),
-    ledger: { sessionOfTicket: () => 'session-1' },
     deps: {
       // 模拟归档永远失败：文件留在 inbox，但 deliveredIds 应阻止第二次 steer。
       rename: () => {
@@ -179,7 +123,7 @@ test('同 id 只投一次（归档失败也不重复投递）', async (t) => {
       },
     },
   });
-  writeEvent(home, 'evt-dup.json', { id: 'evt-dup', kind: 'ci', summary: 'x', ticket: 't-1' });
+  writeEvent(home, 'evt-dup.json', { id: 'evt-dup', kind: 'ci', summary: 'x', session: 'session-1' });
   assert.deepEqual(await events.scanOnce(), { delivered: 1, rejected: 0, deferred: 0 });
   // 第二次扫描：文件还在 inbox（归档失败），但 id 已投递 → 只归档、不再 steer。
   await events.scanOnce();
@@ -228,7 +172,7 @@ test('install：默认 15 秒轮询、可配间隔、释放后清定时器；关
 
 test('readInbox：只读列出条目（含解析错误），不改动文件', (t) => {
   const home = tempHome(t);
-  writeEvent(home, 'evt-a.json', { kind: 'ci', summary: 'A', ticket: 't-1' });
+  writeEvent(home, 'evt-a.json', { kind: 'ci', summary: 'A', session: 'session-1' });
   writeEvent(home, 'evt-b.json', 'not json');
   const { dir, entries } = readInbox(eventDirOf(home));
   assert.equal(dir, eventDirOf(home));
@@ -257,11 +201,11 @@ test('prune：归档目录只保留最近 200 条', async (t) => {
 test('inbox 文件内容就是投递正文的来源（路径无关）', async (t) => {
   const home = tempHome(t);
   const agent = makeAgent('session-1');
-  const file = writeEvent(home, 'evt-x.json', { kind: 'ci', summary: 'X', ticket: 't-1' });
+  const file = writeEvent(home, 'evt-x.json', { kind: 'ci', summary: 'X', session: 'session-1' });
   const stored = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(stored.kind, 'ci');
   assert.equal(stored.summary, 'X');
-  const { events } = inboxOf({ home, agents: new Map([['session-1', agent]]), ledger: { sessionOfTicket: () => 'session-1' } });
+  const { events } = inboxOf({ home, agents: new Map([['session-1', agent]]) });
   await events.scanOnce();
   assert.match(agent.record.steers[0].content[0].text, /X/u);
 });

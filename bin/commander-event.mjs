@@ -8,13 +8,13 @@
  *
  * ```powershell
  * node <插件目录>\bin\commander-event.mjs --profile desktop `
- *   --ticket t-3 --kind ci-failed --summary "build #42 失败：test/auth 3 个用例" `
+ *   --session session-abc --kind ci-failed --summary "build #42 失败：test/auth 3 个用例" `
  *   --detail "https://ci.example.com/builds/42" --source github-actions
  * ```
  *
  * 退出码：
  * - 0：已写入（`--id` 重复时也算成功，输出 `duplicate: true`）或 `--list` 成功；
- * - 2：用法错误（缺 kind/summary，或既没 ticket 也没 session）；
+ * - 2：用法错误（缺 kind/summary/session）；
  * - 1：写文件失败（目录不可写等）。
  *
  * @module dsh-commander-mode/bin/commander-event
@@ -25,12 +25,12 @@ import { dirname, join } from 'node:path';
 
 import { EVENT_INBOX_DIR, eventFileName, normalizeEvent, resolveEventDir } from '../lib/events.js';
 import { readInbox } from '../lib/event-inbox.js';
-import { resolveLedgerFile } from '../lib/ledger.js';
+import { resolveStateDir } from '../lib/state-dir.js';
 
 /** 解析命令行。支持 `--key value` 与 `--key=value`。 */
 function parseArgs(argv) {
   const options = { json: false, list: false, help: false };
-  const keys = new Set(['kind', 'summary', 'detail', 'source', 'ticket', 'session', 'id', 'profile', 'ledger', 'dir']);
+  const keys = new Set(['kind', 'summary', 'detail', 'source', 'ticket', 'session', 'id', 'profile', 'dir']);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--json') options.json = true;
@@ -61,29 +61,27 @@ function parseArgs(argv) {
 /** 帮助文本。 */
 function helpText() {
   return [
-    '用法：node bin/commander-event.mjs --kind <类型> --summary <一句话> (--ticket <t-N> | --session <id>)',
+    '用法：node bin/commander-event.mjs --kind <类型> --summary <一句话> --session <id>',
     '                                   [--detail <长文本>] [--source <来源>] [--id <事件 id>]',
-    '                                   [--profile <p>] [--ledger <账本文件>] [--dir <事件目录>]',
+    '                                   [--profile <p>] [--dir <事件目录>]',
     '                                   [--json] [--list]',
     '',
     '退出码：0 已写入/列出 / 2 用法错误 / 1 写盘失败',
-    '默认事件目录：<账本所在目录>/events（空 stateDir 时 = <DSH_HOME>/commander/events）。',
+    '默认事件目录：<DSH_HOME>/commander/events（可写在 profile 的 stateDir 下，用 --dir 覆盖）。',
   ].join('\n');
 }
 
 /** 事件目录解析。 */
 function eventDirOf(options) {
   if (typeof options.dir === 'string' && options.dir.trim() !== '') return options.dir.trim();
-  const ledgerFile = typeof options.ledger === 'string' && options.ledger.trim() !== ''
-    ? options.ledger.trim()
-    : resolveLedgerFile({
-      stateDir: '',
-      env: {
-        ...process.env,
-        ...(options.profile === undefined ? {} : { DSH_PROFILE: options.profile }),
-      },
-    });
-  return join(dirname(ledgerFile), 'events');
+  // 3.0.0：自建账本已删除，事件目录 = <状态目录>/events（stateDir 为空时落在
+  // <DSH_HOME>/commander/events，与 2.x 的落点一致，排队中的事件不会丢）。
+  return join(resolveStateDir({
+    env: {
+      ...process.env,
+      ...(options.profile === undefined ? {} : { DSH_PROFILE: options.profile }),
+    },
+  }), 'events');
 }
 
 /** `--list`：列出待投递事件。 */
@@ -101,7 +99,7 @@ function list(options, dir) {
   for (const entry of entries) {
     if (entry.event === null) lines.push(`- ${entry.name} [无法解析] ${entry.errors.join('；')}`);
     else {
-      lines.push(`- ${entry.event.id} [${entry.event.kind}] ${entry.event.summary}${entry.event.ticket === '' ? '' : `（工单 ${entry.event.ticket}）`}`);
+      lines.push(`- ${entry.event.id} [${entry.event.kind}] ${entry.event.summary}${entry.event.ticket === '' ? '' : `（外部单据 ${entry.event.ticket}）`}`);
     }
   }
   process.stdout.write(`${lines.join('\n')}\n`);
