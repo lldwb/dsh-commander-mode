@@ -27,12 +27,17 @@ import { COMMANDER_PROTOCOL, renderCommanderSection, renderModeOpening } from '.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const README = fs.readFileSync(path.join(HERE, '..', 'README.md'), 'utf8');
 
-/** 本插件真实注册的指挥者工具名（agent.js 的 buildTicketTools + ticketReportTool）。 */
+/**
+ * 本插件真实注册的工具名（3.0.0）。
+ *
+ * 3.0.0 删掉了自建工单通道（四个 commander_ticket_*），剩下的只有：
+ * - `commander_workflow`（agent.js，只给指挥者本人）；
+ * - `commander_node_report`（workflow-host.js，只给正在跑工作流节点的会话）；
+ * - `subagent_<id>`（specialists.js，每个配置的专家一个；README 里写成占位形式）。
+ */
 const REGISTERED_TOOLS = Object.freeze([
-  'commander_ticket_create',
-  'commander_ticket_update',
-  'commander_ticket_report',
-  'commander_tickets',
+  'commander_workflow',
+  'commander_node_report',
 ]);
 
 /**
@@ -83,4 +88,6 @@ test('1.97.2 能力一致性：README 工具表覆盖全部已注册工具', () 
   for (const name of REGISTERED_TOOLS) {
     assert.ok(README.includes(name), `README 缺工具说明：${name}`);
   }
+  // 名册生成的专家工具是 `subagent_<id>` 的占位写法，README 里出现该前缀即可。
+  assert.ok(README.includes('subagent_<id>'), 'README 应说明 subagent_<id> 这一族工具');
 });

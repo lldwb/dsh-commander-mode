@@ -136,29 +136,14 @@ Claude Code 的场景请在**标准模式**里直接用官方的 Claude Code 子
 **完成语义**：任务的完成以时间线叶子 `done` + 可回查证据为准；子树里还有运行中的下级时，
 由你核对后再说完成，不要凭记忆报状态。
 
-## 从 2.x 升级到 3.0
+### 旧版本留下的东西
 
-这是一次不向后兼容的改动，用户需要知道：
-
-- **移除**：`commander_ticket_create` / `commander_ticket_update` / `commander_ticket_report` /
-  `commander_tickets` 四个工具，任务登记册与账本服务，监督器，派发 / 计划授权门禁，
-  客户端「指挥官看板」，以及工单写作用域与证据门禁；配套的 `commander-status` /
-  `commander-migrate` 两个 CLI 一并删除。
-- **替代**：计划与进度用 `timeline_*`（时间线插件），协作与派活用 `team_task_*`（智能体团队），
-  状态用原生 Session Panel（子代理 / 共享任务 / 后台任务）看。
-- 旧账本文件（`<DSH_HOME>/commander/<profile>.json` 及其 `.bak-*`）**不再读取**，可留可删；
-  分支额度账本 `branch-ledger.json` 保留、路径不变，已累计的分支额度不会丢。
-- **配置键删除**：`supervisor`（整块，含 `todoProjection` / `requireEvidence` / `resumeBrief` /
-  `taskStaleMs` / `leadSilentMs` / `heartbeatMs` / `attentionDigestMs` / `intervalMs`）、
-  `taskAdvisor`、`autoMigrate`、`maxTasks`、`maxActiveTasks`、`sameAreaParallel`、`ledger`、
-  `requireMandate`、`requireTicket`、`teamTaskProjection`、`requireTeamTask`、
-  `requireTeamTaskMarker`。如果 profile patch 里显式写过这些键，启动会报
-  「未知配置键 …」警告——**从 patch 删掉那几行**即可消失。
-- 原先按 `commander_ticket_*` 写的自定义提示词 / 外部脚本需要改到时间线与团队任务板；
-  本包内的技能与协议已改好。外部事件脚本改用 `--session` 路由（`ticket` 字段不再解析会话）。
-- 左栏「指挥官看板」图标消失是**预期行为**（不是坏了）；子代理 / 共享任务 / 后台任务看
-  原生 Session Panel。
-- **重启 DSH 后生效**（Host 半改动）。
+- 旧的工单账本（`<DSH_HOME>/commander/<profile>.json` 及其 `.bak-*`）**不再读取**，可留可删；
+  分支额度账本 `branch-ledger.json` 保留、路径不变，已累计的额度不会丢。
+- profile patch 里如果还写着已删除的配置键，启动会提示「未知配置键 …」——从 patch 删掉那几行即可。
+- 外部事件脚本改用 `--session` 路由（事件里的 `ticket` 字段只是外部单据号）。
+- 改动的是 Host 半：**重启 DSH 后生效**。
+- 具体删了什么、替代是什么，见 `CHANGELOG.md` 的 3.0.0 条目。
 
 ## 三层指挥链：指挥官 → 小组长 → 子智能体
 
