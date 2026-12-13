@@ -99,7 +99,7 @@ test('行名与设置命名空间一致（commander-mode）', () => {
   assert.equal(name, 'commander-mode');
 });
 
-test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文预算', () => {
+test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文预算 + 重启自动恢复', () => {
   assert.ok(Config, 'index.js 必须导出 Config');
   assert.equal(Config.dict.specialists.meta.volatile, true);
   // volatile 字段解析后是引用（有 .get()），不是普通数组。
@@ -114,7 +114,11 @@ test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文�
   // 顺序 = schema 里的声明顺序（specialists 在文件靠前，其余在各自位置）。
   // 3.1.0：`runtimeContextBudget` 是 volatile（设置页可调、每轮读取），
   // `delegateMaxOutputTokens` **不是**（它决定 preset 组合，改完要重启）。
-  assert.deepEqual(volatileKeys, ['specialists', 'maxTeammates', 'maxFanoutPerLead', 'runtimeContextBudget']);
+  // 3.2.0：`autoResumeOnRestart` 也是运行期读取（每回合看开关），放设置页让用户能关掉
+  // 「重启后自动唤醒」——它是行为开关，不是加载期组合。
+  assert.deepEqual(volatileKeys, [
+    'specialists', 'maxTeammates', 'maxFanoutPerLead', 'runtimeContextBudget', 'autoResumeOnRestart',
+  ]);
 });
 
 test('specialist 的 schema 与 SpecialistSchema 同义（字段集一致）', () => {

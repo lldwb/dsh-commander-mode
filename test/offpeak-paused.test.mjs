@@ -39,8 +39,7 @@ test('lastTurnEndReason：取最后一个 turn/end 的 reason', () => {
 
 test('renderOffpeakPausedNotice：列出被暂停的下级，并明确「不是失败/别重派/会自动恢复」', () => {
   const text = renderOffpeakPausedNotice({
-    paused: [{ id: 'c1', name: 'disk-scan-lead' }],
-    resumeToolPresent: true
+    paused: [{ id: 'c1', name: 'disk-scan-lead' }]
   });
   assert.ok(text.startsWith(OFFPEAK_PAUSED_TITLE));
   assert.ok(text.includes('disk-scan-lead'));
@@ -48,7 +47,8 @@ test('renderOffpeakPausedNotice：列出被暂停的下级，并明确「不是�
   assert.ok(text.includes('不是失败'));
   assert.ok(text.includes('不要重新派一批'));
   assert.ok(text.includes('会自动续跑'));
-  assert.ok(text.includes('session_resume_subagents'), '有工具时要给出立刻推进的通道');
+  assert.ok(text.includes('send_message'), '要立刻推进时给的是 send_message（冷恢复/排队）');
+  assert.equal(text.includes('session_resume_subagents'), false, '被门禁禁用的工具不能再出现在文案里');
 });
 
 test('renderOffpeakPausedNotice：没有这类下级时返回空串（不占 token）', () => {
@@ -57,18 +57,15 @@ test('renderOffpeakPausedNotice：没有这类下级时返回空串（不占 tok
   assert.equal(renderOffpeakPausedNotice({ paused: [{ id: '' }] }), '');
 });
 
-test('renderOffpeakPausedNotice：没有 session_resume_subagents 时改为「等它自己恢复」', () => {
-  const text = renderOffpeakPausedNotice({
-    paused: [{ id: 'c1', name: 'lead' }],
-    resumeToolPresent: false
-  });
-  assert.ok(text.includes('没有 `session_resume_subagents`'));
-  assert.ok(text.includes('等它们自动恢复'));
+test('renderOffpeakPausedNotice：恢复通道只有 send_message（不依赖某一个可选工具）', () => {
+  const text = renderOffpeakPausedNotice({ paused: [{ id: 'c1', name: 'lead' }] });
+  assert.ok(text.includes('send_message'));
+  assert.ok(text.includes('自动续跑') || text.includes('自己续跑') || text.includes('恢复后接着做'));
 });
 
 test('renderOffpeakPausedNotice：超过 8 个只列前 8 个并给出剩余数量', () => {
   const paused = Array.from({ length: 10 }, (_, index) => ({ id: `c${index}`, name: `lead-${index}` }));
-  const text = renderOffpeakPausedNotice({ paused, resumeToolPresent: true });
+  const text = renderOffpeakPausedNotice({ paused });
   assert.ok(text.includes('lead-7'));
   assert.equal(text.includes('lead-8'), false);
   assert.ok(text.includes('还有 2 个'));

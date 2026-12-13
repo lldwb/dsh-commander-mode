@@ -8,7 +8,7 @@
  *
  * 1. 结果长度 **≤ 预算**（含末尾那行）；
  * 2. 被压缩后**计数还在**（"N 个下级"这类数字是决策依据，不能跟着明细一起消失）；
- * 3. 被压缩后**下一步还在**（`session_resume_subagents` / `send_message` / `list_agents`）；
+ * 3. 被压缩后**下一步还在**（`send_message` / `list_agents`）；
  * 4. 发生过压缩就必须有末尾那行（可归因：事后从日志能看出这次被压过）。
  *
  * 反证：把 `applyContextBudget` 的调用去掉（`agent.js` 直接返回拼接文本），
@@ -103,8 +103,8 @@ test('三态②：略超预算 → 只压最低优先级那段，计数与下一
 });
 
 test('三态③：远超预算 → 逐级压缩到能塞下，末尾行与预算不变式都成立', () => {
-  const resumeInput = { offline: offlineChildren(8), online: [], resumeToolPresent: true };
-  const pausedInput = { paused: offlineChildren(8).map((row) => ({ ...row })), resumeToolPresent: true };
+  const resumeInput = { offline: offlineChildren(8), online: [] };
+  const pausedInput = { paused: offlineChildren(8).map((row) => ({ ...row })) };
   const sections = [
     quotaSection(),
     {
@@ -131,12 +131,12 @@ test('三态③：远超预算 → 逐级压缩到能塞下，末尾行与预算
   // 计数不丢：8 个离线下级 / 8 个谷峰暂停。
   assert.ok(result.text.includes('8 个下级'), '重启段的计数仍在');
   // 下一步不丢（两段的恢复通道名）。
-  assert.ok(result.text.includes('session_resume_subagents') || result.text.includes('list_agents'));
+  assert.ok(result.text.includes('send_message') || result.text.includes('list_agents'));
   assert.ok(result.text.includes(BUDGET_FOOTER_PREFIX));
 });
 
 test('0 = 不限：不裁剪、不加末尾行（用户显式放开的形态）', () => {
-  const resumeInput = { offline: offlineChildren(8), online: [], resumeToolPresent: true };
+  const resumeInput = { offline: offlineChildren(8), online: [] };
   const section = {
     key: 'reboot-resume',
     text: renderRebootResumeNotice(resumeInput),
@@ -156,15 +156,15 @@ test('预算极小时也不越界（不变式优先于"留全末尾行"）', () 
 });
 
 test('摘要渲染器与完整版同源：标题、计数、工具名都不许漂移', () => {
-  const resumeInput = { offline: offlineChildren(5), online: [], resumeToolPresent: true };
+  const resumeInput = { offline: offlineChildren(5), online: [] };
   const full = renderRebootResumeNotice(resumeInput);
   const summary = renderRebootResumeSummary(resumeInput);
   assert.ok(full.includes(REBOOT_RESUME_TITLE) && summary.includes(REBOOT_RESUME_TITLE), '重启段标题同源');
   assert.ok(full.includes('5 个下级会话离线') && summary.includes('5 个下级会话离线'), '重启段计数同源');
-  assert.ok(full.includes('session_resume_subagents') && summary.includes('session_resume_subagents'), '重启段工具名同源');
+  assert.ok(full.includes('send_message') && summary.includes('send_message'), '重启段恢复通道同源');
   assert.ok(summary.length < full.length, '摘要必须真的更短');
 
-  const pausedInput = { paused: offlineChildren(4), resumeToolPresent: true };
+  const pausedInput = { paused: offlineChildren(4) };
   const fullPaused = renderOffpeakPausedNotice(pausedInput);
   const summaryPaused = renderOffpeakPausedSummary(pausedInput);
   assert.ok(fullPaused.includes(OFFPEAK_PAUSED_TITLE) && summaryPaused.includes(OFFPEAK_PAUSED_TITLE));

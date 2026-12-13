@@ -110,6 +110,8 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     assert.ok(!keep.has(tool), `${tool} 不应保留（执行类/与指挥无关）`);
   }
   assert.equal(new Set(COMMANDER_KEEP_TOOLS).size, COMMANDER_KEEP_TOOLS.length, '保留清单不得重复');
+  // 3.2.0：会话恢复工具被 `tools/pre-execute` 硬拒绝，留在工具表里只会让模型多吃一次拒绝。
+  assert.ok(!keep.has('session_resume_subagents'), '被禁用的恢复工具不应留在指挥者工具表');
 });
 
 test('1.93.0：computeHiddenTools 的合并语义（基础保留 + 追加保留 + 强制隐藏）', () => {

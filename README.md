@@ -192,23 +192,31 @@ Claude Code 的场景请在**标准模式**里直接用官方的 Claude Code 子
 这条由协议与独立核对小组长保证；**没有确定性结算门禁**——报完成前先读一次子树与产物，
 再写时间线。
 
-### 重启后续做
+### 重启后续做（首回合自动唤醒 + 冷恢复）
 
 宿主重启/崩溃时正在跑的小组长与子智能体被 `dispose`——**会话还在磁盘、Agent 没了**。
 指挥官下次被唤醒时如果看到"空团队"，很自然会再建一批：同一份活做两遍。
 
-所以每轮运行时上下文里，若本会话有**离线但仍在册的可续做下级**
-（`subagents.listDescendants()` 里 `kind=child`、`depth=1`，用 `agents.get()` 判在线），
-插件就列出名单 + 会话 id，并给出处置顺序：
+**首回合自动唤醒。** 宿主重启后，指挥者的第一次回合会触发一次确定性恢复：插件读一次
+**直属下级目录**（`subagentCatalog` 投影，不遍历整棵树），对**离线且可续做**的直属下级调用
+`subagents.sendMessage`——这正是运行时的冷恢复通道，冷目标会回来接着上一轮做，
+**不新建会话、不占累计额度**。按 `subagents.capacityOf()` 的剩余并行名额截断；一次唤醒不完的
+留给模型用 `send_message` 补。每个进程每个会话只做一次；开关是 `autoResumeOnRestart`（默认开）。
 
-1. `session_resume_subagents`（先 `dryRun: true` 看清单）→ **只 resume 没做完的**；
-2. 没有可复用的才新建；
-3. 新建时写清「上一棒是谁、做到哪、产物在哪」。
+唤醒正文是中性续做消息：没做完就接着做、做完就回报 `STATUS: ready` 并停下，不是重派新活。
 
-**离线 ≠ 被中断**：正常做完的子代理也会离线，所以插件**只报事实**（"你有 N 个离线下级"），
-不替模型断定谁被中断——已完成并按时间线结算的不需要 resume。没有离线下级时**一个字都不输出**；
-部署里没有 `session_resume_subagents` 时提示换成"不要另开一批做同一件事，先问用户"，
-并且不点名一个不存在的工具。
+**每轮清单。** 每轮运行时上下文仍列出**尚未唤醒**的离线下级（名字 + 会话 id），并给出处置顺序：
+
+1. 用 `send_message` 给离线下级发一条——冷目标会被**冷恢复**；
+2. 只唤醒任务确实没做完的（看团队任务板 / 时间线 / 产物）；
+3. 确认没有可复用的（或冷恢复失败）才新建；
+4. 新建时写清「上一棒是谁、做到哪、产物在哪」。
+
+**离线 ≠ 完成任务**：正常做完的子代理也会离线；是否完成只能看任务板 / 时间线 / 产物，
+不能拿"离线"当完成证据。没有离线下级时**一个字都不输出**。
+
+> 本模式**禁用** `session_resume_subagents`（它会遍历整棵子树，大会话实测 p50 530 秒），
+> 由 `tools/pre-execute` 硬拒绝；恢复一律走 `send_message` 冷恢复。
 
 ### 谷峰暂停后续做
 
@@ -221,10 +229,10 @@ Claude Code 的场景请在**标准模式**里直接用官方的 Claude Code 子
 是 `offpeak-pause`；判定结果按会话缓存 60 秒），插件渲染一段：
 
 - 列出被暂停的下级（名字 + 会话 id，最多 8 个）；
-- 明确三条处置口径：**不要重新派一批替代**、**不要当失败追责/报错**、**需要立刻推进才
-  `session_resume_subagents`，否则等它们自己恢复**。
+- 明确三条处置口径：**不要重新派一批替代**、**不要当失败追责/报错**、**需要立刻推进就用
+  `send_message` 发一条（会排队），否则等它们自己恢复**。
 
-没有这类下级时一个字都不输出；部署里没有 `session_resume_subagents` 时提示改为「等它们自己恢复」。
+没有这类下级时一个字都不输出。
 
 ### 上下文预算（每轮注入 ≤ `runtimeContextBudget` 字符）
 
@@ -237,8 +245,8 @@ Claude Code 的场景请在**标准模式**里直接用官方的 Claude Code 子
 
 - 超预算时按**优先级**把整段换成它自己的**摘要**（不是把句子砍一半）：优先级从低到高是
   「谷峰暂停」→「重启后续做」→「额度已满」；
-- 摘要保留该段的**标题、计数与下一步**（例如「8 个下级会话离线但仍在册 …… 先
-  `session_resume_subagents`（`dryRun: true`）」）；
+- 摘要保留该段的**标题、计数与下一步**（例如「8 个下级会话离线但仍在册 …… 用
+  `send_message` 冷恢复没做完的」）；
 - 发生过压缩就在末尾固定附一行
   「`上下文预算：已压缩 N 项；明细用 timeline_read / list_agents / session_read 查。`」，
   让模型知道这里不是全部信息，也让事后从会话日志一眼看出这一轮被压过。
@@ -805,7 +813,8 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 ## 配置
 
 配置挂在**顶层行 `commander-mode`**（`dsh-commander-mode`）上，`cordis.patch.yml` 里已写好
-默认值。`specialists`、`maxTeammates`、`maxFanoutPerLead` 是 volatile：设置页保存后 Loader
+默认值。`specialists`、`maxTeammates`、`maxFanoutPerLead`、`runtimeContextBudget`、
+`autoResumeOnRestart` 是 volatile：设置页保存后 Loader
 热更新运行中的引用（不重载行）；`specialists` 的变化通过 `commanderSettings` 服务广播，
 模式行据此重建专家 preset 与工具。其余字段是加载期配置，改它们要改 profile patch 并重载。
 
@@ -819,6 +828,7 @@ preset 子行是运行时挂载的 Cordis fiber，**不在 Loader 的 entry 树�
 | `maxTeammates` | `16`（**volatile**，0–64，0 = 不限） | 一位指挥者**本会话累计创建**的小组长额度上限（硬门禁；下级结束不归还；跨重启保留） |
 | `maxFanoutPerLead` | `6`（**volatile**，0 = 不限） | 一位小组长最多**同时存在**几个子智能体（硬门禁；同样按累计创建计、跨重启） |
 | `runtimeContextBudget` | `1500`（**volatile**，0–20000，0 = 不限） | 每轮注入的运行时上下文字符硬上限：超预算时把次要段落换成摘要并附一行「上下文预算：已压缩 N 项」，明细留给 `timeline_read` / `list_agents` / `session_read` |
+| `autoResumeOnRestart` | `true`（**volatile**） | 宿主重启后**首回合自动冷恢复**离线的直属下级（一次 `subagentCatalog` 读取，不遍历子树；按 `capacityOf()` 剩余名额截断；每进程每会话一次）。关掉退回"只提示、由模型决定" |
 | `delegateMaxOutputTokens` | `0`（加载期，0 = 不设） | >0 时写进 delegation 两行的 `agentOptions.maxTokens`（子代理**每次响应**的输出上限）。这是唯一能压「完成通知里带子代理答复原文」的官方杠杆，但会截断子代理所有长输出——默认关 |
 | `relaxListAgents` | `true` | 慢遍历工具 `list_agents` 的放行阀：估算后代数 ≤ 40 时放行，超预算仍拒绝并附缓存快照；`false` 退回一律硬拦（运维逃生阀，不上设置页） |
 | `countQuotaOnAllow` | `true` | 分支额度"放行即记账"（落盘、单调合并；工具失败返还），不依赖 `agent/created` 时刻 |
@@ -864,7 +874,7 @@ profile 层覆盖时注意：按 id 定向的 patch 会**整块替换** `config`
   "至少一次"投递，重启后同一事件 id 仍可能被投递第二次，事件正文应幂等；不做鉴权，
   能写事件目录就等于能指挥；投递需要 dsh 进程在跑。
 - **一次性专家的异步完成通知依赖调用者 agent 仍存活。** 会话关闭后再结算，通知投递失败只记
-  warning，通知丢失；靠「重启后续做」提示 + `session_resume_subagents` 人工续做。
+  warning，通知丢失；靠「重启后续做」提示、首回合自动唤醒与 `send_message` 冷恢复补上。
 - **`maxAsyncTasks` 只限制一次性专家。** Team 通道不受它约束；真实并行上限是宿主
   `subagent.maxActiveSubagents`；`maxTeammates` / `maxFanoutPerLead` 是另一套**累计创建额度**
   硬门禁（下级结束不归还、跨重启保留）。
@@ -952,6 +962,7 @@ node bin/commander-event.mjs --list   # 外部事件队列自检
 | `lib/degeneration-guard.js` | 退化输出看门狗（生成中途掐断 + 熔断） |
 | `lib/wake-chain.js` | 冷唤醒三级降级（`steer` / 通知 / 冷恢复）与完成通知处理 |
 | `lib/reboot-resume.js` | 重启后续做的离线可续做下级提示 |
+| `lib/restart-recovery.js` | 重启后首回合**自动冷恢复**离线下级：名额截断、进程内一次、失败不抛 |
 | `lib/event-inbox.js` / `lib/events.js` | 外部事件文件队列与投递 |
 | `lib/in-flight-advisory.js` | 有在飞下级时的收尾提醒 |
 | `lib/offpeak-paused.js` | 被谷峰暂停的下级提示 |

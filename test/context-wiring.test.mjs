@@ -125,7 +125,8 @@ test('3.1.0：有离线下级时，上下文真的注入「重启后续做」并
   assert.equal(record.warnings.filter((line) => line.includes('渲染运行时上下文失败')).length, 0);
   assert.ok(text.includes('重启后续做'), `应注入离线可续做提示，实际：${text.slice(0, 200)}`);
   assert.ok(text.includes('2 个下级会话离线'), '必须带计数');
-  assert.ok(text.includes('session_resume_subagents'), '必须给下一步（恢复工具）');
+  assert.ok(text.includes('send_message'), '必须给下一步（冷恢复通道）');
+  assert.equal(text.includes('session_resume_subagents'), false, '不能提示被门禁禁用的工具');
   // 预算不变式：默认 1500 字符，且没有触发压缩时不该有末尾行。
   assert.ok(text.length <= 1_500, `运行时上下文 ${text.length} 字符，超预算`);
 });

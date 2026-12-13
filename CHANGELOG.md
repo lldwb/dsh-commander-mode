@@ -1,3 +1,66 @@
+## 3.2.0 — 2026-12-13
+
+**功能改造**：宿主重启后**首回合自动唤醒**离线下级；同时修掉三处「提示与能力不符」和
+一处 3.0.0 起潜伏的接线断裂（`restrictExecutorToolsFor` 定义被删、调用点还在）。
+
+### 1. 现场（用户截图 + 会话取证）
+
+`session-226682a2`：宿主 17:20 重启后，指挥者的运行时上下文每一轮都列着 10–13 个
+「离线但仍在册」的下级，但它 25 分钟里只唤醒了 3 个，把其余当成「已完成，不用恢复」，
+并行度停在 3/16；用户当场问「我什么只安排了 3 个小组长？」。
+
+取证出三个独立缺陷：
+
+1. 提示让模型调 `session_resume_subagents`，而同一插件在 `tools/pre-execute` 里**硬拒绝**
+   它（遍历子树，实测 p50 530 秒 / 最长 1279 秒）；模型照做只会吃一次拒绝；
+2. 提示最后一句「已经**完成**并结算过的子代理也会离线——它们不需要 resume」被模型当成
+   「离线 = 完成」的证据；
+3. `restrictExecutorToolsFor` 的**定义**在 3.0.0 被删，但 3 处调用点留着：每次
+   `turn/start` 的 `session/event` 监听器第一行就 `ReferenceError`，被 try/catch 吞成
+   debug，**监听器后半段（工具表屏蔽 / 用户唤醒记录 / 自动恢复）一次都没执行过**。
+
+### 2. 首回合自动冷恢复（`autoResumeOnRestart`，默认开）
+
+- 指挥者进程内**第一次回合**读一次直属下级目录（`subagentCatalog` 投影，不遍历整棵树），
+  对离线且可续做的直属下级调用 `subagents.sendMessage`（运行时的冷恢复通道，不新建会话、
+  不占累计额度）；
+- 按 `subagents.capacityOf()` 的剩余并行名额截断；唤醒不完的留在清单里，由模型
+  `send_message` 补；
+- 每个进程每个会话只做一次（标记放 `globalThis`：HMR 不重复，真正重启会重置）；
+- 唤醒正文是中性续做消息：没做完接着做、做完回报 `STATUS: ready` 停下，不是重派新活；
+- 失败不抛：已唤醒 / 等名额 / 失败三类结果都写进运行时上下文。
+
+### 3. 提示与能力对齐（`lib/reboot-resume.js` / `lib/protocol.js` / `lib/offpeak-paused.js`）
+
+- 重启 / 谷峰 / 额度三处文案统一改走 `send_message` 冷恢复，删除对
+  `session_resume_subagents` 的推荐（`agent.js` 的 pre-execute 拒因里保留说明，因为它是
+  被该门禁触发时的解释）；
+- 运行时上下文明确「离线只说明 Agent 不在了，不代表任务完成；是否完成看任务板 / 时间线 /
+  产物」；
+- 指挥者工具表保留清单移除 `session_resume_subagents`（留着只会让模型多试一次、吃一次拒绝）。
+
+### 4. 恢复 3.0.0 删掉的工具表屏蔽接线
+
+按 1.99.x 语义恢复 `restrictExecutorToolsFor`（只对指挥者本人；小组长 / 子智能体保留执行
+能力），接回 `apply` 开场、`agent/created`、`turn/start` 三处调用。此前工具表屏蔽、
+`userActivated` 记录与本次的自动恢复都因这个 `ReferenceError` 静默失效。
+
+### 验收
+
+- 全量 `node --test "test/**/*.test.mjs"`：**825 通过 / 0 失败**；
+- 新增 `test/restart-recovery.test.mjs`（名额 / 去重 / 超时 / 失败不抛 / 文案同源）与
+  `test/restart-recovery-wiring.test.mjs`（真的 `apply()` + fire `session/event`：只唤醒空位数、
+  只对离线下级、每会话一次、开关关闭不投递、被委派 agent 跳过）。撤掉自动恢复的接线或
+  名额截断，这两组立刻红；
+- `test/context-wiring` / `reboot-resume-728` / `offpeak-paused` / `context-budget` /
+  `attention-surface` 同步改到新契约。
+
+### 用户要做什么
+
+**重启 DSH**：本次改的是 Host 半（`agent.js` / `lib/**`），重启后生效；重启会 dispose 正在
+跑的子代理（该轮 aborted/disposed，不产生完成通知），先等它们收尾。若不想自动唤醒，把
+`autoResumeOnRestart` 设为 `false`（设置页「限额」卡片，保存即生效）。
+
 ## 3.1.0 — 2026-12-13
 
 **功能改造**：三道上限一起做——每轮运行时上下文有字符预算、子代理回传有预算、累计分支

@@ -153,6 +153,14 @@ export const TASK_CONTEXT_ORDER = 640;
 export const DELEGATE_BUDGET_CONTEXT_NAME = 'commander:delegate-return-budget';
 // 7.28.0 重启后续做：识别离线可续做下级，提示先复用而不是新开。
 import { renderRebootResumeNotice, renderRebootResumeSummary, snapshotChildren } from './lib/reboot-resume.js';
+// 3.2.0 重启自动恢复：首回合直接冷恢复离线的直属下级，不再只靠一句提示。
+import {
+  excludeWoken,
+  planAutoResume,
+  renderAutoResumeNotice,
+  renderAutoResumeSummary,
+  resumeOfflineChildren,
+} from './lib/restart-recovery.js';
 // 谷峰暂停后续做：识别「被高峰暂停打断」的下级，提示它们会自己恢复、别当失败重派。
 import {
   collectOffpeakPaused,
@@ -460,6 +468,145 @@ export function apply(ctx) {
       return undefined;
     }
   }
+
+  // ------------------------------------------------ 重启自动恢复（3.2.0） ---
+  //
+  // 现场（2026-12-13，`session-226682a2`）：宿主 17:20 重启后，指挥者的运行时上下文每轮都
+  // 列着 10–13 个「离线但仍在册」的下级，但它 25 分钟里只唤醒了 3 个，把其余当成「已完成，
+  // 不用恢复」，用户看到并行度 3/16。提示本身还有两处自伤：让模型调用的
+  // `session_resume_subagents` 被本插件自己硬拒绝；最后一句「已完成并结算过的子代理也会
+  // 离线——它们不需要 resume」给了「离线 = 完成」的错误依据。
+  //
+  // 修法是确定性动作：**首回合由插件直接冷恢复离线的直属下级**（运行时的 `sendMessage`
+  // 通道，不新建会话、不占累计额度），按剩余并行名额截断，只做一次。
+  //
+  // 标记放 `globalThis`：`apply()` 可能被同一进程调用两次，HMR 也会换模块实例；放在闭包里
+  // 会在换模块后重复唤醒。真正的宿主重启会清空 globalThis，所以「重启后」语义仍然成立。
+
+  /** 进程级标记：已尝试自动恢复的指挥者会话 / 已成功唤醒的下级。 */
+  const AUTO_RESUME_STATE_KEY = Symbol.for('dsh-commander-mode.restart-auto-resume.v1');
+  const autoResumeState = (() => {
+    const existing = globalThis[AUTO_RESUME_STATE_KEY];
+    if (existing !== null && typeof existing === 'object' && existing.sessions instanceof Set && existing.woken instanceof Set) {
+      return existing;
+    }
+    const created = { sessions: new Set(), woken: new Set() };
+    globalThis[AUTO_RESUME_STATE_KEY] = created;
+    return created;
+  })();
+
+  /** 每个指挥者 agent 最近一次自动恢复报告（运行时上下文渲染用）。 */
+  const autoResumeReports = new WeakMap();
+
+  /**
+   * 执行一次自动恢复（只由 {@link scheduleRestartAutoResume} 调度）。
+   *
+   * 失败一律不抛：自动恢复失败不能让回合挂掉；结果写进报告，下一轮提示里可见。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @param {string} sessionId - 指挥者会话 id。
+   * @returns {Promise<void>} 完成。
+   */
+  const runRestartAutoResume = async (agent, sessionId) => {
+    try {
+      const subagents = getService('subagents');
+      if (subagents === undefined || typeof subagents.sendMessage !== 'function') return;
+      const agentsService = getService('agents');
+      let offline = [];
+      // 优先读直属目录（一次 observeSession，不递归）；读不到再退回 15s 快照。
+      let rows;
+      try {
+        rows = await readDirectChildrenCatalog(sessionId);
+      } catch {
+        rows = undefined;
+      }
+      if (Array.isArray(rows)) {
+        offline = rows
+          .filter((row) => row !== null && typeof row === 'object' && typeof row.id === 'string' && row.id !== '')
+          .filter((row) => row.activity !== 'running')
+          .filter((row) => {
+            try {
+              return agentsService?.get?.(row.id) === undefined;
+            } catch {
+              return true;
+            }
+          })
+          .map((row) => ({ id: row.id, name: typeof row.path === 'string' && row.path !== '' ? row.path : row.id }));
+      } else {
+        offline = readChildSnapshot(agent).offline;
+      }
+      offline = excludeWoken(offline, [...autoResumeState.woken]);
+      if (offline.length === 0) return;
+
+      let capacity = { running: 0, limit: 0 };
+      try {
+        const observed = typeof subagents.capacityOf === 'function' ? subagents.capacityOf(agent) : undefined;
+        if (observed !== undefined && observed !== null) {
+          capacity = {
+            running: Number.isFinite(observed.running) ? observed.running : 0,
+            limit: Number.isFinite(observed.limit) ? observed.limit : 0,
+          };
+        }
+      } catch (error) {
+        ctx.logger?.debug?.('commander-mode: 读取子代理容量失败（按不限处理）：%o', error);
+      }
+
+      const plan = planAutoResume({
+        offline,
+        running: capacity.running,
+        limit: capacity.limit,
+        alreadyWoken: autoResumeState.woken,
+      });
+      if (plan.targets.length === 0 && plan.waiting.length === 0) return;
+      const result = await resumeOfflineChildren({
+        sender: agent,
+        targets: plan.targets,
+        sendMessage: (sender, targetId, content, options) => subagents.sendMessage(sender, targetId, content, options),
+        woken: autoResumeState.woken,
+      });
+      const report = { ...result, waiting: plan.waiting, capacity };
+      autoResumeReports.set(agent, report);
+      // 快照有 15s TTL；立刻刷一次，避免同一批人既出现在「已唤醒」又出现在「离线」清单里。
+      void refreshTeamMembers(agent);
+      if (result.woken.length > 0) {
+        ctx.logger?.info?.(
+          'commander-mode: 重启后自动唤醒 %d 个离线下级（容量 %d/%d，剩余 %d）',
+          result.woken.length, capacity.running, capacity.limit, plan.waiting.length,
+        );
+      }
+      if (result.failed.length > 0) {
+        ctx.logger?.warn?.(
+          'commander-mode: 重启后自动唤醒失败 %d 个：%s',
+          result.failed.length,
+          result.failed.map((row) => `${row.name}(${row.reason})`).join('; '),
+        );
+      }
+    } catch (error) {
+      ctx.logger?.warn?.('commander-mode: 重启自动恢复失败（忽略）：%o', error);
+    }
+  };
+
+  /**
+   * 首回合调度一次自动恢复（每个会话在每个进程里只调度一次）。
+   *
+   * @param {object} agent - 当前回合的 agent。
+   * @returns {void}
+   */
+  const scheduleRestartAutoResume = (agent) => {
+    try {
+      if (readOptions()?.autoResumeOnRestart === false) return;
+      // 只给指挥者：小组长/子智能体的上下文由它自己的父级恢复（避免整棵树每层各唤醒一遍）。
+      if (isDelegatedAgent(agent)) return;
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined) return;
+      if (autoResumeState.sessions.has(sessionId)) return;
+      autoResumeState.sessions.add(sessionId);
+      // 放到下一个宏任务：不要在 turn/start 的同步派发栈里做投递。
+      setTimeout(() => { void runRestartAutoResume(agent, sessionId); }, 0);
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 调度重启自动恢复失败（忽略）：%o', error);
+    }
+  };
 
   // ------------------------------------------------ prompt 注意力面 ---
   //
@@ -786,15 +933,28 @@ export function apply(ctx) {
               }
             }
           }
-          // 7.28.0 重启后续做：有离线可续做下级时，先把它摆到眼前。
+          // 3.2.0：重启自动恢复的**结果**先摆出来（已唤醒谁 / 谁没唤醒 / 失败），
+          // 再把「仍离线」的名单作为续做提示。两者都只认 `send_message` 冷恢复通道。
           {
+            const report = autoResumeReports.get(agent);
+            if (report !== undefined && report !== null) {
+              const autoText = renderAutoResumeNotice({ report });
+              if (autoText !== '') {
+                sections.push({
+                  key: 'auto-resume',
+                  text: autoText,
+                  summary: renderAutoResumeSummary({ report }),
+                  // 与额度同级：它决定了"这一轮要不要新建/重派"。
+                  priority: 3,
+                });
+              }
+            }
+            // 7.28.0 重启后续做：只剩「还没被自动唤醒」的离线下级时才报，避免同一批人
+            // 既出现在「已唤醒」又出现在「离线」清单里。
             const { offline, online } = readChildSnapshot(agent);
-            if (offline.length > 0) {
-              const tools = agentToolNames(agent);
-              const resumeToolPresent = Array.isArray(tools)
-                ? tools.includes('session_resume_subagents')
-                : true;
-              const resumeInput = { offline, online, resumeToolPresent };
+            const remaining = excludeWoken(offline, report?.woken ?? []);
+            if (remaining.length > 0) {
+              const resumeInput = { offline: remaining, online };
               const resumeText = renderRebootResumeNotice(resumeInput);
               if (resumeText !== '') {
                 sections.push({
@@ -810,11 +970,7 @@ export function apply(ctx) {
           {
             const { paused } = readChildSnapshot(agent);
             if (Array.isArray(paused) && paused.length > 0) {
-              const tools = agentToolNames(agent);
-              const resumeToolPresent = Array.isArray(tools)
-                ? tools.includes('session_resume_subagents')
-                : true;
-              const pausedInput = { paused, resumeToolPresent };
+              const pausedInput = { paused };
               const pausedText = renderOffpeakPausedNotice(pausedInput);
               if (pausedText !== '') {
                 sections.push({
@@ -956,6 +1112,50 @@ export function apply(ctx) {
       // 集合为空（插件还没见过任何根）时无法判定，交给解析器按根接受。
       isRootSession: knownRootSessions.size === 0 ? undefined : (id) => knownRootSessions.has(id),
     });
+  }
+
+  // ---------------------------------------------- 工具表屏蔽（3.2.0 恢复） ---
+  //
+  // ⚠️ 3.0.0（354dbe6）重构把 `restrictExecutorToolsFor` 的**定义**删掉了，却把三处调用
+  // 留在 `apply` 开场、`agent/created`、`session/event`（turn/start）里。后果不是"屏蔽失效"
+  // 这么局部：`session/event` 监听器每次 turn/start 第一行就抛 `ReferenceError`，被监听器
+  // 的 try/catch 吞成 debug——**监听器后半段全部没执行**（用户唤醒记录、重启自动恢复、
+  // 以及这里的工具表屏蔽本身）。单测一直全绿，因为没有一条用例真的 fire `session/event`；
+  // 2026-12-13 的接线测试才把它抓出来（`test/restart-recovery-wiring.test.mjs`）。
+  //
+  // 语义按 1.99.x 恢复：只对**指挥者本人**摘执行类工具 + 注意力面；小组长 / 子智能体必须
+  // 保留执行能力。`applyAttentionRestriction` 是同一份实现（含两套保留清单），3.0.0 之后
+  // 一直没有调用点，这里接回来。
+
+  /** 已经屏蔽过的 agent（一个 agent 只 restrict 一次）。 */
+  const restrictedAgents = new WeakSet();
+
+  /**
+   * 把执行类 / 注意力面之外的工具从**这一个 agent** 的工具表里摘掉（只对指挥者生效）。
+   *
+   * @param {object} agent - agent 实例。
+   * @returns {void}
+   */
+  function restrictExecutorToolsFor(agent) {
+    try {
+      if (agent === undefined || agent === null) return;
+      if (restrictedAgents.has(agent)) return;
+      // 小组长 / 子智能体必须保留执行工具：它们就是干活的。
+      if (isDelegatedAgent(agent)) return;
+      const outcome = applyAttentionRestriction(agent, { options: readOptions(), delegate: false });
+      if (outcome?.skipped === true) return;
+      if (outcome?.applied === true) {
+        restrictedAgents.add(agent);
+        ctx.logger?.info?.(
+          'commander-mode: 已从指挥者工具表屏蔽 %d 个工具（跳过未知 %d 个；小组长/子智能体不受影响）',
+          outcome.hidden, outcome.dropped,
+        );
+      } else if (outcome?.error !== undefined) {
+        ctx.logger?.warn?.('commander-mode: 工具表屏蔽未生效（执行期拒绝仍由 blockedTools 兜底）：%s', outcome.error);
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 工具表屏蔽失败（忽略）：%o', error);
+    }
   }
 
   try {
@@ -1749,6 +1949,11 @@ export function apply(ctx) {
       if (event?.type === 'turn/start' || event?.type === 'user/message') {
         restrictExecutorToolsFor(agent);
       }
+      // 3.2.0：宿主重启后，指挥者的**第一次回合**自动冷恢复离线下级（每会话每进程一次）。
+      // 只调度不阻塞：投递放到下一个宏任务，失败也不影响本回合。
+      if (event?.type === 'turn/start') {
+        scheduleRestartAutoResume(agent);
+      }
       if (event?.type === 'user/message') {
         const source = event?.data?.source;
         if (source === undefined || source === null || source.kind === undefined || source.kind === 'user') {
@@ -2097,8 +2302,12 @@ export function apply(ctx) {
       // 这几个工具的共同点：都要**遍历子会话目录 / 观察父会话**（`observeSession`）。
       // 父会话 4.7 万事件、100+ 子会话时就是分钟级，而它跑的时候用户什么都发不进来。
       //
-      // 指挥者不需要它：冷掉的小组长应由 `subagent` 重新建人 + `send_message` 派活
-  // （3.0.0 起计划与协作状态都在官方设施里，不需要把旧会话「捞回来」。）
+      // 指挥者不需要它：冷掉的小组长用 `send_message` **冷恢复**即可（运行时的续做通道），
+      // 这也是 `lib/restart-recovery.js` 首回合自动唤醒用的通道。
+      //
+      // 3.2.0 纠正：旧文案写着「重启后的恢复本来就走新建 + 复用仍在的，不需要把旧会话捞回来」，
+      // 被模型理解成「离线的旧小组长不用恢复」。现场 `session-226682a2` 重启后 10 个离线下级
+      // 一个都没恢复，用户看到并行度 3/16。所以这里必须把正确通道说清楚。
       if (toolName === 'session_resume_subagents' && !isDelegatedAgent(exec?.agent)) {
         ctx.logger?.info?.('commander-mode: 拒绝指挥者的 session_resume_subagents（遍历子会话树，实测最长 21 分钟）');
         return {
@@ -2108,10 +2317,10 @@ export function apply(ctx) {
             '大会话上一次 **530 秒中位、最长 1279 秒**——跑的时候你的回合发不出任何东西。',
             '',
             '改用这条：',
-              '1）先看「时间线」与「团队任务板」：计划在 `timeline_tree`，协作状态在 `team_task_list`；',
-              '2）`subagent` 建一个新小组长（或 `send_message` 复用仍在的），任务书里写 `Timeline: tree=<id>; tasks=<ids>`；',
-              '3）把派活结果记进时间线（`timeline_tasks`）与团队任务板（`team_task_update`）。',
-            '重启后的恢复本来就走这条，不需要先把旧会话「捞回来」。',
+            '1）离线下级：**直接用 `send_message` 发一条**——运行时会把它**冷恢复**，下一步接着做；',
+            '2）重启后：插件已在首回合自动唤醒被中断的直属下级（见「重启自动恢复」段），',
+            '   你只需要按它们的回报继续；没唤醒的用 `send_message` 补；',
+            '3）确实没有可复用的，才用 `subagent` 新建，任务书里写清上一棒、产物路径与验收。',
           ].join('\n'),
         };
       }
