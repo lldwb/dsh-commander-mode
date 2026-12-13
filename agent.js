@@ -84,7 +84,7 @@ import {
   renderModeOpening,
   renderReturnBudget,
 } from './lib/protocol.js';
-import { DISPATCH_TOOLS, bindTaskOwnerOnDispatch } from './lib/board-owner-bind.js';
+import { DISPATCH_TOOLS, bindTaskOwnerOnDispatch, extractCreatedTaskId } from './lib/board-owner-bind.js';
 import { resolveConfig } from './lib/config.js';
 import { applyAttentionRestriction, installPromptSurface } from './lib/attention-surface.js';
 import { installHousekeeping } from './lib/housekeeping.js';
@@ -1144,6 +1144,31 @@ export function apply(ctx) {
     });
   }
 
+  /**
+   * 读 agent 的委派深度（0 = 指挥者/根；≥1 = 被委派）。
+   *
+   * ⚠️ 3.3.1 恢复：3.0.0 重构删掉了这个函数的**定义**，却留下两处调用
+   * （`apply` 开场的根会话登记、`agent/turn-stopping` 的执行者收尾 advisory）。
+   * 两处都在 try/catch 里，ReferenceError 被吞成 debug —— 根会话集合与
+   * 执行者收尾提醒静默失效。devkit 新增的 `undefined-local-call` 规则抓到了它。
+   *
+   * @param {unknown} agent - 任意 agent。
+   * @returns {number} 委派深度；读不到按 0（指挥者）处理。
+   */
+  function delegationDepthOf(agent) {
+    try {
+      const header = agent?.session?.header;
+      if (header === null || header === undefined || typeof header !== 'object') return 0;
+      const depth = header.delegationDepth;
+      if (typeof depth === 'number' && Number.isFinite(depth) && depth >= 0) return depth;
+      if (header.parentSession !== undefined && header.parentSession !== null) return 1;
+      if (header.origin === 'subagent') return 1;
+      return 0;
+    } catch {
+      return 0;
+    }
+  }
+
   // ---------------------------------------------- 工具表屏蔽（3.2.0 恢复） ---
   //
   // ⚠️ 3.0.0（354dbe6）重构把 `restrictExecutorToolsFor` 的**定义**删掉了，却把三处调用
@@ -2088,6 +2113,15 @@ export function apply(ctx) {
     }
   });
 
+  /**
+   * 3.3.1：本会话最近新建的团队任务（`task-N` + 时间）。
+   *
+   * 模型偶尔会忘记在派活 prompt 里写 `[task:task-N]`；若本会话 10 分钟内**恰好只有一个**
+   * 新建任务，派发成功后就用它兜底认主（多个候选不猜，避免把 owner 绑错任务）。
+   */
+  const recentCreatedTasks = new Map();
+  const RECENT_TASK_TTL_MS = 10 * 60 * 1000;
+
   ctx.on('tools/post-execute', (exec, _result, next) => {
     try {
       const agent = exec?.agent;
@@ -2109,6 +2143,24 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 记录计划清单失败：%o', error);
     }
+    // 3.3.1：记住本会话最近新建的团队任务，供"任务书忘了写 [task:task-N]"时兜底认主。
+    // 只保留 10 分钟内、且当前只有一个候选时才使用（多个候选宁可不绑，避免认错）。
+    try {
+      if (exec?.name === 'team_task_create' && _result?.isError !== true) {
+        const createdTaskId = extractCreatedTaskId(_result);
+        const ownerSessionId = sessionIdOf(exec?.agent);
+        if (createdTaskId !== undefined && ownerSessionId !== undefined) {
+          const now = Date.now();
+          const list = (recentCreatedTasks.get(ownerSessionId) ?? [])
+            .filter((entry) => now - entry.at < RECENT_TASK_TTL_MS);
+          list.push({ taskId: createdTaskId, at: now });
+          recentCreatedTasks.set(ownerSessionId, list);
+        }
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 记录新建任务失败（忽略）：%o', error);
+    }
+
     // 3.3.0：**派发即认主**——工具成功后把任务板 owner 绑到目标小组长。
     // 走 `agentTeams.updateTask` 服务直写，不经过 `tools/pre-execute` 的 reassign 门禁
     // （那个门禁拦的是"按名字解析 session id"的慢路径；这里用直属快照，O(1)）。
@@ -2121,11 +2173,18 @@ export function apply(ctx) {
         && DISPATCH_TOOLS.includes(exec?.name)
         && _result?.isError !== true
       ) {
+        const ownerSessionId = sessionIdOf(agent);
+        const recent = ownerSessionId === undefined
+          ? []
+          : (recentCreatedTasks.get(ownerSessionId) ?? []).filter((entry) => Date.now() - entry.at < RECENT_TASK_TTL_MS);
+        // 任务书没写 [task:task-N] 时，只有"恰好一个候选"才兜底（两个以上不猜）。
+        const fallbackTaskId = recent.length === 1 ? recent[0].taskId : undefined;
         void bindTaskOwnerOnDispatch({
           agent,
           tool: exec.name,
           args: exec.arguments,
           result: _result,
+          fallbackTaskId,
           agentTeams: getService('agentTeams'),
           readRows: async () => {
             // 优先读直属目录（一次 observeSession，能立刻看到刚建好的子级）；
@@ -2146,6 +2205,12 @@ export function apply(ctx) {
             return [...snapshot.online, ...snapshot.offline];
           },
           logger: ctx.logger,
+        }).then((report) => {
+          if (report?.bound === true && ownerSessionId !== undefined) {
+            const list = (recentCreatedTasks.get(ownerSessionId) ?? []).filter((entry) => entry.taskId !== report.taskId);
+            if (list.length === 0) recentCreatedTasks.delete(ownerSessionId);
+            else recentCreatedTasks.set(ownerSessionId, list);
+          }
         });
       }
     } catch (error) {

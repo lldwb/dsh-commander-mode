@@ -18,10 +18,12 @@ import {
   DISPATCH_TOOLS,
   bindTaskOwnerOnDispatch,
   dispatchTargetName,
+  extractCreatedTaskId,
   extractTeamTaskId,
   matchChildByName,
   parseToolArguments,
 } from '../lib/board-owner-bind.js';
+import { COMMANDER_PROTOCOL, DELEGATE_BOARD_CONTEXT_TEXT, renderCommanderSection } from '../lib/protocol.js';
 import { apply, DELEGATE_BOARD_CONTEXT_NAME } from '../agent.js';
 
 test('3.3.0 工具名集合：只覆盖三种派发工具', () => {
@@ -44,6 +46,15 @@ test('3.3.0 任务 id：优先显式标记，其次正文；时间线 id 不认'
   assert.equal(extractTeamTaskId('只有 t-146 时间线'), undefined);
   assert.equal(extractTeamTaskId(''), undefined);
   assert.equal(extractTeamTaskId(undefined), undefined);
+});
+
+test('3.3.1 新建任务结果：能从 content / message.content / 对象 / 字符串里取 task-N', () => {
+  assert.equal(extractCreatedTaskId({ content: [{ type: 'text', text: '{"id":"task-146","revision":1}' }] }), 'task-146');
+  assert.equal(extractCreatedTaskId({ message: { content: [{ type: 'text', text: 'task-147 已创建' }] } }), 'task-147');
+  assert.equal(extractCreatedTaskId({ id: 'task-148' }), 'task-148');
+  assert.equal(extractCreatedTaskId('{"id":"task-149"}'), 'task-149');
+  assert.equal(extractCreatedTaskId({ content: [] }), undefined);
+  assert.equal(extractCreatedTaskId(undefined), undefined);
 });
 
 test('3.3.0 目标名：subagent 用 name，send_message 用 agent', () => {
@@ -131,6 +142,33 @@ test('3.3.0 编排：已绑定 owner 不覆盖；没有任务 id / 目标为空�
     agentTeams: teams, readRows: async () => [], attempts: 1,
   });
   assert.equal(r3.reason, 'no-target');
+});
+
+test('3.3.1 编排：任务书没写 id 时，唯一 fallback 候选可兜底；非法候选忽略', async () => {
+  const teams = fakeTeams();
+  const bound = await bindTaskOwnerOnDispatch({
+    agent: AGENT,
+    tool: 'send_message',
+    args: { agent: 'lead-a', message: '干活（忘了写任务 id）' },
+    agentTeams: teams,
+    readRows: async () => [{ id: 'c1', name: 'lead-a' }],
+    fallbackTaskId: 'task-146',
+    attempts: 1,
+  });
+  assert.equal(bound.bound, true);
+  assert.equal(teams.calls.length, 1);
+  assert.equal(teams.calls[0].request.taskId, 'task-146');
+
+  const ignored = await bindTaskOwnerOnDispatch({
+    agent: AGENT,
+    tool: 'send_message',
+    args: { agent: 'lead-a', message: '没有 id' },
+    agentTeams: teams,
+    readRows: async () => [{ id: 'c1', name: 'lead-a' }],
+    fallbackTaskId: 'not-a-task',
+    attempts: 1,
+  });
+  assert.equal(ignored.reason, 'no-task-id');
 });
 
 test('3.3.0 编排：子级没出现 / 写失败 / 服务缺失 / 工具失败都不抛', async () => {
@@ -239,6 +277,40 @@ test('3.3.0 接线：没有 task id / 工具失败 / 被委派 agent 都不写',
   listener({ agent: LEAD, name: 'send_message', arguments: JSON.stringify({ agent: 'lead-a', message: '[task:task-146]' }) }, { isError: true }, () => {});
   await settle();
   assert.equal(record.updates.length, 0);
+});
+
+test('3.3.1 接线：先建任务、再派发但忘了写 id → 用唯一候选兜底认主；两个候选不猜', async () => {
+  const { ctx, record } = makeCtx();
+  apply(ctx);
+  const listener = record.listeners.find((entry) => entry.event === 'tools/post-execute').listener;
+  const create = (id) => ({ content: [{ type: 'text', text: `{"id":"${id}","revision":1}` }] });
+  // 只有一个新建任务 → 兜底
+  listener({ agent: LEAD, name: 'team_task_create', arguments: '{}' }, create('task-146'), () => {});
+  listener({ agent: LEAD, name: 'send_message', arguments: JSON.stringify({ agent: 'lead-a', message: '忘了写 id' }) }, {}, () => {});
+  await settle();
+  assert.equal(record.updates.length, 1);
+  assert.equal(record.updates[0].request.taskId, 'task-146');
+
+  // 两个新建任务 → 不猜（新会话/新 ctx 避免上一次的候选）
+  const second = makeCtx();
+  apply(second.ctx);
+  const listener2 = second.record.listeners.find((entry) => entry.event === 'tools/post-execute').listener;
+  listener2({ agent: LEAD, name: 'team_task_create', arguments: '{}' }, create('task-201'), () => {});
+  listener2({ agent: LEAD, name: 'team_task_create', arguments: '{}' }, create('task-202'), () => {});
+  listener2({ agent: LEAD, name: 'send_message', arguments: JSON.stringify({ agent: 'lead-a', message: '忘了写 id' }) }, {}, () => {});
+  await settle();
+  assert.equal(second.record.updates.length, 0, '两个候选时必须不绑（避免认错任务）');
+});
+
+test('3.3.1 文案门禁：模型可见协议不再推荐被禁工具，且写明 [task:task-N] / 派发即认主', () => {
+  const section = renderCommanderSection({});
+  for (const text of [section, COMMANDER_PROTOCOL, DELEGATE_BOARD_CONTEXT_TEXT]) {
+    assert.equal(text.includes('session_resume_subagents'), false, '不能推荐被 pre-execute 拒绝的恢复工具');
+    assert.equal(text.includes('action:"reassign"'), false, '不能推荐被门禁拒绝的 reassign');
+  }
+  assert.ok(section.includes('[task:task-N]'), 'section 要教任务书带团队任务 id');
+  assert.ok(section.includes('派发即认主'), 'section 要说明 owner 自动绑定');
+  assert.ok(DELEGATE_BOARD_CONTEXT_TEXT.includes('claim') && DELEGATE_BOARD_CONTEXT_TEXT.includes('complete'));
 });
 
 test('3.3.0 接线：被委派 agent 每轮看到任务板 claim/complete 指令（指挥者不注入）', async () => {

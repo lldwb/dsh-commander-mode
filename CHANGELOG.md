@@ -1,3 +1,34 @@
+## 3.3.1 — 2026-12-13
+
+**补丁**：补「派发即认主」的兜底与文案门禁；并修掉 devkit 新 lint 规则抓到的第三处
+「3.0.0 删实现留调用」（`delegationDepthOf`）。
+
+### 1. `delegationDepthOf` 定义恢复
+
+3.0.0 删了定义、两处调用还在（`apply` 开场的根会话登记、`agent/turn-stopping` 的执行者
+收尾 advisory），都被 catch 吞成 debug。恢复后根会话集合与收尾提醒重新生效。
+这条由 `dsh-plugin-devkit` 新增的 `undefined-local-call` 规则在全工作区扫出
+（0 误报，同时抓到本处与已修的另两处）。
+
+### 2. 派发即认主兜底
+
+模型偶尔忘写 `[task:task-N]`：若本会话 10 分钟内**恰好只有一个**新建任务，派发成功后用
+`team_task_create` 返回的 id 兜底认主；两个以上候选不猜（避免绑错任务）。兜底只对
+`subagent` / `subagent_fork` / `send_message` 的成功派发生效，失败静默。
+
+### 3. 文案门禁
+
+新增测试断言模型可见协议（section / `COMMANDER_PROTOCOL` / delegated 任务板上下文）：
+- 不再出现 `session_resume_subagents`（被 pre-execute 拒绝）；
+- 不再出现 `action:"reassign"`（被门禁拒绝）；
+- 必须出现 `[task:task-N]` 与「派发即认主」。
+
+### 验收
+
+- 全量 `node --test "test/**/*.test.mjs"`：**840 通过 / 0 失败**（新增 4 条）；
+- 协议预算门禁仍绿（section ≤ 21,700 字符）；
+- 真实 Loader 端到端仍未跑（同 3.3.0 的说明）。
+
 ## 3.3.0 — 2026-12-13
 
 **功能改造**：恢复「派发即认主」到官方团队任务板；修掉 3.0.0 迁移后「协议让 reassign、
