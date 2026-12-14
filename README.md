@@ -997,7 +997,7 @@ dsh-plugin-devkit 的 skill `dsh-plugin-development/references/icon-design-langu
   `skills` / `timeline` 这些面，并按「Team 成员 = 可续做的标准 subagent」的口径工作；
   工具注册使用「按 Agent 可见的工具层」（`ctx.tools.include()`），不依赖已移除的
   `register(def, { when })`。
-- 兼容 DSH 0.3.0-rc.1。
+- 兼容 DSH 0.3.0-rc.2。
 - Node ≥ 20（`package.json` 的 `engines`）。
 - 唯一运行时依赖：`@deepseek-ai/schemastery`（声明 `Config` 所需，装进本包 `node_modules`）。
 - 可选：dsh-plugin-devkit（预设组件，软依赖）。

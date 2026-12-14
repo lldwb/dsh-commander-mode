@@ -1,3 +1,13 @@
+## 3.3.2 — 2026-12-15
+
+**补丁**：DSH 0.3.0-rc.2 适配核对（无代码改动，仅 README 兼容版本与 CHANGELOG）。
+
+- 0.3.0-rc.2 的升级指南只有 `cua-bundle-retired`（CUA 改为内置插件配置），api-catalog 无变化、
+  slot-catalog 仅新增 `plugins.item.control`；本插件不引用这些面。
+- 真实 Loader 下 `preset_audit`：`commander` 28 个子行审计通过（含 `dsh-commander-mode/agent`、
+  `dsh-commander-mode/workflow`、`dsh-plugin-devkit/preset-component`）。
+- README「兼容性与依赖」：兼容 DSH 0.3.0-rc.1 → 0.3.0-rc.2。
+
 ## 3.3.1 — 2026-12-13
 
 **补丁**：补「派发即认主」的兜底与文案门禁；并修掉 devkit 新 lint 规则抓到的第三处
