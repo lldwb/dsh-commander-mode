@@ -1,6 +1,6 @@
 {
   "name": "dsh-commander-mode",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "一个 DSH 模式：在单个根会话内由指挥官安排任务，小组长与子智能体负责方案、实现与独立验收；计划与进度只写官方时间线（timeline_*），已关闭树与过期任务自动归档清理；指挥官执行边界由 allow-list 硬门禁控制，派发前需用户确认，任务完成需独立 verifier 的 ready+pass 证据；含活跃团队/任务预算、重启定向恢复、精简常驻协议与按需加载的六段开发工作流 skill。",
   "type": "module",
   "license": "MIT",

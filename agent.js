@@ -91,8 +91,9 @@ import { resolveConfig } from './lib/config.js';
 import { applyAttentionRestriction, installPromptSurface } from './lib/attention-surface.js';
 import { commanderAllowDenial, isCommanderToolAllowed } from './lib/commander-allowlist.js';
 import { createHygieneController, renderHygieneSummary } from './lib/hygiene.js';
+import { createGateState } from './lib/gate-state.js';
 import { LEAD_ROLE_TEXT } from './lib/lead-role.js';
-import { createTaskReportRegistry, createTaskReportTool, TASK_REPORT_TOOL_NAME } from './lib/task-report.js';
+import { createTaskReportTool, TASK_REPORT_TOOL_NAME } from './lib/task-report.js';
 import {
   buildActiveLeadBudgetDenial,
   buildMessageBudgetDenial,
@@ -694,7 +695,6 @@ export function apply(ctx) {
   const nudgedTurns = new Set();
   const timelineSource = createTimelineSource({ getService, logger: ctx.logger });
   const planReminder = createPlanReminder({ planSource: timelineSource, logger: ctx.logger });
-  const planApprovals = new Map();
   const dispatchMessageCounts = new Map();
   let hygieneStateDir;
   try {
@@ -702,6 +702,9 @@ export function apply(ctx) {
   } catch {
     hygieneStateDir = undefined;
   }
+  // 4.0.1：计划确认签名与独立验收报告按根会话持久化；Host 重启后不丢。
+  const gateState = createGateState({ stateDir: hygieneStateDir, logger: ctx.logger });
+  const taskReports = gateState;
   const hygiene = createHygieneController({
     ctx,
     getOptions: () => readOptions(),
@@ -820,7 +823,7 @@ export function apply(ctx) {
       }
       const sessionId = sessionIdOf(exec.agent);
       const signature = planSignatureOf(exec.agent);
-      if (sessionId !== undefined && signature !== '' && planApprovals.get(sessionId) === signature) return undefined;
+      if (sessionId !== undefined && signature !== '' && gateState.getPlanApproval(sessionId) === signature) return undefined;
       return {
         kind: 'deny',
         reason: [
@@ -904,8 +907,7 @@ export function apply(ctx) {
     }
   };
 
-  // 4.0.0：结构化任务报告 + 独立 verifier 完成门禁状态。
-  const taskReports = createTaskReportRegistry();
+  // 4.0.0：结构化任务报告 + 独立 verifier 完成门禁状态（4.0.1 起持久化到 gate-state）。
   const rootIdForAgent = (agent) => {
     try {
       const sessionId = sessionIdOf(agent);
@@ -1179,9 +1181,9 @@ export function apply(ctx) {
         });
       } catch (error) {
         // prompt section 抛错会让该会话的每一步都失败，所以渲染失败就退化成
-        // 「模式关闭」，而不是把会话弄挂。
+        // 明确的降级提示，而不是把会话弄挂或伪装成「没有内容」。
         ctx.logger?.warn?.('commander-mode: 渲染 prompt section 失败：%o', error);
-        return '';
+        return '## 指挥者模式（协议降级）\n协议渲染失败（commander.render-failed）：本轮不要派发或执行，直接向用户说明并等待修复。';
       }
     },
   });
@@ -1198,8 +1200,9 @@ export function apply(ctx) {
         const depth = agent?.session?.header?.delegationDepth;
         if (depth !== 1) return '';
         return LEAD_ROLE_TEXT;
-      } catch {
-        return '';
+      } catch (error) {
+        ctx.logger?.warn?.('commander-mode: 渲染 L1 角色块失败：%o', error);
+        return '【L1 角色块降级】commander.lead-role.render-failed：按任务书完成工作并回传证据。';
       }
     },
   });
@@ -1325,9 +1328,9 @@ export function apply(ctx) {
           });
           return budgeted.text;
         } catch (error) {
-          // 运行时上下文抛错会让每个请求都失败；读不到就当没有可报的。
+          // 运行时上下文抛错会让每个请求都失败；但不能伪装成「没有内容」。
           ctx.logger?.warn?.('commander-mode: 渲染运行时上下文失败：%o', error);
-          return '';
+          return '【运行时上下文降级】渲染失败（commander.task-context.render-failed）；本轮先向用户确认当前状态，不要凭猜测继续派发。';
         }
       },
     });
@@ -1361,7 +1364,7 @@ export function apply(ctx) {
           return renderReturnBudget();
         } catch (error) {
           ctx.logger?.warn?.('commander-mode: 渲染回传预算失败：%o', error);
-          return '';
+          return '【回传预算降级】最终答复 ≤1500 字符摘要 + 证据路径；完整报告写文件，不得把原文粘进回复。';
         }
       },
     });
@@ -1387,7 +1390,7 @@ export function apply(ctx) {
           return DELEGATE_BOARD_CONTEXT_TEXT;
         } catch (error) {
           ctx.logger?.warn?.('commander-mode: 渲染任务板上下文失败：%o', error);
-          return '';
+          return '【任务板上下文降级】按任务书回报进度/证据，并以 commander_task_report 提交 ready/verdict。';
         }
       },
     });
@@ -2553,7 +2556,7 @@ export function apply(ctx) {
         if (resultTextOf(_result).includes(PLAN_CONFIRM_LABEL)) {
           const sig = planSignatureOf(agent);
           if (sig !== '') {
-            planApprovals.set(sessionIdOf(agent), sig);
+      gateState.setPlanApproval(sessionIdOf(agent), sig);
             ctx.logger?.info?.('commander-mode: 已记录计划确认（会话 %s）', String(sessionIdOf(agent)));
           }
         }

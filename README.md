@@ -55,6 +55,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **禁止等待**：`wait_agent` 全链硬拒绝；同一回合连续查询状态的门禁与派活前建树提醒已接线生效。
 - **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；一次性专家与 `workflow` 扇出只给小组长使用；小组长不能加载 `commander-mode` 技能。
 - **重启恢复**：只唤醒仍持有未完成团队任务/未结算任务的下级；已完成或无任务的离线下级不再被自动唤醒；唤醒前按剩余并发名额截断。
+- **门禁状态持久化**：计划确认签名与独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重新确认或重交。文件损坏/不可读时 warn 并退回空状态（需要重新确认/提交，偏安全）。
 
 ## 自动清理、归档与过期
 
@@ -99,7 +100,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | `asyncDelegation` / `maxAsyncTasks` | `true` / `16` | 一次性专家异步派发与在飞上限 |
 | `maxSpecialists` | `20` | 专家名册上限 |
 | `registerSkill` | `true` | 是否注册按需的 `commander-mode` skill |
-| `stateDir` | `''` | 插件状态目录（空 = `<DSH_HOME>/commander`；分支额度、清理状态与归档都按根会话隔离） |
+| `stateDir` | `''` | 插件状态目录（空 = `<DSH_HOME>/commander`；分支额度、清理状态、归档与 `gate-state` 都按根会话隔离） |
 | `eventInbox` / `eventPollMs` | `true` / `15000` | 外部事件队列（CI/告警等 steer 会话） |
 | `attention` | 默认开 | `leanTools` / `leanPrompt` / `keepTools` / `hideTools` 等提示与工具面精简 |
 | `hygiene` | 见下表 | 自动清理/归档/过期策略 |
@@ -123,7 +124,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 ## 已知限制与边界
 
 - 官方时间线硬上限：单树 500 个任务、每会话 30 棵树（默认配置）；已关闭树会被自动归档移除，但**单棵仍然活跃的超大树不会自动滚动拆树**——接近上限前应关闭当前阶段并开启新树。
-- 已确认计划签名与独立验收报告保存在当前 Host 进程内；Host 重启后需要重新确认计划并让 verifier 重新提交验收报告。任务板与时间线本身持久化在会话日志中，不受影响。
+- 计划确认与独立验收报告持久化在 `<stateDir>/gate-state/<rootSessionId>.json`（Host 重启不丢；若文件损坏/不可读会 warn 并退回空状态，需要重新确认/提交）。任务板与时间线本身持久化在会话日志中。
 - 根会话长期运行依赖部署里启用压缩栈（官方 `compaction-basic` 或 `dsh-session-enhance`）；本插件只提供压缩策略提示与子代理侧收尾触发，不替代压缩器。
 - 子代理仍是独立的内部会话（供小组长/子智能体执行与回传）；只有一个用户入口根会话。
 - 官方团队任务板的 `delete` 是 tombstone（记录保留在会话日志里）；归档摘要在插件状态目录的 JSONL 中，不跨机器同步。
@@ -149,6 +150,7 @@ node bin/commander-event.mjs       # 外部事件 CLI
 | `lib/commander-allowlist.js` | 指挥官工具 allow-list（安排与沟通类） |
 | `lib/guard.js` | 执行边界、任务板角色、禁止等待、轮询、一次一问、分支硬门禁 |
 | `lib/hygiene.js` | 自动清理/归档/过期控制器（超期任务、任务板、失联 owner、已关闭树自动删除） |
+| `lib/gate-state.js` | 计划确认签名与独立验收报告的按根会话持久化存储（`<stateDir>/gate-state/*.json`） |
 | `lib/session-budget.js` | 活跃小组长/打开任务预算与去重辅助 |
 | `lib/task-report.js` | `commander_task_report` 工具与独立 verifier 完成门禁 |
 | `lib/protocol.js` | 精简常驻协议与按需 `commander-mode` skill 手册 |

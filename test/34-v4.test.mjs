@@ -24,6 +24,7 @@ import {
   selectRemovableClosedTrees,
 } from '../lib/hygiene.js';
 import { LEAD_ROLE_TEXT } from '../lib/lead-role.js';
+import { createGateState } from '../lib/gate-state.js';
 import { COMMANDER_PROTOCOL, renderCommanderSection } from '../lib/protocol.js';
 import {
   buildActiveLeadBudgetDenial,
@@ -264,6 +265,26 @@ test('4.0.0 task-report：ready + 独立 verifier verdict=pass 才允许完成',
   await assert.rejects(() => tool.execute({ task_id: 't-2', kind: 'ready', summary: '无证据', evidence: [] }, { agent: lead }), /evidence/u);
   await assert.rejects(() => tool.execute({ task_id: 't-2', kind: 'verdict', verdict: 'pass', summary: '无证据', evidence: [] }, { agent: verifier }), /evidence/u);
   assert.equal(tool.output.render({}, { ok: true, task_id: 't-1', recorded: 'ready' })[0].type, 'text');
+});
+
+test('4.0.1 gate-state：计划确认与任务报告跨实例持久化，重启不丢', () => {
+  const dir = tempDir();
+  const first = createGateState({ stateDir: dir, now: () => 111 });
+  first.setPlanApproval('root-1', 'plan-signature-1');
+  first.record({ rootId: 'root-1', taskId: 't-1', kind: 'ready', summary: '实现完成', evidence: ['pytest: 13 passed'], reporterSessionId: 'lead-1' });
+  first.record({ rootId: 'root-1', taskId: 't-1', kind: 'verdict', verdict: 'pass', summary: '独立核对通过', evidence: ['独立运行同一测试 13 passed'], reporterSessionId: 'verifier-1' });
+  assert.equal(first.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'lead-1' }).ok, true);
+
+  const second = createGateState({ stateDir: dir });
+  assert.equal(second.getPlanApproval('root-1'), 'plan-signature-1');
+  assert.equal(second.getPlanApproval('root-2'), undefined, '按根会话隔离');
+  assert.equal(second.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'lead-1' }).ok, true);
+  assert.equal(second.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'verifier-1' }).ok, false, 'verifier 不能给自己放行');
+  const file = path.join(dir, 'gate-state', 'root-1.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.planApproval.signature, 'plan-signature-1');
+  assert.equal(saved.taskReports['t-1'].ready.length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('4.0.0 活跃任务/团队预算纯函数与拒绝文案', () => {

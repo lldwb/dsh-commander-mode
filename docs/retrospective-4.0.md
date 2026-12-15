@@ -1,0 +1,76 @@
+# 指挥官模式 4.0 开发复盘：经验与教训
+
+范围：`dsh-commander-mode` 4.0.0 → 4.0.1，以及由本轮实践反哺的 `dsh-plugin-devkit` 开发约定。
+目的：把这次付过代价的问题写成**下次动手前的判据**，而不只是记在变更历史里。
+
+## 一句话结论
+
+一个「长期运行的插件」是否可靠，不取决于提示词写得多细，而取决于：
+**状态有没有单一真源与持久化、门禁是否接在真实运行时的正确 seam 上、清理是否走官方语义且可验证、验收证据是否来自真实 Loader / 真实请求而不是模型自述。**
+本轮 4.0 的核心动作就是把「提示词纪律 + 多条派发通道 + 多处账本」收敛为「单根会话 + Timeline 单账本 + 确定性门禁 + 自动生命周期」。
+
+## 教训 1：多通道 / 双账本会互相污染，清理必须一次收口
+
+- **现象**：`commander_workflow` 独立会话通道与「单根会话」目标冲突；旧协议里残留 `commander_workflow` / `reassign` / 旧工具字段；测试与提示词口径互相矛盾。
+- **根因**：每加一条通道就多一份白名单、协议、工具与测试；删除系统时只删了局部，没有按**能力**逐条核对 prompt、门禁、注册表、README、测试。
+- **正确做法**：先写死「唯一通道」并让 schema/提示词/门禁三者同一次修改；删除功能时同步删除其测试与导出，但必须为替代机制补**接线级测试**；模型可见文本里的每个工具名/字段都要有契约测试。
+- **本次落地**：删除 `workflow-host.js` / `workflow-orchestrator.js` / `lib/workflow-*.js` / 根行 / 导出 / 旧测试；新增 `test/34-v4.test.mjs` 的 prompt-schema 契约测试；真实请求头工具表确认无 `commander_workflow`。
+
+## 教训 2：「静默失效」比报错更贵——删实现留调用、空 catch、未声明变量都看不见
+
+- **现象**：三处未使用/未声明的标识符 `statePollCounts` / `nudgedTurns` / `planReminder` 与未接线的 `createTimelineSource`，导致轮询门禁、收尾提醒、建树提醒静默失效；`catch` 返回空串把渲染失败伪装成「没有内容」；此前多次出现「删实现留调用」被 `try/catch` 吞掉、单测全绿而功能从未生效。
+- **根因**：纯函数单测看不到接线；`catch` 里返回空值让故障不可见；`node --check` 查不出未定义的同文件函数调用。
+- **正确做法**：每个 `ctx.on(...)` 至少一条真的 `apply()` 并 fire 事件的接线用例；prompt/context 的 catch 必须返回可读降级文案（带原因码）并 warn，不能返回空串；用 `devkit_lint`（`undefined-local-call` / `prompt-render-silent-empty`）当门禁。
+- **本次落地**：补回声明与接线；4.0.1 把 4 个 prompt/context 的 catch 空串改成明确降级文案，`devkit_lint` 达到 **0 错误 0 警告**。
+
+## 教训 3：门禁状态必须持久化；进程内 Map 在 Host 重启后就是新的漏洞/误拦
+
+- **现象**：4.0.0 计划确认签名 (`planApprovals`) 与独立验收报告 (`taskReports`) 只存在进程内 Map；Host 重启后已确认的计划会被重新拦下，已完成的独立验收需要重新提交；这是 4.0.0 交付时明确记录的已知限制。
+- **根因**：确定性门禁只考虑了单进程时序，没有定义「状态的持久性契约」。
+- **正确做法**：需要跨回合/重启存活的门禁状态按根会话落到 `stateDir`；写盘原子化（临时文件 + rename）；损坏/读取失败时 warn 并退回空状态，不能静默清空；测试用临时 `stateDir`/`DSH_HOME` 隔离，别写用户真实状态目录。
+- **本次落地（4.0.1）**：新增 `lib/gate-state.js`，计划确认签名与任务报告持久化到 `<stateDir>/gate-state/<rootSessionId>.json`；新增跨实例读取与重启后不丢批准的接线测试。
+
+## 教训 4：生命周期清理要走官方服务的真实语义，先归档后删除且 fail-closed
+
+- **现象**：长会话积累 157 个任务 / 31 个未完成 / 27 棵树；Timeline 默认单树 500 任务、每会话 30 棵树；历史清理缺失导致窗口和状态膨胀。
+- **根因**：只在提示词里要求「收尾」，没有事件/定时驱动、没有过期策略、没有真实删除路径。
+- **关键语义**：官方 `timeline.edit({ action: 'remove' })` 会产生用户消息/唤醒，不能在后台静默清理里用；官方 `timeline` 服务 `append(session, 'plugin:timeline/remove', { version: 1, sessionId, treeId })` 才是无唤醒的物理删除；任务板 `delete` 是 tombstone，必须先归档摘要。
+- **正确做法**：纯函数选择 + 控制器；已关闭树先归档并读回校验，失败 fail-closed 不删除；不把任何任务自动标 `done`（只能 retired/release/delete）；自动动作不影响用户未暂停的任务；测试覆盖「归档失败不删」「不调用 edit(remove)」。
+- **本次落地**：`lib/hygiene.js` + `test/34-v4.test.mjs` 覆盖超期退休、失联 owner 回收、任务板清理、树归档与 `append(remove)`、归档失败保护。**仍待办**：单棵活动树接近 500 任务时的自动滚动拆树尚未实现（已在 README 的已知限制中注明）。
+
+## 教训 5：限额要分口径；累计额度不是上下文优化，更不该锁死长会话
+
+- **现象**：旧实现用「累计小组长数」同时兼职防 churn 与省上下文，导致 5 天长会话被小默认值锁死；真正的大头是每轮运行时上下文、长回传和重复通知。
+- **正确做法**：并发（官方 `maxActiveSubagents`）/ 累计兜底（`maxTeammates` / `maxFanoutPerLead`）/ 活跃预算（`maxActiveLeads` / `maxOpenTasks` / `maxOpenBoardTasks`）/ 体量（`runtimeContextBudget` ≤1500、回传预算、单回合 `send_message` 上限）分开；重启恢复只唤醒仍持有未完成任务的下级；每轮注入与常驻协议有字符预算（`renderCommanderSection` ≤6000，实测约 2.4K）。
+- **本次落地**：活跃预算、消息上限、回传预算、重启过滤、精简协议与 L1 角色块；`hygiene` 测试与 `context-budget` / `plugin.test` 覆盖。
+
+## 教训 6：真实 Loader / 回放验收先列部署依赖，缺口要和插件失败分开
+
+- **现象**：web sandbox 模板没有 `timeline-experimental` 行，真实请求头自然没有 `timeline_*`（即使代码/单测全绿）；回放 `session-226682a2` 导入 34,338 事件成功却被 `session uses agent preset "cordis"` 拦住（沙箱未装该 preset）；另一份导出回放遇到 UI 点击会话时序竞态，提示词没进目标会话。这些都不是插件逻辑失败。
+- **根因**：验收环境不是「已装齐依赖的桌面 profile」；把部署缺口当成插件缺陷会改错方向。
+- **正确做法**：跑 Loader/回放前检查 provider/preset 插件、timeline bundle、附件、压缩栈、凭据；失败分为**部署缺口 → notes / 环境 / 插件 problems**；可见性证据用会话日志 `request/header.data.header.tools`（`scripts/session-tool-table.mjs`），不要拿模型自述或 UI 文案当工具表证据；UI 操作前后做状态断言，不假设点击已渲染。
+- **本次落地**：真实 Loader web UI 成功选择指挥官模式并得到回复，请求头 12 个工具，无 `commander_workflow` / `cua_run_code` / `read` / `grep` / `glob`；导出回放限制如实记录。**后续**：devkit 的 web 模板/回放前置检查可继续补齐 `timeline` 与 `cordis` preset 的自动探索。
+
+## 教训 7：同一事实只留一处；新增配置要四处同步，嵌套 volatile 也要显式声明
+
+- **现象**：`blockedTools` 曾在包内 patch 与代码各有一份清单；新增 `hygiene` 配置时 schema 漏了 `.volatile()`，导致设置页/volatileKeys 断言不一致。
+- **正确做法**：默认值/白名单/版本/词典单一来源；新增配置键依次检查 schema（含 `.volatile()`）、`resolveConfig` 的 options 白名单、`KNOWN_CONFIG_KEYS`、README/CHANGELOG/测试；allow-list 硬边界不能被 `blockedTools` 清空反向放开。
+- **本次落地**：删除 patch 的 `blockedTools` 清单；`hygiene` 补 `.volatile()`；host 配置测试与 `27-config-reachability` 锁住。
+
+## 教训 8：发布门禁要查「用户看得见的产物」，并且 `--remote --github` 才算完成
+
+- **现象**：README 曾膨胀成版本史/验证日志；22 个仓库曾无 tag/About 过期；本轮合并后 tag `v4.0.0` 与 GitHub About 必须显式核对才完整。
+- **正确做法**：README 只描述当前版本；每次发版同步版本号、CHANGELOG、annotated tag、推送、GitHub About；跑 `check-plugin-release --remote --github` 与 locale/toolname/client/lint 门禁；`git status` 必须干净并与远程一致。
+- **本次落地**：4.0.0 已完成并推送（commit `b7be5f6`、tag `v4.0.0`）；本文件与 4.0.1 改动按同一流程交付。
+
+## 据此对后续插件开发的固化
+
+已同步到 `dsh-plugin-devkit/conventions.md` 的新章节（生命周期门禁与长期会话插件）以及
+`skills/dsh-plugin-development/references/` 的复盘参考：把上面的判据做成动手前清单与反例；
+后续涉及长期运行、门禁、清理/归档、预算与真实 Loader 验收的插件，按同一口径执行。
+
+## 仍需关注
+
+1. 单棵活动 Timeline 树接近 500 任务的自动滚动/拆树（当前仅归档删除关闭树，不自动迁移活跃任务）。
+2. 回放沙箱的 `cordis` preset 与 timeline bundle 自动装配（devkit 后续改进）。
+3. 计划确认/验收报告持久化文件损坏时目前退回空状态（会重新拦一次，偏安全；可后续加修复命令）。

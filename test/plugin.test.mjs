@@ -15,6 +15,9 @@
 
 import './helpers/isolate-dsh-home.mjs';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { apply, FALLBACK_OPTIONS, SECTION_NAME, SECTION_ORDER } from '../agent.js';
@@ -1103,7 +1106,9 @@ test('4.0.0 接线：没有计划树不能派发；有计划未确认被拒；�
   assert.equal(first?.kind, 'deny');
   assert.ok(first.reason.includes('还没有计划树') || first.reason.includes('不能派发'), first.reason);
 
-  const withTree = boot({ extraServices: { timeline: timelineService([V4_TREE]) } });
+  const gateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'commander-gate-'));
+  const gateSettings = makeSettings({ options: { stateDir: gateDir } });
+  const withTree = boot({ settings: gateSettings, extraServices: { timeline: timelineService([V4_TREE]) } });
   const lead2 = { ...LEAD, inject: (message) => withTree.record.injected.push(message) };
   const unconfirmed = await preExecute(withTree.record)(
     { name: 'subagent', agent: lead2, arguments: { name: 'lead-a', prompt: '做事' } },
@@ -1127,6 +1132,20 @@ test('4.0.0 接线：没有计划树不能派发；有计划未确认被拒；�
     false,
     `确认后不应再被计划门禁拒绝：${JSON.stringify(afterConfirm)}`,
   );
+  assert.ok(fs.existsSync(path.join(gateDir, 'gate-state', 'session-lead.json')), '确认签名要落盘');
+
+  // 4.0.1：新 apply（模拟 Host 重启）从同一 stateDir 读回确认签名，不再要求重新确认。
+  const restarted = boot({ settings: gateSettings, extraServices: { timeline: timelineService([V4_TREE]) } });
+  const afterRestart = await preExecute(restarted.record)(
+    { name: 'subagent', agent: { ...LEAD, inject: (message) => restarted.record.injected.push(message) }, arguments: { name: 'lead-a', prompt: '做事' } },
+    spyNext().next,
+  );
+  assert.equal(
+    afterRestart?.kind === 'deny' && /尚未获得用户确认|还没有计划树/.test(afterRestart.reason),
+    false,
+    `重启后不应丢失计划确认：${JSON.stringify(afterRestart)}`,
+  );
+  fs.rmSync(gateDir, { recursive: true, force: true });
 });
 
 test('4.0.0 接线：存在未完成活动树时不能新建第二棵树', async () => {
