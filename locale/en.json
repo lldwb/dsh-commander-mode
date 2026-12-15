@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Commander Mode",
-    "description": "A DSH mode with a three-tier chain (commander -> leads -> subagents): the commander takes the request, splits it by task shape, dispatches, and verifies each item without doing the work itself. Plans and progress live in the official timeline (timeline_*, persisted in the session log across turns, compaction and restarts); collaboration and dispatch use the official team task board (team_task_*, shared across agents); subagent, shared-task and background-task state is shown by the native Session Panel. Includes deterministic gates for the execution boundary, no-waiting, branch quota and slow tree-walk tools, plus an on-demand six-stage workflow skill."
+    "description": "A DSH mode where the commander only arranges work in one root session while leads/subagents implement and independently verify. Timeline is the only plan ledger; stale tasks are auto-cleaned and closed trees archived then removed. Includes an allow-list execution boundary, real plan confirmation, independent-verifier completion gate, active team/task budgets, targeted restart recovery, and a 6000-character resident protocol."
   },
   "settings": {
     "title": "Commander mode settings",

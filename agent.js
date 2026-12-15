@@ -78,15 +78,31 @@ import { join } from 'node:path';
 import {
   COMMANDER_PROTOCOL,
   DELEGATE_BOARD_CONTEXT_TEXT,
+  PLAN_CONFIRM_LABEL,
+  PLAN_QUESTION_ID,
   SKILL_DESCRIPTION,
   SKILL_NAME,
   SKILL_WHEN_TO_USE,
   renderModeOpening,
   renderReturnBudget,
 } from './lib/protocol.js';
-import { DISPATCH_TOOLS, bindTaskOwnerOnDispatch, extractCreatedTaskId } from './lib/board-owner-bind.js';
+import { DISPATCH_TOOLS, bindTaskOwnerOnDispatch, extractCreatedTaskId, parseToolArguments } from './lib/board-owner-bind.js';
 import { resolveConfig } from './lib/config.js';
 import { applyAttentionRestriction, installPromptSurface } from './lib/attention-surface.js';
+import { commanderAllowDenial, isCommanderToolAllowed } from './lib/commander-allowlist.js';
+import { createHygieneController, renderHygieneSummary } from './lib/hygiene.js';
+import { LEAD_ROLE_TEXT } from './lib/lead-role.js';
+import { createTaskReportRegistry, createTaskReportTool, TASK_REPORT_TOOL_NAME } from './lib/task-report.js';
+import {
+  buildActiveLeadBudgetDenial,
+  buildMessageBudgetDenial,
+  buildOpenTaskBudgetDenial,
+  collectActiveLeadIds,
+  countOpenBoardTasks,
+  countOpenTimelineLeaves,
+  timelineArgsAddOpenLeaf,
+  MAX_DISPATCH_MESSAGES_PER_TURN,
+} from './lib/session-budget.js';
 import { installHousekeeping } from './lib/housekeeping.js';
 import {
   DEFAULT_BLOCKED_TOOLS,
@@ -128,9 +144,7 @@ import {
   markSlowSession,
   withTimeout,
 } from './lib/with-timeout.js';
-import { createAgentToolView } from './lib/agent-tool-view.js';
-import { PLAN_REMINDER_TEXT, createPlanReminder, createTimelineSource } from './lib/timeline-source.js';
-import { createWorkflowTool } from './lib/workflow-tool.js';
+import { PLAN_REMINDER_TEXT, createPlanReminder, createTimelineSource, renderPlanContext } from './lib/timeline-source.js';
 import { resolveRootSessionId } from './lib/root-session.js';
 import {
   BRANCH_LEDGER_FILE,
@@ -541,6 +555,23 @@ export function apply(ctx) {
       }
       offline = excludeWoken(offline, [...autoResumeState.woken]);
       if (offline.length === 0) return;
+      // 4.0.0：只唤醒仍持有未完成团队任务的下级；已完成/无任务的离线下级不再被叫醒。
+      try {
+        const board = getService('agentTeams');
+        if (board !== undefined && typeof board.listTasks === 'function') {
+          const tasks = await Promise.resolve(board.listTasks(agent));
+          if (Array.isArray(tasks)) {
+            const openOwners = new Set(tasks
+              .filter((task) => ['pending', 'in_progress'].includes(task?.status))
+              .map((task) => task?.ownerId)
+              .filter((owner) => typeof owner === 'string' && owner !== ''));
+            offline = offline.filter((row) => openOwners.has(row.id));
+          }
+        }
+      } catch (error) {
+        ctx.logger?.debug?.('commander-mode: 重启恢复读取未完成任务失败（忽略）：%o', error);
+      }
+      if (offline.length === 0) return;
 
       let capacity = { running: 0, limit: 0 };
       try {
@@ -653,6 +684,262 @@ export function apply(ctx) {
   const getService = (name) => {
     try {
       return typeof ctx.get === 'function' ? ctx.get(name) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  // ------------------------------------------------ 4.0.0：事实源 / 门禁状态 / 自动清理 ---
+  const statePollCounts = new Map();
+  const nudgedTurns = new Set();
+  const timelineSource = createTimelineSource({ getService, logger: ctx.logger });
+  const planReminder = createPlanReminder({ planSource: timelineSource, logger: ctx.logger });
+  const planApprovals = new Map();
+  const dispatchMessageCounts = new Map();
+  let hygieneStateDir;
+  try {
+    hygieneStateDir = resolveStateDir({ stateDir: readOptions().stateDir });
+  } catch {
+    hygieneStateDir = undefined;
+  }
+  const hygiene = createHygieneController({
+    ctx,
+    getOptions: () => readOptions(),
+    getService,
+    logger: ctx.logger,
+    stateDir: hygieneStateDir,
+    archiveDir: hygieneStateDir === undefined ? undefined : join(hygieneStateDir, 'archive'),
+  });
+  const hygieneRunning = new WeakSet();
+  const scheduleHygieneSweep = (agent) => {
+    try {
+      if (agent === undefined || agent === null) return;
+      if (isDelegatedAgent(agent)) return;
+      if (hygieneRunning.has(agent)) return;
+      hygieneRunning.add(agent);
+      const timer = setTimeout(() => {
+        try {
+          void hygiene.sweep(agent)
+            .catch((error) => ctx.logger?.warn?.('commander-mode: 自动清理失败（忽略）：%o', error))
+            .finally(() => hygieneRunning.delete(agent));
+        } catch (error) {
+          hygieneRunning.delete(agent);
+          ctx.logger?.debug?.('commander-mode: 自动清理调度异常（忽略）：%o', error);
+        }
+      }, 0);
+      timer.unref?.();
+    } catch {
+      // 调度失败不能影响主流程。
+    }
+  };
+  const resultTextOf = (value) => {
+    const parts = [];
+    const push = (item) => {
+      if (typeof item === 'string') {
+        parts.push(item);
+        return;
+      }
+      if (Array.isArray(item)) {
+        for (const entry of item) push(entry);
+        return;
+      }
+      if (item !== null && typeof item === 'object') {
+        if (typeof item.text === 'string') parts.push(item.text);
+        if (item.content !== undefined) push(item.content);
+        if (item.message?.content !== undefined) push(item.message.content);
+        if (item.answer !== undefined) push(item.answer);
+      }
+    };
+    try {
+      push(value);
+      parts.push(JSON.stringify(value));
+    } catch {
+      // 循环引用等忽略：已有文本仍可用于判定。
+    }
+    return parts.join('\n');
+  };
+  const planSignatureOf = (agent) => {
+    try {
+      const timeline = getService('timeline');
+      if (timeline === undefined || typeof timeline.stateOf !== 'function') return '';
+      const state = timeline.stateOf(agent?.session);
+      const trees = Array.isArray(state?.view?.trees) ? state.view.trees : [];
+      if (trees.length === 0) return '';
+      return JSON.stringify(trees.map((tree) => ({
+        id: tree.id,
+        title: tree.title,
+        tasks: (Array.isArray(tree.tasks) ? tree.tasks : []).map((task) => ({
+          id: task.id,
+          title: task.title,
+          parent: task.parent ?? null,
+        })),
+      })));
+    } catch {
+      return '';
+    }
+  };
+  const evaluateTimelineTreeGate = (exec, toolName) => {
+    try {
+      if (toolName !== 'timeline_tree' || isDelegatedAgent(exec?.agent)) return undefined;
+      const args = parseToolArguments(exec?.arguments);
+      if (args?.action !== 'start') return undefined;
+      const timeline = getService('timeline');
+      if (timeline === undefined || typeof timeline.stateOf !== 'function') return undefined;
+      const state = timeline.stateOf(exec.agent.session);
+      const trees = Array.isArray(state?.view?.trees) ? state.view.trees : [];
+      const open = trees.find((tree) => (Array.isArray(tree.tasks) ? tree.tasks : [])
+        .some((task) => !['done', 'retired'].includes(task.status)));
+      if (open === undefined) return undefined;
+      return {
+        kind: 'deny',
+        reason: [
+          `**不能新建第二棵活动树**：当前树「${open.title || open.id}」还有未完成/未归档任务。`,
+          '先把当前树的任务收口（done/retired）并关闭；清理器会归档并自动移除已关闭旧树后，再开始下一个项目/阶段。',
+        ].join('\n'),
+      };
+    } catch {
+      return undefined;
+    }
+  };
+  const evaluatePlanConfirmGate = (exec, toolName) => {
+    try {
+      if (!DISPATCH_TOOLS.includes(toolName) || isDelegatedAgent(exec?.agent)) return undefined;
+      if (readOptions().confirmPlan === false) return undefined;
+      const timeline = getService('timeline');
+      if (timeline === undefined || typeof timeline.stateOf !== 'function') return undefined;
+      const state = timeline.stateOf(exec.agent.session);
+      const trees = Array.isArray(state?.view?.trees) ? state.view.trees : [];
+      if (trees.length === 0) {
+        return {
+          kind: 'deny',
+          reason: [
+            '**还没有计划树，不能派发**：先用 `timeline_tree` 建树、`timeline_tasks` 写清目标/验收/子任务；',
+            `然后用 \`ask_user_question\`（问题 id \`${PLAN_QUESTION_ID}\`，推荐选项「${PLAN_CONFIRM_LABEL}」）让用户确认，再派发。`,
+          ].join('\n'),
+        };
+      }
+      const sessionId = sessionIdOf(exec.agent);
+      const signature = planSignatureOf(exec.agent);
+      if (sessionId !== undefined && signature !== '' && planApprovals.get(sessionId) === signature) return undefined;
+      return {
+        kind: 'deny',
+        reason: [
+          '**计划尚未获得用户确认**：确认之前不能派活。',
+          `请先用 \`ask_user_question\` 问用户（问题 id 用 \`${PLAN_QUESTION_ID}\`，选项包含「${PLAN_CONFIRM_LABEL}」）；`,
+          '用户确认后本会话会记录计划签名；若计划任务结构变化，需要重新确认。',
+        ].join('\n'),
+      };
+    } catch {
+      return undefined;
+    }
+  };
+  const evaluateSessionBudgetGate = async (exec, toolName) => {
+    try {
+      if (isDelegatedAgent(exec?.agent)) return undefined;
+      const options = readOptions();
+      if (toolName === 'timeline_tasks') {
+        const limit = Number(options.maxOpenTasks ?? 0);
+        if (!(limit > 0)) return undefined;
+        const timeline = getService('timeline');
+        if (timeline === undefined || typeof timeline.stateOf !== 'function') return undefined;
+        const state = timeline.stateOf(exec.agent.session);
+        const args = parseToolArguments(exec.arguments);
+        if (!timelineArgsAddOpenLeaf(state, args)) return undefined;
+        const current = countOpenTimelineLeaves(state);
+        if (current < limit) return undefined;
+        return buildOpenTaskBudgetDenial({ limit, current, tool: toolName });
+      }
+      if (toolName === 'team_task_create') {
+        const limit = Number(options.maxOpenBoardTasks ?? 0);
+        if (!(limit > 0)) return undefined;
+        const agentTeams = getService('agentTeams');
+        if (agentTeams === undefined || typeof agentTeams.listTasks !== 'function') return undefined;
+        const tasks = await Promise.resolve(agentTeams.listTasks(exec.agent));
+        const current = countOpenBoardTasks(tasks);
+        if (current < limit) return undefined;
+        return buildOpenTaskBudgetDenial({ limit, current, tool: toolName });
+      }
+      if (toolName === 'subagent' || toolName === 'subagent_fork') {
+        const limit = Number(options.maxActiveLeads ?? 0);
+        if (!(limit > 0)) return undefined;
+        const parentSessionId = sessionIdOf(exec?.agent);
+        if (parentSessionId === undefined) return undefined;
+        const agentsService = getService('agents');
+        const agentTeams = getService('agentTeams');
+        const agents = typeof agentsService?.list === 'function' ? agentsService.list() : [];
+        let boardTasks = [];
+        if (typeof agentTeams?.listTasks === 'function') {
+          try {
+            const listed = await Promise.resolve(agentTeams.listTasks(exec.agent));
+            if (Array.isArray(listed)) boardTasks = listed;
+          } catch {
+            boardTasks = [];
+          }
+        }
+        const active = collectActiveLeadIds({
+          agents: Array.isArray(agents) ? agents : [],
+          parentSessionId,
+          boardTasks,
+        });
+        if (active.size < limit) return undefined;
+        return buildActiveLeadBudgetDenial({ limit, current: active.size, activeIds: [...active], tool: toolName });
+      }
+      return undefined;
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 活跃预算判定异常（放行）：%o', error);
+      return undefined;
+    }
+  };
+  const evaluateDispatchMessageGate = (exec, toolName) => {
+    try {
+      if (toolName !== 'send_message' || isDelegatedAgent(exec?.agent)) return undefined;
+      const sessionId = sessionIdOf(exec?.agent);
+      if (sessionId === undefined) return undefined;
+      const count = dispatchMessageCounts.get(sessionId) ?? 0;
+      if (count >= MAX_DISPATCH_MESSAGES_PER_TURN) return buildMessageBudgetDenial({ count });
+      dispatchMessageCounts.set(sessionId, count + 1);
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  // 4.0.0：结构化任务报告 + 独立 verifier 完成门禁状态。
+  const taskReports = createTaskReportRegistry();
+  const rootIdForAgent = (agent) => {
+    try {
+      const sessionId = sessionIdOf(agent);
+      if (sessionId === undefined) return undefined;
+      const agentsService = getService('agents');
+      const resolved = resolveRootSessionId({
+        agent,
+        sessionId,
+        getAgent: typeof agentsService?.get === 'function' ? (id) => agentsService.get(id) : undefined,
+      });
+      return typeof resolved === 'string' && resolved !== '' ? resolved : sessionId;
+    } catch {
+      return sessionIdOf(agent);
+    }
+  };
+  const evaluateVerificationGate = (exec, toolName) => {
+    try {
+      if (isDelegatedAgent(exec?.agent) && toolName === TASK_REPORT_TOOL_NAME) return undefined;
+      const args = parseToolArguments(exec?.arguments);
+      const rootId = rootIdForAgent(exec?.agent);
+      if (rootId === undefined) return undefined;
+      const actorSessionId = sessionIdOf(exec?.agent) ?? '';
+      if (toolName === 'team_task_update' && args?.action === 'complete' && typeof args?.task_id === 'string') {
+        const verdict = taskReports.evaluateCompletion({ rootId, taskId: args.task_id, actorSessionId });
+        if (!verdict.ok) return { kind: 'deny', reason: verdict.reason };
+      }
+      if (toolName === 'timeline_tasks' && Array.isArray(args?.tasks)) {
+        const doneIds = args.tasks.filter((task) => task?.status === 'done' && typeof task?.id === 'string').map((task) => task.id);
+        for (const taskId of doneIds) {
+          const verdict = taskReports.evaluateCompletion({ rootId, taskId, actorSessionId });
+          if (!verdict.ok) return { kind: 'deny', reason: verdict.reason };
+        }
+      }
+      return undefined;
     } catch {
       return undefined;
     }
@@ -899,6 +1186,24 @@ export function apply(ctx) {
     },
   });
 
+  // 4.0.0：L1 小组长专属角色块（与指挥官共用 preset scope，但职责相反）。
+  ctx.systemPrompt.section({
+    name: 'commander:lead-role',
+    order: SECTION_ORDER + 1,
+    text: (context) => {
+      try {
+        const agent = context?.agent;
+        if (agent === undefined || agent === null) return '';
+        if (!isDelegatedAgent(agent)) return '';
+        const depth = agent?.session?.header?.delegationDepth;
+        if (depth !== 1) return '';
+        return LEAD_ROLE_TEXT;
+      } catch {
+        return '';
+      }
+    },
+  });
+
   // ------------------------------------------------------ 运行时上下文 ---
 
   // `systemPrompt.context` 是**每轮**下发的运行时上下文（与用户请求同一条消息），
@@ -922,6 +1227,31 @@ export function apply(ctx) {
           // `applyContextBudget` 按优先级把整段换成摘要（而不是砍半句话）。
           // 优先级：额度已满（当轮就必须照做）> 重启后续做（决定要不要新建）> 谷峰暂停（只读结论）。
           const sections = [];
+          // 4.0.0：时间线计划快照 + 自动清理摘要（每轮只占一行/受预算裁剪）。
+          {
+            try {
+              const plan = timelineSource.read(agent.session);
+              const planText = renderPlanContext(plan, { maxTasks: 6, maxChars: 1200 });
+              if (planText !== '') {
+                sections.push({
+                  key: 'plan',
+                  text: planText,
+                  summary: '时间线计划快照（明细见 timeline_read / timeline_pull）',
+                  priority: 2,
+                });
+              }
+            } catch (error) {
+              ctx.logger?.debug?.('commander-mode: 渲染时间线计划快照失败（忽略）：%o', error);
+            }
+            try {
+              const hygieneText = renderHygieneSummary(hygiene.lastSummary(sessionIdOf(agent)));
+              if (hygieneText !== '') {
+                sections.push({ key: 'hygiene', text: hygieneText, summary: hygieneText, priority: 2 });
+              }
+            } catch {
+              // 清理摘要失败不影响上下文。
+            }
+          }
           // 1.99.21：额度已满时，把「只能复用、不能新建」+ 可复用名单摆到眼前。
           {
             const quotaView = readBranchQuotaView(agent);
@@ -2216,6 +2546,27 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 派发认主调度失败（忽略）：%o', error);
     }
+    // 4.0.0：确认回答记录、计划缓存失效与自动清理调度。
+    try {
+      const agent = exec?.agent;
+      if (exec?.name === 'ask_user_question' && agent !== undefined && agent !== null && !isDelegatedAgent(agent)) {
+        if (resultTextOf(_result).includes(PLAN_CONFIRM_LABEL)) {
+          const sig = planSignatureOf(agent);
+          if (sig !== '') {
+            planApprovals.set(sessionIdOf(agent), sig);
+            ctx.logger?.info?.('commander-mode: 已记录计划确认（会话 %s）', String(sessionIdOf(agent)));
+          }
+        }
+      }
+      if (typeof exec?.name === 'string' && exec.name.startsWith('timeline_')) {
+        timelineSource.invalidate(sessionIdOf(agent));
+      }
+      if (['timeline_tree', 'timeline_tasks', 'team_task_create', 'team_task_update', 'subagent', 'subagent_fork', 'send_message'].includes(exec?.name)) {
+        scheduleHygieneSweep(agent);
+      }
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 后置钩子异常（忽略）：%o', error);
+    }
     return typeof next === 'function' ? next() : undefined;
   });
 
@@ -2318,6 +2669,38 @@ export function apply(ctx) {
         return channelDecision;
       }
 
+      // 4.0.0：指挥官工具 allow-list。不依赖启动时一次 restrict 快照，
+      // skill 动态带出的执行工具（cua_run_code / document_* / ssh_* …）同样在这里被拒。
+      {
+        const waitDecision = evaluateWaitForbidden({ name: toolName });
+        if (waitDecision !== undefined) return waitDecision;
+      }
+      if (toolName !== '' && !isDelegatedAgent(exec?.agent) && !isCommanderToolAllowed(toolName)) {
+        ctx.logger?.info?.('commander-mode: 拒绝指挥官调用清单外工具 %s', toolName);
+        return commanderAllowDenial(toolName);
+      }
+      // 小组长/子智能体不得加载指挥官技能（身份冲突）。
+      if (toolName === 'skill' && isDelegatedAgent(exec?.agent)) {
+        const args = parseToolArguments(exec?.arguments);
+        if (args?.name === SKILL_NAME) {
+          return {
+            kind: 'deny',
+            reason: '你是被委派的小组长/子智能体，不要加载 `commander-mode` 指挥官技能；你的职责是完成具体任务并回传证据，不是“不执行操作”。',
+          };
+        }
+      }
+      // 生命周期门禁：单活动树 / 计划确认 / 活跃团队与任务预算。
+      {
+        const treeGate = evaluateTimelineTreeGate(exec, toolName);
+        if (treeGate !== undefined) return treeGate;
+        const planGate = evaluatePlanConfirmGate(exec, toolName);
+        if (planGate !== undefined) return planGate;
+        const budgetGate = await evaluateSessionBudgetGate(exec, toolName);
+        if (budgetGate !== undefined) return budgetGate;
+        const messageGate = evaluateDispatchMessageGate(exec, toolName);
+        if (messageGate !== undefined) return messageGate;
+      }
+
   // 3.0.0：分支上限硬门禁在本监听尾部（放行之前才占额度）。
       // 原因：被授权门禁拒掉的尝试并没有真的派出去，不能占额度；而放行时的预留位必须在
       // 「一定会执行工具」之后才占。
@@ -2385,6 +2768,12 @@ export function apply(ctx) {
           ctx.logger?.info?.('commander-mode: 拒绝指挥官自己写团队任务进度（%s）', toolName);
           return boardDecision;
         }
+      }
+
+      // 4.0.0：独立验收完成门禁（放在任务板写入角色门禁之后：指挥官仍先得到“进度归小组长”的拒因）。
+      {
+        const verificationGate = evaluateVerificationGate(exec, toolName);
+        if (verificationGate !== undefined) return verificationGate;
       }
 
       // 「禁止等待子智能体」：本模式里任何 agent 调 `wait_agent` **无条件拒绝**。
@@ -2789,40 +3178,67 @@ export function apply(ctx) {
     });
   }
 
-  // ------------------------------------------------------ 工作流工具（1.98.0） ---
-
-  // `commander_workflow` 只给**指挥者本人**（`isDelegatedAgent` 为假）。
-  // 引擎由根行（workflow-host）通过 `commanderWorkflow` 服务提供；服务没就绪时工具仍在，
-  // 但调用会给出可执行的错误文案（而不是让工具凭空消失、模型不知道发生了什么）。
+  // 4.0.0：结构化任务报告工具（L1 / verifier 用；根会话被 allow-list 拦下）。
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['tools'], (toolCtx) => {
-      try {
-        toolCtx.effect(() => {
-          const gate = createAgentToolView({
-            tools: [
-              createWorkflowTool({
-                getEngine: (agent) => {
-                  const service = typeof toolCtx.get === 'function' ? toolCtx.get('commanderWorkflow') : undefined;
-                  if (service === undefined || service === null) {
-                    throw new Error(
-                      '工作流服务没有就绪（commander-workflow 行未激活或加载失败）：编排能力暂时不可用。'
-                        + '请联系用户检查「设置 → 插件」里 commander-workflow 这一行。',
-                    );
-                  }
-                  return service.engineForAgent(agent);
-                },
-              }),
-            ],
-            // 3.0.0：只剩工作流工具。判据仍然每次列工具时重新求值（会话头可能迟到）。
-            visible: (agent) => isDelegatedAgent(agent) === false,
+    try {
+      ctx.inject(['tools'], (toolCtx) => {
+        try {
+          const definition = createTaskReportTool({
+            registry: taskReports,
+            getRootId: (agent) => rootIdForAgent(agent),
+            getSessionId: (agent) => sessionIdOf(agent),
           });
-          return toolCtx.tools.include(gate.view);
-        }, 'commander-mode: workflow tool');
-        toolCtx.logger?.info?.('commander-mode: 工作流工具已注册（commander_workflow，仅指挥者本人）');
-      } catch (error) {
-        ctx.logger?.warn?.('commander-mode: 工作流工具接线失败，本会话没有编排通道：%o', error);
+          if (typeof toolCtx.effect === 'function') {
+            toolCtx.effect(() => toolCtx.tools.register(definition), 'commander-mode: task-report tool');
+          } else if (typeof toolCtx.tools?.register === 'function') {
+            toolCtx.tools.register(definition);
+          }
+        } catch (error) {
+          ctx.logger?.warn?.('commander-mode: 注册 commander_task_report 失败（仅损失结构化报告通道）：%o', error);
+        }
+      });
+    } catch (error) {
+      ctx.logger?.warn?.('commander-mode: task-report 工具接线失败：%o', error);
+    }
+  }
+
+  // 4.0.0：自动清理触发（事件 + 定时节流）。
+  try {
+    if (typeof ctx.on === 'function') {
+      ctx.on('session/event', (session, event) => {
+        try {
+          if (event?.type === 'turn/start') {
+            const id = typeof session?.id === 'string' ? session.id : '';
+            if (id !== '') dispatchMessageCounts.delete(id);
+            return;
+          }
+          if (event?.type !== 'turn/end') return;
+          const sessionId = typeof session?.id === 'string' ? session.id : '';
+          if (sessionId === '') return;
+          const agentsService = getService('agents');
+          const agent = typeof agentsService?.get === 'function' ? agentsService.get(sessionId) : undefined;
+          if (agent !== undefined && agent !== null) scheduleHygieneSweep(agent);
+        } catch {
+          // 忽略清理调度错误。
+        }
+      });
+    }
+    const intervalMs = Math.max(1000, Number(readOptions().hygiene?.sweepIntervalMs) || 60_000);
+    const timer = setInterval(() => {
+      try {
+        const agentsService = getService('agents');
+        const list = typeof agentsService?.list === 'function' ? agentsService.list() : [];
+        for (const agent of Array.isArray(list) ? list : []) {
+          if (isDelegatedAgent(agent) === false) scheduleHygieneSweep(agent);
+        }
+      } catch {
+        // 忽略。
       }
-    });
+    }, intervalMs);
+    timer.unref?.();
+    if (typeof ctx.effect === 'function') ctx.effect(() => () => clearInterval(timer));
+  } catch {
+    // 自动清理接线失败不影响模式加载。
   }
 
   ctx.logger?.info?.('commander-mode: 模式行就绪（配置来自 commanderSettings 服务）');

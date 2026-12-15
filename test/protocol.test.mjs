@@ -81,9 +81,10 @@ test('skill 的名字/描述：不再提任务登记册', () => {
 });
 
 test('每轮注入的 section 有字符预算（加规则前先删等价冗余）', () => {
-  // 3.0.0 实测 15,180 字符上下；留出余量但不允许无限膨胀。
-  assert.ok(SECTION.length <= 21_700, `section 太长：${SECTION.length}`);
-  assert.ok(SECTION.length >= 8_000, `section 异常地短：${SECTION.length}`);
+  // 4.0.0：常驻协议目标 ≤6000 字符；详细手册移到 COMMANDER_PROTOCOL（按需 skill）。
+  assert.ok(SECTION.length <= 6_000, `section 太长：${SECTION.length}`);
+  assert.ok(SECTION.length >= 500, `section 异常地短：${SECTION.length}`);
+  assert.ok(COMMANDER_PROTOCOL.length < SECTION.length * 3, '长文应保持可选的短手册，不要又变成巨无霸');
 });
 
 test('长文（skill 正文）有字符预算，且六段工作流仍按需引用', () => {

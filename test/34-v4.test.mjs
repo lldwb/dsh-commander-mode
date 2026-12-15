@@ -1,0 +1,322 @@
+/**
+ * 4.0.0 新核心模块测试：allow-list、自动清理/归档/自动删树、结构化报告与
+ * 独立 verifier 完成门禁、活跃任务预算、精简协议与 schema 契约。
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import {
+  COMMANDER_ALLOWED_TOOLS,
+  commanderAllowDenial,
+  isCommanderToolAllowed,
+} from '../lib/commander-allowlist.js';
+import {
+  buildTreeWithRetired,
+  createHygieneController,
+  isTreeClosed,
+  normalizeHygieneConfig,
+  renderHygieneSummary,
+  selectExpiredTimelineTasks,
+  selectRemovableClosedTrees,
+} from '../lib/hygiene.js';
+import { LEAD_ROLE_TEXT } from '../lib/lead-role.js';
+import { COMMANDER_PROTOCOL, renderCommanderSection } from '../lib/protocol.js';
+import {
+  buildActiveLeadBudgetDenial,
+  buildOpenTaskBudgetDenial,
+  collectActiveLeadIds,
+  countOpenBoardTasks,
+  countOpenTimelineLeaves,
+  timelineArgsAddOpenLeaf,
+} from '../lib/session-budget.js';
+import {
+  createTaskReportRegistry,
+  createTaskReportTool,
+  TASK_REPORT_TOOL_NAME,
+} from '../lib/task-report.js';
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'commander-v4-'));
+}
+
+function task(overrides = {}) {
+  return {
+    id: 't-1',
+    parent: null,
+    title: '任务',
+    description: '范围',
+    status: 'pending',
+    done: [0, 1],
+    timeShare: 1,
+    remaining: null,
+    mode: 'serial',
+    note: '',
+    details: '',
+    priority: null,
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    ...overrides,
+  };
+}
+
+function treeOf(id, tasks, extra = {}) {
+  return {
+    id,
+    title: `树 ${id}`,
+    description: '',
+    createdAt: 1_000,
+    lastTaskUpdate: Math.max(...tasks.map((item) => item.updatedAt ?? 0), 1_000),
+    tasks,
+    ...extra,
+  };
+}
+
+test('4.0.0 allow-list：只保留安排/沟通类工具，执行与源码侦察全部拒绝', () => {
+  for (const tool of COMMANDER_ALLOWED_TOOLS) assert.equal(isCommanderToolAllowed(tool), true);
+  for (const tool of ['read', 'grep', 'glob', 'read_image', 'write', 'edit', 'pwsh', 'bash', 'cua_run_code', 'commander_workflow', 'workflow', 'document_convert', 'git_commit', 'commander_task_report', 'todo_write']) {
+    assert.equal(isCommanderToolAllowed(tool), false, `${tool} 不应在指挥官 allow-list 中`);
+    assert.equal(commanderAllowDenial(tool).kind, 'deny');
+    assert.ok(commanderAllowDenial(tool).reason.includes(tool));
+  }
+  assert.equal(isCommanderToolAllowed(''), false);
+  assert.equal(isCommanderToolAllowed(undefined), false);
+});
+
+test('4.0.0 hygiene 纯函数：只退休超期叶子；paused/done/retired 与分组不动', () => {
+  const config = normalizeHygieneConfig({
+    stalePendingMs: 1_000,
+    staleActiveMs: 2_000,
+    staleBlockedMs: 3_000,
+    closedTreeRetentionMs: 1_000,
+  });
+  const tree = treeOf('tree-1', [
+    task({ id: 'group', status: 'active', updatedAt: 1_000 }),
+    task({ id: 'a', parent: 'group', status: 'pending', updatedAt: 1_000 }),
+    task({ id: 'b', parent: 'group', status: 'active', updatedAt: 1_000 }),
+    task({ id: 'c', parent: 'group', status: 'paused', updatedAt: 1_000 }),
+    task({ id: 'd', parent: 'group', status: 'done', updatedAt: 1_000 }),
+  ]);
+  const now = 11_000;
+  const expired = selectExpiredTimelineTasks(tree, { now, config });
+  assert.deepEqual(expired.sort(), ['a', 'b']);
+  const next = buildTreeWithRetired(tree, expired, now);
+  assert.equal(tree.tasks.find((item) => item.id === 'a').status, 'pending', '不原地修改');
+  assert.equal(next.tasks.find((item) => item.id === 'a').status, 'retired');
+  assert.equal(next.tasks.find((item) => item.id === 'b').status, 'retired');
+  assert.equal(next.tasks.find((item) => item.id === 'c').status, 'paused');
+  assert.equal(next.tasks.find((item) => item.id === 'd').status, 'done');
+  assert.ok(next.tasks.find((item) => item.id === 'a').note.includes('自动清理'));
+  assert.equal(isTreeClosed(next), false);
+  const closed = buildTreeWithRetired(next, ['c'], now);
+  assert.equal(isTreeClosed(closed), true);
+  assert.deepEqual(selectRemovableClosedTrees({ view: { trees: [closed] } }, { now: now + 1_001, config }), ['tree-1']);
+  assert.deepEqual(selectRemovableClosedTrees({ view: { trees: [closed] } }, { now: now + 5, config }), []);
+});
+
+test('4.0.0 hygiene：已关闭树全自动归档并经官方 append(remove) 删除（不走 edit(remove)）', async () => {
+  const root = tempDir();
+  const archiveDir = path.join(root, 'archive');
+  const stateDir = path.join(root, 'state');
+  const closed = treeOf('tree-old', [task({ id: 't-done', status: 'done', updatedAt: 1_000 })]);
+  const open = treeOf('tree-open', [task({ id: 't-open', status: 'active', updatedAt: 1_000 })]);
+  let state = {
+    view: {
+      trees: [closed, open],
+      activeTreeId: 'tree-open',
+      annotations: [
+        { id: 'note-1', target: { kind: 'tree', tree: 'tree-old' }, text: '旧树讨论', createdAt: 1, reply: null },
+        { id: 'note-2', target: { kind: 'tree', tree: 'tree-open' }, text: '活动树讨论', createdAt: 1, reply: null },
+      ],
+    },
+  };
+  const calls = [];
+  const timeline = {
+    available: () => true,
+    stateOf: () => state,
+    append: async (_session, type, record) => {
+      calls.push({ type, record });
+      if (type === 'plugin:timeline/remove') {
+        const trees = state.view.trees.filter((item) => item.id !== record.treeId);
+        state = {
+          ...state,
+          view: {
+            ...state.view,
+            trees,
+            activeTreeId: state.view.activeTreeId === record.treeId ? (trees[0]?.id ?? null) : state.view.activeTreeId,
+            annotations: state.view.annotations.filter((note) => note.target.kind === 'report' || note.target.tree !== record.treeId),
+          },
+        };
+      }
+    },
+    edit: () => { throw new Error('不得调用 edit(remove)'); },
+  };
+  const controller = createHygieneController({
+    ctx: { logger: { info: () => {}, warn: () => {}, debug: () => {} } },
+    getOptions: () => ({ hygiene: { closedTreeRetentionMs: 0, stalePendingMs: 100_000, staleActiveMs: 100_000, staleBlockedMs: 100_000, completedRetentionMs: 100_000, ownerReclaimMs: 100_000 } }),
+    getService: (name) => (name === 'timeline' ? timeline : undefined),
+    stateDir,
+    archiveDir,
+    now: () => 10_000,
+  });
+  const summary = await controller.sweep({ id: 'session-root', session: { id: 'session-root' } });
+  assert.equal(summary.removedTrees, 1);
+  assert.equal(summary.archivedTrees, 1);
+  assert.ok(calls.some((call) => call.type === 'plugin:timeline/remove' && call.record.treeId === 'tree-old'));
+  assert.deepEqual(state.view.trees.map((item) => item.id), ['tree-open']);
+  assert.ok(state.view.annotations.some((note) => note.id === 'note-2'));
+  assert.ok(!state.view.annotations.some((note) => note.id === 'note-1'));
+  const archived = fs.readFileSync(path.join(archiveDir, 'session-root.jsonl'), 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line));
+  const record = archived.find((item) => item.kind === 'timeline-tree');
+  assert.ok(record);
+  assert.equal(record.tree.id, 'tree-old');
+  assert.ok(record.annotations.some((note) => note.id === 'note-1'));
+  assert.ok(renderHygieneSummary(summary).includes('自动移除 1 棵已关闭树'));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('4.0.0 hygiene：归档写失败时禁止删除树（fail-closed）', async () => {
+  const root = tempDir();
+  const blocker = path.join(root, 'archive-blocker');
+  fs.writeFileSync(blocker, 'not a directory', 'utf8');
+  const closed = treeOf('tree-old', [task({ id: 't-done', status: 'done', updatedAt: 1_000 })]);
+  const state = { view: { trees: [closed], activeTreeId: 'tree-old', annotations: [] } };
+  const calls = [];
+  const timeline = {
+    available: () => true,
+    stateOf: () => state,
+    append: async (_session, type) => { calls.push(type); },
+  };
+  const controller = createHygieneController({
+    ctx: { logger: { info: () => {}, warn: () => {}, debug: () => {} } },
+    getOptions: () => ({ hygiene: { closedTreeRetentionMs: 0, stalePendingMs: 100_000, staleActiveMs: 100_000, staleBlockedMs: 100_000, completedRetentionMs: 100_000, ownerReclaimMs: 100_000 } }),
+    getService: (name) => (name === 'timeline' ? timeline : undefined),
+    stateDir: path.join(root, 'state'),
+    archiveDir: path.join(blocker, 'archive'),
+    now: () => 10_000,
+  });
+  const summary = await controller.sweep({ id: 'session-root', session: { id: 'session-root' } });
+  assert.equal(summary.removedTrees, 0);
+  assert.ok(!calls.includes('plugin:timeline/remove'));
+  assert.equal(state.view.trees.length, 1);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('4.0.0 hygiene：任务板过期/完成清理 + 失联 owner 回收', async () => {
+  const root = tempDir();
+  let now = 1_000;
+  const tasks = [
+    { id: 'task-1', revision: 1, subject: '完成', description: '', status: 'completed', blockedBy: [], writeScopes: [], ready: true, writeScopeWarnings: [] },
+    { id: 'task-2', revision: 1, subject: '无主', description: '', status: 'pending', blockedBy: [], writeScopes: [], ready: true, writeScopeWarnings: [] },
+    { id: 'task-3', revision: 1, subject: '失联', description: '', status: 'in_progress', ownerId: 'session-dead', blockedBy: [], writeScopes: [], ready: true, writeScopeWarnings: [] },
+  ];
+  const updates = [];
+  const agentTeams = {
+    listTasks: () => tasks,
+    updateTask: async (_agent, request) => {
+      updates.push(request);
+      const target = tasks.find((item) => item.id === request.taskId);
+      if (target !== undefined) {
+        if (request.action === 'delete') target.status = 'deleted';
+        if (request.action === 'release') { target.status = 'pending'; delete target.ownerId; }
+        target.revision += 1;
+      }
+      return target;
+    },
+  };
+  const controller = createHygieneController({
+    ctx: { logger: { info: () => {}, warn: () => {}, debug: () => {} } },
+    getOptions: () => ({ hygiene: { completedRetentionMs: 1_000, stalePendingMs: 1_000, ownerReclaimMs: 1_000 } }),
+    getService: (name) => (name === 'agentTeams' ? agentTeams : undefined),
+    isOwnerLive: () => false,
+    stateDir: path.join(root, 'state'),
+    archiveDir: path.join(root, 'archive'),
+    now: () => now,
+  });
+  const agent = { id: 'session-root', session: { id: 'session-root' } };
+  await controller.sweep(agent);
+  now = 6_000;
+  const summary = await controller.sweep(agent);
+  assert.equal(summary.releasedOwners, 1);
+  assert.equal(summary.deletedBoardTasks, 2);
+  assert.ok(updates.some((item) => item.taskId === 'task-1' && item.action === 'delete'));
+  assert.ok(updates.some((item) => item.taskId === 'task-2' && item.action === 'delete'));
+  assert.ok(updates.some((item) => item.taskId === 'task-3' && item.action === 'release'));
+  assert.equal(tasks.find((item) => item.id === 'task-3').status, 'pending');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('4.0.0 task-report：ready + 独立 verifier verdict=pass 才允许完成', async () => {
+  const registry = createTaskReportRegistry();
+  const tool = createTaskReportTool({ registry, getRootId: () => 'root-1', getSessionId: (agent) => agent?.session?.id });
+  const lead = { session: { id: 'session-lead' } };
+  const verifier = { session: { id: 'session-verifier' } };
+  assert.equal(TASK_REPORT_TOOL_NAME, 'commander_task_report');
+  assert.equal((await tool.execute({ task_id: 't-1', kind: 'ready', summary: 'done', evidence: ['pytest: 13 passed'] }, { agent: lead })).ok, true);
+  assert.equal(registry.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'session-lead' }).ok, false);
+  await tool.execute({ task_id: 't-1', kind: 'verdict', verdict: 'pass', summary: '自查', evidence: ['我核过'] }, { agent: lead });
+  assert.equal(registry.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'session-lead' }).ok, false, '同一执行者不能当独立验收');
+  await tool.execute({ task_id: 't-1', kind: 'verdict', verdict: 'pass', summary: '独立验收通过', evidence: ['verifier 运行同一测试 13 passed'] }, { agent: verifier });
+  assert.equal(registry.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'session-lead' }).ok, true);
+  await assert.rejects(() => tool.execute({ task_id: 't-2', kind: 'ready', summary: '无证据', evidence: [] }, { agent: lead }), /evidence/u);
+  await assert.rejects(() => tool.execute({ task_id: 't-2', kind: 'verdict', verdict: 'pass', summary: '无证据', evidence: [] }, { agent: verifier }), /evidence/u);
+  assert.equal(tool.output.render({}, { ok: true, task_id: 't-1', recorded: 'ready' })[0].type, 'text');
+});
+
+test('4.0.0 活跃任务/团队预算纯函数与拒绝文案', () => {
+  const state = {
+    view: {
+      trees: [treeOf('tree-1', [
+        task({ id: 'g', status: 'active' }),
+        task({ id: 'leaf-a', parent: 'g', status: 'pending' }),
+        task({ id: 'leaf-b', parent: 'g', status: 'active' }),
+        task({ id: 'leaf-c', parent: 'g', status: 'done' }),
+        task({ id: 'leaf-d', parent: 'g', status: 'retired' }),
+      ])],
+    },
+  };
+  assert.equal(countOpenTimelineLeaves(state), 2);
+  assert.equal(timelineArgsAddOpenLeaf(state, { tasks: [{ id: 'leaf-e', title: '新任务' }] }), true);
+  assert.equal(timelineArgsAddOpenLeaf(state, { tasks: [{ id: 'leaf-a', status: 'done' }] }), false);
+  assert.equal(timelineArgsAddOpenLeaf(state, { tasks: [{ id: 'leaf-d', status: 'pending' }] }), true);
+  assert.equal(countOpenBoardTasks([{ status: 'pending' }, { status: 'in_progress' }, { status: 'completed' }, { status: 'deleted' }]), 2);
+  const active = collectActiveLeadIds({
+    parentSessionId: 'root',
+    agents: [
+      { id: 'lead-1', session: { header: { parentSession: 'root' } } },
+      { id: 'lead-2', session: { header: { parentSession: 'other' } } },
+    ],
+    boardTasks: [
+      { status: 'pending', ownerId: 'lead-3' },
+      { status: 'completed', ownerId: 'lead-4' },
+    ],
+  });
+  assert.deepEqual([...active].sort(), ['lead-1', 'lead-3']);
+  assert.ok(buildOpenTaskBudgetDenial({ limit: 30, current: 30, tool: 'timeline_tasks' }).reason.includes('上限 30'));
+  assert.ok(buildActiveLeadBudgetDenial({ limit: 4, current: 4, activeIds: ['lead-1'], tool: 'subagent' }).reason.includes('lead-1'));
+});
+
+test('4.0.0 精简协议：常驻 ≤6000 字符，无旧协议残留；字段与工具契约一致', () => {
+  const section = renderCommanderSection({});
+  assert.ok(section.length <= 6_000, `section ${section.length} 字符超预算`);
+  const all = `${section}\n${COMMANDER_PROTOCOL}\n${LEAD_ROLE_TEXT}`;
+  for (const gone of ['commander_workflow', 'evaluateTicketSettle', 'todo_write', '七态', 'Resume Brief', 'reassign', 'acceptance/scope', 'title/acceptance']) {
+    assert.equal(all.includes(gone), false, `4.0 模型文本仍残留旧口径：${gone}`);
+  }
+  assert.ok(section.includes('Timeline: tree='));
+  assert.ok(COMMANDER_PROTOCOL.includes('project-dev-workflow'));
+  for (const name of ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'subagent', 'subagent_fork', 'send_message']) {
+    assert.ok(all.includes(name), `模型文本缺少工具名 ${name}`);
+  }
+  assert.ok(section.includes('commander_task_report'));
+  assert.equal(COMMANDER_ALLOWED_TOOLS.includes('commander_task_report'), false, 'verifier 报告工具不对指挥官开放');
+  for (const tool of ['read', 'grep', 'glob', 'cua_run_code']) assert.equal(COMMANDER_ALLOWED_TOOLS.includes(tool), false);
+  const fields = section.match(/官方字段（([^）]+)）/u);
+  assert.ok(fields);
+  assert.deepEqual(fields[1].split('/'), ['subject', 'description', 'blocked_by', 'write_scopes']);
+  assert.ok(LEAD_ROLE_TEXT.includes('L1 小组长'));
+  assert.ok(LEAD_ROLE_TEXT.includes('不要加载 `commander-mode` 技能'));
+});

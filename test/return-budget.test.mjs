@@ -30,7 +30,7 @@ test('3.1.0：每轮注入的协议里有回传预算（≤1500 / session_read /
   const section = renderCommanderSection();
   assert.ok(section.includes('回传预算'), '协议必须点名「回传预算」');
   assert.ok(section.includes('≤1500'), '必须写出上限 1500 字符（带 ≤）');
-  assert.ok(section.includes('session_read'), '必须写明"要细节去它会话读"的工具名');
+  assert.ok(section.includes('证据路径'), '必须写明细节走证据路径/文件');
   assert.ok(
     section.includes('不得把下级原文粘进回复'),
     '必须禁止把下级原文粘进回复（否则长文本再进一次上下文）',
@@ -50,7 +50,7 @@ test('3.1.0：A2A 规则里有一条专门的回传预算规则（不会被别�
 test('3.1.0：长文 skill 的派发模板第一项就是回传预算', () => {
   assert.ok(COMMANDER_PROTOCOL.includes('回传预算'), '长文必须写回传预算');
   assert.ok(COMMANDER_PROTOCOL.includes('≤1500 字符'));
-  assert.ok(COMMANDER_PROTOCOL.includes('session_read'), '长文要给出读细节的通道');
+  assert.ok(COMMANDER_PROTOCOL.includes('证据路径') || COMMANDER_PROTOCOL.includes('证据文件'), '长文要给出读细节的通道');
   // 长文里要有"为什么"，而不只是命令（否则下次整理会被当成冗余删掉）。
   assert.ok(COMMANDER_PROTOCOL.includes('通知体量') || COMMANDER_PROTOCOL.includes('最终答复原文'));
 });

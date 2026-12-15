@@ -65,10 +65,8 @@ test('3.7.0：YAML 里不再出现任何能力行 id（能力行只在 lib/capab
     .map((line) => /^\s*- id: (.+?)\s*$/u.exec(line)?.[1])
     .filter((id) => id !== undefined);
   // 5.0.0：patch 只插入配置行 + 唯一的模式声明行。
-  // 1.98.0：新增工作流编排 Host 行（`commander-workflow`，顶层行，因为 relay 要收全局
-  //         `session/event`、引擎要跨会话持有），所以是三行。
-  // 2.0.0：「指挥者 · CC 模式」已移除，`preset-commander-cc` 随之删除。
-  assert.deepEqual(declared.sort(), ['commander-mode', 'commander-workflow', 'preset-commander']);
+  // 4.0.0：移除工作区级工作流第二通道（`commander-workflow`），只留配置行与模式声明行。
+  assert.deepEqual(declared.sort(), ['commander-mode', 'preset-commander']);
   for (const id of allCapabilityRowIds()) {
     assert.ok(!declared.includes(id), `YAML 不应再声明能力行 ${id}`);
   }

@@ -321,9 +321,10 @@ function spyNext(value = { kind: 'allow' }) {
 
 test('注册了指挥者 prompt section，名字与 order 是约定的', () => {
   const { record } = boot();
-  assert.equal(record.sections.length, 1);
+  assert.equal(record.sections.length, 2);
   assert.equal(record.sections[0].name, SECTION_NAME);
   assert.equal(record.sections[0].order, SECTION_ORDER);
+  assert.equal(record.sections[1].name, 'commander:lead-role');
   assert.equal(SECTION_NAME, 'commander:mode');
   // 排在 team 策略（600）之后、工具指导块之前。
   assert.equal(SECTION_ORDER, 650);
@@ -349,7 +350,7 @@ test('没有配置服务时用默认值降级（模式仍然成立）', () => {
   const made = makeCtx({ withSpecialistServices: false });
   // 没有任何服务：模式行仍要注册协议与门禁。
   apply(made.ctx);
-  assert.equal(made.record.sections.length, 1);
+  assert.equal(made.record.sections.length, 2);
   const text = made.record.sections[0].text({ agent: LEAD });
   assert.ok(text.includes('指挥者'));
   assert.ok(text.includes('ask_user_question'));
@@ -380,7 +381,7 @@ test('registerSkill: false 时不注册 skill', () => {
 test('没有 skills 服务的部署里不炸', () => {
   const { record } = boot({ withSkills: false });
   assert.equal(record.skills.length, 0);
-  assert.equal(record.sections.length, 1);
+  assert.equal(record.sections.length, 2);
   assert.ok(record.listeners.some((item) => item.event === 'tools/pre-execute'));
 });
 
@@ -572,7 +573,7 @@ test('放行时必须走 next()，不能自己返回 allow', async () => {
   const listener = preExecute(boot().record);
 
   for (const exec of [
-    { name: 'read', agent: LEAD },
+    { name: 'team_task_list', agent: LEAD },
     { name: 'write', agent: TEAMMATE },
     { name: 'subagent', agent: LEAD },
   ]) {
@@ -593,20 +594,16 @@ test('teammate 写文件必须放行（否则子代理干不了活）', async ()
   }
 });
 
-test('blockedTools 从配置服务读，可以收窄或放宽', async () => {
-  const custom = preExecute(boot({ settings: makeSettings({ options: { blockedTools: ['pwsh'] } }) }).record);
-  assert.equal((await custom({ name: 'pwsh', agent: LEAD }, () => Promise.resolve({ kind: 'allow' }))).kind, 'deny');
-  assert.equal(
-    (await custom({ name: 'write', agent: LEAD }, () => Promise.resolve({ kind: 'allow' }))).kind,
-    'allow',
-    'write 不在自定义清单里，应当放行',
-  );
-
+test('4.0.0：blockedTools 清空也不能放开执行边界（allow-list 是硬门禁）', async () => {
   const off = preExecute(boot({ settings: makeSettings({ options: { blockedTools: [] } }) }).record);
-  assert.equal((await off({ name: 'write', agent: LEAD }, () => Promise.resolve({ kind: 'allow' }))).kind, 'allow');
+  for (const name of ['write', 'pwsh', 'read', 'grep', 'glob', 'cua_run_code']) {
+    const decision = await off({ name, agent: LEAD }, () => Promise.resolve({ kind: 'allow' }));
+    assert.equal(decision?.kind, 'deny', `${name} 必须被 allow-list 拒绝`);
+    assert.ok(decision.reason.includes('允许的工具') || decision.reason.includes('只负责安排任务'), decision.reason);
+  }
 });
 
-test('没有派发工具时放行，避免会话死锁', async () => {
+test('4.0.0：没有派发工具时也拒绝执行类工具（allow-list 不依赖可用通道）', async () => {
   const listener = preExecute(boot().record);
   const strandedLead = {
     id: 'session-lead',
@@ -615,8 +612,8 @@ test('没有派发工具时放行，避免会话死锁', async () => {
   };
   const { next, calls } = spyNext();
   const decision = await listener({ name: 'write', agent: strandedLead }, next);
-  assert.equal(decision.kind, 'allow');
-  assert.equal(calls.count, 1);
+  assert.equal(decision.kind, 'deny');
+  assert.equal(calls.count, 0);
 });
 
 test('agent 自己的 scope 里有 subagent 时照常拦截', async () => {
@@ -631,21 +628,14 @@ test('agent 自己的 scope 里有 subagent 时照常拦截', async () => {
   assert.equal(decision.kind, 'deny');
 });
 
-test('7.0.0：只有 specialist 工具时不算有派发通道（任何配置下都放行 write 避免死锁）', async () => {
-  // `hasUsableDispatchChannel()`：7.0.0 起一次性专家对指挥官是**不可配置**的硬门禁拒绝，
-  // 所以视图里只有 `subagent_<id>` 等于没有可用通道 → `canDelegate === false` → 放行 write
-  // （宁可漏拦，不可拦死）。传旧的 `delegationHierarchy: false` 也不再改变判定。
+test('4.0.0：只有 specialist 工具时也不能绕过 allow-list（write 仍拒绝）', async () => {
   const specialistLead = leadWithTools(['subagent_reviewer', 'read', 'write']);
   const listener = preExecute(boot({ specialists: ROSTER }).record);
   const { next, calls } = spyNext();
   const allowed = await listener({ name: 'write', agent: specialistLead }, next);
-  assert.deepEqual(allowed, { kind: 'allow' }, '一次性专家工具不算通道 → 放行（逃生门）');
-  assert.equal(calls.count, 1, '放行必须走 next');
-
-  const relaxedSettings = makeSettings({ specialists: ROSTER, options: { delegationHierarchy: false } });
-  const relaxed = preExecute(boot({ settings: relaxedSettings }).record);
-  const stillAllowed = await relaxed({ name: 'write', agent: specialistLead }, spyNext().next);
-  assert.deepEqual(stillAllowed, { kind: 'allow' }, '7.0.0：delegationHierarchy 不再把 specialist 算成通道');
+  assert.equal(allowed?.kind, 'deny');
+  assert.equal(calls.count, 0);
+  assert.ok(allowed.reason.includes('write'));
 });
 
 // ------------------------------------- 6.0.0：Team 常驻，降级分支已删除 ---
@@ -690,42 +680,28 @@ test('6.0.0 接线对照：有 Team 工具的 Lead 调同一个工具同样被�
   assert.equal(second?.kind, 'deny');
 });
 
-test('6.0.0 接线：section 文本不再按工具视图改口（hasTeamTools 探测已删除）', async () => {
+test('4.0.0 接线：section 不点名具体 specialist 工具，且不按工具视图改口', async () => {
   const { record } = boot({ specialists: ROSTER });
   await flush();
   const section = record.sections[0];
-  // 6.0.0：`hasTeamTools` 选项与"没有 Team"降级段都已删除；section 只按**已安装名册**渲染，
-  // 与 agent 的工具视图无关 —— 所以下面两份视图得到同一份正常的两通道文本。
   const noTeam = section.text({ agent: leadWithTools(['read', 'write', 'subagent_architect', 'subagent_reviewer']) });
-  assert.ok(!noTeam.includes('本部署**没有**智能体团队'), noTeam.slice(0, 400));
-  assert.ok(noTeam.includes('subagent_architect'), '名册已安装，通道 A 照常点名工具');
-  assert.ok(noTeam.includes('只有小组长用'), 'Team 常驻：任何工具视图下都走正常的两通道说明');
+  assert.ok(!noTeam.includes('subagent_architect'), '精简协议不再点名具体 specialist 工具');
+  assert.ok(noTeam.includes('subagent'));
 
   const withTeam = section.text({ agent: leadWithTools(['read', 'subagent', 'send_message', 'subagent_architect']) });
-  assert.equal(withTeam, noTeam, 'section 不再随工具视图变化（旧降级改口已删除）');
+  assert.equal(withTeam, noTeam, 'section 不随工具视图变化');
 });
 
-test('7.0.0 接线：blockedTools 禁掉 Team 通道不再造成死锁（workflow 不算通道 → 直接放行）', async () => {
-  // 死锁场景：`canDelegate` 若只看工具视图，用户把 Team 工具写进 blockedTools 后仍会得到
-  // "能派活"的假结论 → 执行边界继续拦 write → 而真正能调用的派发工具全被禁。
-  // 7.0.0：workflow / 名册专家 / Worker 都**不是**指挥官的通道，所以"Team 被禁"就等于
-  // "没有任何可用派活通道" → 必须放行 write（逃生门）。
+test('4.0.0 接线：blockedTools 禁掉 Team 通道也不会放开 write（allow-list 永久生效）', async () => {
   const lead = leadWithTools(['read', 'write', 'subagent_architect', 'workflow']);
-
-  // ① Team 工具被 block（workflow 还在也不算通道）→ 无可用通道 → 放行 write。
   const withWorkflow = makeSettings({
     options: { blockedTools: [...DEFAULT_BLOCKED_TOOLS, 'subagent', 'subagent_fork', 'send_message'] },
   });
   const { next, calls } = spyNext();
   const allowed = await preExecute(boot({ settings: withWorkflow }).record)({ name: 'write', agent: lead }, next);
-  assert.deepEqual(allowed, { kind: 'allow' }, '7.0.0：workflow 不算通道 → 没有可用派活通道时必须放行');
-  assert.equal(calls.count, 1, '放行必须走 next');
-
-  // ② Team 通道可用时照常拦 write（证明上面的放行确实是"没有通道"导致的，不是门禁坏了）。
-  const teamLead = leadWithTools(['read', 'write', 'subagent', 'send_message']);
-  const denied = await preExecute(boot().record)({ name: 'write', agent: teamLead }, spyNext().next);
-  assert.equal(denied?.kind, 'deny', '有 Team 通道时执行边界应拦 write');
-  assert.equal(denied.reason.includes('write'), true, denied.reason);
+  assert.equal(allowed?.kind, 'deny');
+  assert.equal(calls.count, 0);
+  assert.equal(allowed.reason.includes('write'), true, allowed.reason);
 });
 
 test('监听器自己出错时放行，而不是让工具调用失败', async () => {
@@ -757,7 +733,7 @@ test('exec 形状异常时不炸', async () => {
 
 test('没有 next 时返回 undefined，不冒充 allow', async () => {
   const listener = preExecute(boot().record);
-  assert.equal(await listener({ name: 'read', agent: LEAD }, undefined), undefined);
+  assert.equal(await listener({ name: 'team_task_list', agent: LEAD }, undefined), undefined);
   assert.equal((await listener({ name: 'write', agent: LEAD }, undefined)).kind, 'deny');
 });
 
@@ -863,19 +839,20 @@ test('没有 specialist 服务的部署里只退化协议，不炸', async () =>
   const { record } = boot({ withSpecialistServices: false });
   await flush();
   assert.equal(record.presets.length, 0);
-  assert.equal(record.tools.length, 0);
-  assert.equal(record.sections.length, 1);
+  assert.ok(record.tools.every((tool) => tool.name === 'commander_task_report'));
+  assert.equal(record.sections.length, 2);
 });
 
-test('协议只在 specialist 真的安装成功后才点名工具', async () => {
+test('4.0.0：协议不再点名具体 specialist 工具名', async () => {
   const { record } = boot({ specialists: ROSTER });
   const textBefore = record.sections[0].text({ agent: LEAD });
   assert.ok(!textBefore.includes('subagent_architect'), '安装完成前协议不应点名工具');
 
   await flush();
   const textAfter = record.sections[0].text({ agent: LEAD });
-  assert.ok(textAfter.includes('subagent_architect'));
-  assert.ok(textAfter.includes('subagent_reviewer'));
+  assert.ok(!textAfter.includes('subagent_architect'));
+  assert.ok(!textAfter.includes('subagent_reviewer'));
+  assert.ok(textAfter.includes('subagent'));
 });
 
 // ---------------------------------------------------------------- 0.6.0 工单 ---
@@ -1100,4 +1077,89 @@ test('2.1.0 接线：非派发工具 / 被门禁拒掉的派发都不提醒', as
   const denied = await listener({ name: 'workflow', agent, arguments: { prompt: 'x' } }, spyNext().next);
   assert.equal(denied?.kind, 'deny');
   assert.equal(record.injected.length, 0, '被拒的派发不该收到"先建树"提醒');
+});
+
+// ------------------------------------------------ 4.0.0 新生命周期接线 ---
+
+const V4_TREE = {
+  id: 'tree-1',
+  title: '计划',
+  description: '',
+  createdAt: 1,
+  lastTaskUpdate: 2,
+  tasks: [{
+    id: 't-1', parent: null, title: '做事', status: 'pending', done: [0, 1], timeShare: 1,
+    remaining: null, mode: 'serial', description: '验收', note: '', details: '', priority: null, createdAt: 1, updatedAt: 2,
+  }],
+};
+
+test('4.0.0 接线：没有计划树不能派发；有计划未确认被拒；用户确认后放行计划门禁', async () => {
+  const empty = boot({ extraServices: { timeline: timelineService([]) } });
+  const lead = { ...LEAD, inject: (message) => empty.record.injected.push(message) };
+  const first = await preExecute(empty.record)(
+    { name: 'subagent', agent: lead, arguments: { name: 'lead-a', prompt: '做事' } },
+    spyNext().next,
+  );
+  assert.equal(first?.kind, 'deny');
+  assert.ok(first.reason.includes('还没有计划树') || first.reason.includes('不能派发'), first.reason);
+
+  const withTree = boot({ extraServices: { timeline: timelineService([V4_TREE]) } });
+  const lead2 = { ...LEAD, inject: (message) => withTree.record.injected.push(message) };
+  const unconfirmed = await preExecute(withTree.record)(
+    { name: 'subagent', agent: lead2, arguments: { name: 'lead-a', prompt: '做事' } },
+    spyNext().next,
+  );
+  assert.equal(unconfirmed?.kind, 'deny');
+  assert.ok(unconfirmed.reason.includes('尚未获得用户确认'), unconfirmed.reason);
+
+  const post = listenerOf(withTree.record, 'tools/post-execute');
+  await post(
+    { name: 'ask_user_question', agent: lead2, arguments: { questions: [{ id: 'commander-plan', options: [{ label: '确认，开始执行' }] }] } },
+    { content: [{ type: 'text', text: '用户选择了：确认，开始执行' }] },
+    async () => ({ kind: 'allow' }),
+  );
+  const afterConfirm = await preExecute(withTree.record)(
+    { name: 'subagent', agent: lead2, arguments: { name: 'lead-a', prompt: '做事' } },
+    spyNext().next,
+  );
+  assert.equal(
+    afterConfirm?.kind === 'deny' && /尚未获得用户确认|还没有计划树/.test(afterConfirm.reason),
+    false,
+    `确认后不应再被计划门禁拒绝：${JSON.stringify(afterConfirm)}`,
+  );
+});
+
+test('4.0.0 接线：存在未完成活动树时不能新建第二棵树', async () => {
+  const { record } = boot({ extraServices: { timeline: timelineService([V4_TREE]) } });
+  const decision = await preExecute(record)(
+    { name: 'timeline_tree', agent: LEAD, arguments: { action: 'start', title: '第二棵', description: '' } },
+    spyNext().next,
+  );
+  assert.equal(decision?.kind, 'deny');
+  assert.ok(decision.reason.includes('不能新建第二棵活动树'), decision.reason);
+});
+
+test('4.0.0 接线：L1 收到专属角色块；小组长不能加载 commander-mode 技能', async () => {
+  const { record } = boot();
+  const role = record.sections.find((section) => section.name === 'commander:lead-role');
+  assert.ok(role, '必须注册 commander:lead-role section');
+  assert.equal(role.text({ agent: LEAD }), '', '根会话不注入 L1 角色');
+  assert.ok(role.text({ agent: TEAMMATE }).includes('L1 小组长'));
+
+  const decision = await preExecute(record)(
+    { name: 'skill', agent: TEAMMATE, arguments: { name: 'commander-mode' } },
+    spyNext().next,
+  );
+  assert.equal(decision?.kind, 'deny');
+  assert.ok(decision.reason.includes('不要加载') || decision.reason.includes('小组长'), decision.reason);
+});
+
+test('4.0.0 接线：没有独立验收报告时 team_task_update complete 被拒', async () => {
+  const { record } = boot();
+  const decision = await preExecute(record)(
+    { name: 'team_task_update', agent: TEAMMATE, arguments: { action: 'complete', task_id: 'task-1' } },
+    spyNext().next,
+  );
+  assert.equal(decision?.kind, 'deny');
+  assert.ok(decision.reason.includes('还不能标为完成') || decision.reason.includes('独立验收'), decision.reason);
 });

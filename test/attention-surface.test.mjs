@@ -76,23 +76,19 @@ test('1.93.1：没有 restrict API 时返回 applied:false（旧运行时降级�
   assert.match(outcome.error, /not available/u);
 });
 
-test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦察，且不含执行类工具', () => {
+test('4.0.0：保留清单 = 指挥官 allow-list（只安排/沟通），不含源码侦察与执行工具', () => {
   const keep = new Set(COMMANDER_KEEP_TOOLS);
   for (const tool of [
-    'read', 'glob', 'grep', 'read_image',
-    'web_search', 'web_fetch',
     'skill', 'ask_user_question',
-    // 2.1.0：计划账本只有时间线（`todo_write` 已随 `tool-todo` 能力行移除，见下方负向断言）。
     'timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply',
-    'team_task_create', 'team_task_list',
+    'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
     'subagent', 'subagent_fork', 'send_message', 'list_agents',
-    'team_task_get', 'team_task_update',
-    'ssh_host', 'terminal_read', 'browser_snapshot',
-    'devkit_status', 'devkit_sandbox_list', 'devkit_sandbox_compose',
+    'interrupt_agent', 'list_subagent_models',
   ]) {
-    assert.ok(keep.has(tool), `${tool} 应保留（判断/调度/只读侦察需要）`);
+    assert.ok(keep.has(tool), `${tool} 应保留（安排/沟通需要）`);
   }
   for (const tool of [
+    'read', 'glob', 'grep', 'read_image', 'web_search', 'web_fetch',
     'write', 'edit', 'apply_patch', 'pwsh', 'bash',
     'document_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
     'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
@@ -106,8 +102,9 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
     'todo_write',
     // 3.0.0：自建工单/窄回报通道已删除（协作走官方团队任务板）。
     'commander_ticket_report', 'commander_ticket_update',
+    'commander_workflow',
   ]) {
-    assert.ok(!keep.has(tool), `${tool} 不应保留（执行类/与指挥无关）`);
+    assert.ok(!keep.has(tool), `${tool} 不应保留（执行/源码侦察/与安排无关）`);
   }
   assert.equal(new Set(COMMANDER_KEEP_TOOLS).size, COMMANDER_KEEP_TOOLS.length, '保留清单不得重复');
   // 3.2.0：会话恢复工具被 `tools/pre-execute` 硬拒绝，留在工具表里只会让模型多吃一次拒绝。
@@ -115,7 +112,7 @@ test('1.93.0：保留清单覆盖读 / 派发 / 任务板 / 工单 / 只读侦�
 });
 
 test('1.93.0：computeHiddenTools 的合并语义（基础保留 + 追加保留 + 强制隐藏）', () => {
-  const names = ['read', 'bash', 'write', 'document_convert', 'present', 'skill'];
+  const names = ['subagent', 'bash', 'write', 'document_convert', 'present', 'skill'];
   assert.deepEqual(computeHiddenTools(names), ['bash', 'document_convert', 'present', 'write']);
   assert.deepEqual(
     computeHiddenTools(names, { keepExtra: ['present'] }),
@@ -123,17 +120,17 @@ test('1.93.0：computeHiddenTools 的合并语义（基础保留 + 追加保留 
     'keepExtra 可追加保留',
   );
   assert.deepEqual(
-    computeHiddenTools(names, { hideExtra: ['read'] }),
-    ['bash', 'document_convert', 'present', 'read', 'write'],
+    computeHiddenTools(names, { hideExtra: ['subagent'] }),
+    ['bash', 'document_convert', 'present', 'subagent', 'write'],
     'hideExtra 优先级高于保留清单',
   );
 });
 
 test('1.93.0：computeDenyTools = blockedTools ∪ 注意力精简清单', () => {
-  const deny = computeDenyTools(['read', 'bash', 'ssh_exec'], { blockedTools: ['write'] });
+  const deny = computeDenyTools(['skill', 'bash', 'ssh_exec'], { blockedTools: ['write'] });
   assert.deepEqual(deny, ['bash', 'ssh_exec', 'write']);
   // blockedTools 为空时也仍然做注意力精简。
-  assert.deepEqual(computeDenyTools(['read', 'bash'], { blockedTools: [] }), ['bash']);
+  assert.deepEqual(computeDenyTools(['skill', 'bash'], { blockedTools: [] }), ['bash']);
 });
 
 test('1.93.0：shouldDropToolSection 只丢「被隐藏工具」的 guidance 段落', () => {
@@ -230,7 +227,7 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
   const next = async () => assembly;
 
   const rootOut = await listener(assembly, { agent: root }, next);
-  assert.deepEqual(rootOut.sections.map((section) => section.name), [DEVKIT_SECTION_NAME, 'tool:read']);
+  assert.deepEqual(rootOut.sections.map((section) => section.name), [DEVKIT_SECTION_NAME]);
   assert.equal(rootOut.sections[0].text, COMMANDER_CONVENTIONS_MEMO);
   assert.deepEqual(rootOut.contexts, [], '根会话丢弃 office context');
 

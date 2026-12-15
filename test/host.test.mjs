@@ -117,7 +117,9 @@ test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文�
   // 3.2.0：`autoResumeOnRestart` 也是运行期读取（每回合看开关），放设置页让用户能关掉
   // 「重启后自动唤醒」——它是行为开关，不是加载期组合。
   assert.deepEqual(volatileKeys, [
-    'specialists', 'maxTeammates', 'maxFanoutPerLead', 'runtimeContextBudget', 'autoResumeOnRestart',
+    'specialists', 'maxTeammates', 'maxFanoutPerLead',
+    'maxActiveLeads', 'maxOpenTasks', 'maxOpenBoardTasks', 'hygiene',
+    'runtimeContextBudget', 'autoResumeOnRestart',
   ]);
 });
 

@@ -140,7 +140,6 @@ test('指挥者模式：teammate（小组长）三条门禁全部放行（否则
 
   for (const [name, args] of [
     ['team_task_update', { action: 'claim', task_id: 'task-1' }],
-    ['team_task_update', { action: 'complete', task_id: 'task-1' }],
     ['team_task_update', { action: 'set_dependencies', task_id: 'task-1' }],
     ['commander_ticket_update', { ticket: 't-1', status: 'progress' }],
     ['commander_ticket_update', { ticket: 't-1', status: 'failed' }],
@@ -152,6 +151,12 @@ test('指挥者模式：teammate（小组长）三条门禁全部放行（否则
   ]) {
     assertAllowed(await decide(listener, name, TEAMMATE, args), `teammate 的 ${name}`);
   }
+  // 4.0.0：完成门禁需要独立验收报告（commander_task_report 的 ready + 另一 agent 的 verdict=pass）。
+  const completeDenied = assertDenied(
+    await decide(listener, 'team_task_update', TEAMMATE, { action: 'complete', task_id: 'task-1' }),
+    'teammate 未经独立验收 complete',
+  );
+  assert.ok(completeDenied.includes('还不能标为完成') || completeDenied.includes('独立验收'), completeDenied);
 });
 
 test('指挥者模式：派发通道硬门禁排在 Mandate 派发门禁之前（Lead 拿到的是通道理由）', async () => {
@@ -208,8 +213,8 @@ test('指挥者模式：执行边界拒因不再随 delegationHierarchy 切换�
 
 test('指挥者模式：不相关的工具不受门禁影响（wait_agent 例外，见下一条）', async () => {
   const { listener } = boot(applyCommander);
-  // 1.80.0：list_agents 已对指挥者硬禁用（遍历整棵子代理树，p50 518 秒），从放行样本里移除。
-  for (const name of ['read', 'glob', 'grep', 'timeline_tree', 'ask_user_question']) {
+  // 4.0.0：源码侦察 read/glob/grep 已被 allow-list 移除；这里验证允许的安排/沟通工具正常放行。
+  for (const name of ['timeline_tree', 'timeline_pull', 'team_task_list', 'list_agents', 'send_message']) {
     assertAllowed(await decide(listener, name, LEAD, { timeout_ms: 30000 }), name);
   }
 });

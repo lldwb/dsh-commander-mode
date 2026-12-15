@@ -182,65 +182,8 @@
         # 但它自己跑了 51 次 ssh_exec + 2 次 ssh_upload + 1 次 ssh_job 在远程 PC 上操作 ——
         # 用户看到的就是"亲力亲为"。远程执行 / 桌面注入 / 浏览器改动 / 模拟器控制 / 持久终端
         # 与 create_worktree 同样是"执行操作"。
-        # 只读半边不受影响：ssh_host、desktop_screenshot/ui_dump/windows_list、
-        # browser_snapshot/screenshot/console/network/status/list_pages、
-        # android_status/screenshot/ui_dump/logcat、terminal_read/list、job_output/list。
-        blockedTools:
-          - write
-          - edit
-          - pwsh
-          - ssh_exec
-          - ssh_job
-          - ssh_upload
-          - ssh_download
-          - ssh_fetch
-          - ssh_deps
-          - desktop_mouse_move
-          - desktop_mouse_click
-          - desktop_mouse_drag
-          - desktop_mouse_scroll
-          - desktop_key_press
-          - desktop_type_text
-          - desktop_ui_invoke
-          - desktop_ui_set_value
-          - desktop_window_focus
-          - browser_connect
-          - browser_disconnect
-          - browser_navigate
-          - browser_click
-          - browser_type
-          - browser_fill
-          - browser_press_key
-          - browser_hover
-          - browser_drag
-          - browser_upload_file
-          - browser_handle_dialog
-          - browser_evaluate
-          - browser_close_page
-          - android_avd_create
-          - android_emulator_start
-          - android_emulator_stop
-          - android_apk_install
-          - android_app_launch
-          - android_app_stop
-          - android_ui_tap
-          - android_ui_swipe
-          - android_ui_input
-          - android_ui_key
-          - terminal_open
-          - terminal_send
-          - terminal_signal
-          - terminal_close
-          - create_worktree
-          # 7.20.0：devkit 挂进本模式后，沙箱执行同样是「执行操作」。
-          # 只读半边（devkit_status / devkit_sandbox_list / devkit_sandbox_compose）仍放行。
-          - devkit_sandbox_create
-          - devkit_sandbox_install
-          - devkit_sandbox_run
-          - devkit_sandbox_destroy
-          - devkit_ui_open
-          - devkit_ui_act
-          - devkit_ui_close
+        # 4.0.0：执行边界不再在 patch 里维护第二份 blockedTools 清单。
+        # 唯一来源是 lib/guard.js 的 DEFAULT_BLOCKED_TOOLS + 每次调用前的 allow-list。
         # 是否把长文协议注册成 skill。
         registerSkill: true
         # 账本文件位置。空 = <DSH_HOME>/commander/<profile>.json。
@@ -276,20 +219,6 @@
         # 名册条数上限（防御性：每项都意味着一个 preset + 一个工具）。
         maxSpecialists: 20
 
-    # ---- 工作流编排（工作区级）------------------------------------------------
-    # 指挥官看板 + 工作流编排的 Host 半：按工作区持有引擎、把节点派发成**独立会话**、
-    # 订阅全局 `session/event` 做 relay、启动时对账。
-    #
-    # 为什么是顶层行而不是 preset 子行（与 `commander-mode` 配置行同理，但理由不同）：
-    #   - relay 必须收到**所有**会话的 `turn/end`，preset 子行是 agent-scoped，收不到别的 agent；
-    #   - 引擎按工作区持有，生命周期跨越单个会话（关掉会话再打开要能接着看）；
-    #   - 启动对账发生在任何会话被创建之前。
-    # 工具仍然只对指挥者可见：`commander_workflow` 用「按 Agent 可见的工具层」门控
-    # （0.3.0 起 `register(def, { when })` 已移除，改 `ctx.tools.include()` + 判据），
-    # `commander_node_report` 用"这个会话是不是正在跑节点"门控。
-    - id: commander-workflow
-      name: 'dsh-commander-mode/workflow-host'
-
     # ---- 模式行（agent preset）-----------------------------------------------
     # 只有一个模式：指挥者模式。组合 = 能力行 + 指挥者模式行（协议 / 门禁 / 专家安装）
     # + 可选工作流组件（`project-dev-workflow`，只注册 skill）。
@@ -309,4 +238,3 @@
         order: 7
         # 能力行 + 模式行 + 可选工作流行由 lib/preset-plugins.js 从 lib/capabilities.js
         # 单一来源拼装，这里**不再重述**（3.7.0 前这里有一份 ~84 行的能力行副本）。
-

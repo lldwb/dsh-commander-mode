@@ -35,10 +35,7 @@ const README = fs.readFileSync(path.join(HERE, '..', 'README.md'), 'utf8');
  * - `commander_node_report`（workflow-host.js，只给正在跑工作流节点的会话）；
  * - `subagent_<id>`（specialists.js，每个配置的专家一个；README 里写成占位形式）。
  */
-const REGISTERED_TOOLS = Object.freeze([
-  'commander_workflow',
-  'commander_node_report',
-]);
+const REGISTERED_TOOLS = Object.freeze(['commander_task_report']);
 
 /**
  * 允许出现但**不是本插件工具**的 commander_* 名字。

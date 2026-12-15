@@ -1,3 +1,24 @@
+## 4.0.0 — 2026-12-15
+
+**整体变化**：从「提示词纪律 + 多条派发通道」收敛为**单根会话内的确定性生命周期**。
+
+- 移除工作区级 `commander_workflow` 节点引擎/根行/工具与交票工具；唯一派发通道恢复为
+  `subagent` / `subagent_fork` + `send_message`。保留按需的 `project-dev-workflow` 六段 skill。
+- 修复三处未声明标识符（`statePollCounts` / `nudgedTurns` / `planReminder`）造成的静默失效，
+  并接回 `createTimelineSource`：轮询门禁、执行者收尾提醒、派活前建树提醒与每轮计划快照恢复工作。
+- 指挥官边界改为 `lib/commander-allowlist.js` 的 allow-list（每次 pre-execute 判定），
+  覆盖 skill 动态带出的执行工具；`blockedTools` 不再在包 patch 中维护第二份清单。
+- Timeline 是唯一计划/进度账本；单活动树、计划确认、独立 verifier 完成门禁（`commander_task_report` 的
+  ready + 另一位 agent 的 verdict=pass）接入真实工具流水线。
+- 新增会话内自动清理/归档：失联 owner 回收、超期任务退休、任务板过期/完成任务清理；
+  已关闭树归档后通过官方 Timeline 服务的 `append('plugin:timeline/remove', …)` **全自动物理删除**，
+  不产生用户消息、不额外唤醒（归档失败则 fail-closed 不删）。
+- 新增活跃团队/任务预算（`maxActiveLeads` / `maxOpenTasks` / `maxOpenBoardTasks`）与重启定向恢复：
+  只唤醒仍持有未完成任务的下级；指挥官单回合 `send_message` 上限 12。
+- 收窄指挥官职责：移除源码侦察/执行类工具；新增 L1 角色块、禁止小组长加载 `commander-mode` 技能；
+  常驻协议压缩到 6000 字符内（完整手册按需加载）。
+- 全量测试 718 项通过（新增 v4 模块/接线测试）；真实 Loader 与真实会话回归见交付记录。
+
 ## 3.3.2 — 2026-12-15
 
 **补丁**：DSH 0.3.0-rc.2 适配核对（无代码改动，仅 README 兼容版本与 CHANGELOG）。

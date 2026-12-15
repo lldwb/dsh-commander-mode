@@ -60,7 +60,7 @@ test('3.7.0：patch 只插入声明行（配置行 + 模式声明行），能力
   // 2.0.0：第二个模式（CC 变体）已移除，所以是三行。
   assert.deepEqual(
     allRowIds().sort(),
-    ['commander-mode', 'commander-workflow', 'preset-commander'],
+    ['commander-mode', 'preset-commander'],
   );
 });
 
@@ -207,8 +207,6 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
     // 包里写 16、设置页显示 8、用户从没配过；由 default-config-consistency 拦）。
     // 3.0.0：三层指挥链门禁开关（默认开）。漏写它，按 id 定向覆盖时会被整块替换回默认值。
     'delegationHierarchy',
-    // 9.0.0：任务登记册 + 监督器（取代旧 syncGuard / ticketStallMs / maxTickets）。
-    'blockedTools',
     'registerSkill',
     'maxSpecialists',
     'stateDir',
@@ -219,6 +217,8 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
   ]) {
     assert.match(PATCH, new RegExp(`\\n {8}${key}:`, 'u'), `config 里缺 ${key}`);
   }
+  // 4.0.0：blockedTools 清单不再在 patch 里维护第二份（单一来源：lib/guard.js）。
+  assert.ok(!/\n {8}blockedTools:/u.test(PATCH), 'blockedTools 不应写进 patch');
   assert.ok(!/\n {8}specialists:/u.test(PATCH), 'specialists 不应写进 patch（默认即预置名册）');
   // 但必须留一行说明"默认即预置、想清空怎么写"，否则用户不知道从哪改。
   assert.match(PATCH, /默认值就是出厂预置名册/u);
