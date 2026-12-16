@@ -365,3 +365,30 @@ test('4.0.0 精简协议：常驻 ≤6000 字符，无旧协议残留；字段�
   assert.ok(LEAD_ROLE_TEXT.includes('L1 小组长'));
   assert.ok(LEAD_ROLE_TEXT.includes('不要加载 `commander-mode` 技能'));
 });
+
+test('4.0.3 协议：侦察后主动并行拆线、一次建齐一次确认、不让忙线遮住空闲线', () => {
+  const section = renderCommanderSection({});
+  const handbook = COMMANDER_PROTOCOL;
+  assert.ok(section.includes('**并行拆线**'));
+  assert.ok(section.includes('不同问题/交付物、不共享前置、写作用域不重叠'));
+  assert.ok(section.includes('每条线单独建任务并派一位小组长并行推进'));
+  assert.ok(section.includes('不要把多条独立线塞进一个笼统的 `execute` 总任务'));
+  assert.ok(section.includes('不要等用户提醒“可以并发”才拆'));
+  assert.ok(section.includes('**一次确认**'));
+  assert.ok(section.includes('把本批任务一次建齐'));
+  assert.ok(section.includes('确认后立即派发，不等用户催促'));
+  assert.ok(handbook.includes('## 并行拆分与一次确认'));
+  assert.ok(handbook.includes('不要等用户说“可以并发”'));
+  assert.ok(handbook.includes('一次建齐、一次确认'));
+  assert.ok(handbook.includes('不让忙线遮住空闲线'));
+  assert.ok(handbook.includes('不要把全部等待工作排在同一个小组长后面'));
+  assert.ok(handbook.includes('同一交付物的阶段/切片不是独立工作流'));
+  // 时间线不可用时仍然保留并行规则，但不得点名 timeline_* 工具。
+  const fallback = renderCommanderSection({ timelineAvailable: false });
+  assert.ok(fallback.includes('**并行拆线**'));
+  assert.ok(fallback.includes('**一次确认**'));
+  for (const name of ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply']) {
+    assert.equal(fallback.includes(name), false);
+  }
+  assert.ok(section.length <= 6_000);
+});
