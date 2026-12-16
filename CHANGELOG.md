@@ -1,3 +1,12 @@
+## 5.0.1 — 2026-12-16
+
+**补丁**：修正任务预设关于 `subagent_fork` 的能力表述。
+
+- 当前运行时 `subagent_fork` 没有 `modelSelection` 参数，无法传 provider/model/reasoning_effort；
+  任务预设目录、长文协议与 README 统一改为：模板推理等级通过 `subagent` 传入，`subagent_fork`
+  始终继承父会话等级，需要覆盖时改用 `subagent`。同步更新任务预设测试断言。
+- 全量测试 649 项通过。
+
 ## 5.0.0 — 2026-12-16
 
 **整体变化**：专家模板升级为「任务预设」（角色 + 团队），并移除遗留的一次性专家工具通道。
