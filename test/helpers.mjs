@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { resolveConfig } from '../lib/config.js';
-import { cloneDefaultSpecialists } from '../lib/presets.js';
+import { cloneDefaultTaskPresets } from '../lib/presets.js';
 
 /** 让排队的微任务/异步重建跑完。 */
 export async function flush() {
@@ -63,20 +63,25 @@ export function makeSettings(initial = {}) {
   // 同一测试文件里的用例会共用一份额度（固定父会话 id 时互相吃），断言就与执行顺序耦合。
   const options0 = { ...resolveConfig(undefined).options, ...(initial.options ?? {}) };
   let options = { ...options0, stateDir: options0.stateDir || join(tmpdir(), 'dsh-quota-settings-' + String(++quotaSettingsSeq)) };
-  let roster = initial.specialists ?? [];
+  let taskPresets = initial.taskPresets
+    ?? (initial.specialists !== undefined
+      ? { roles: initial.specialists, teams: [] }
+      : cloneDefaultTaskPresets());
   const listeners = new Set();
   return {
     options: () => ({ ...options }),
-    specialists: () => roster.slice(0, options.maxSpecialists).map((entry) => ({ ...entry })),
-    maxSpecialists: () => options.maxSpecialists,
+    taskPresets: () => ({
+      roles: (taskPresets.roles ?? []).map((entry) => ({ ...entry })),
+      teams: (taskPresets.teams ?? []).map((entry) => ({ ...entry })),
+    }),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** 测试助手：改名册并广播（等价于配置行收到 loader/volatile-update）。 */
+    /** 测试助手：改任务预设并广播（等价于配置行收到 loader/volatile-update）。 */
     update(next) {
-      roster = next;
-      for (const listener of [...listeners]) listener([['specialists']]);
+      taskPresets = next;
+      for (const listener of [...listeners]) listener([['taskPresets']]);
     },
     setOptions(next) {
       options = { ...options, ...next };
@@ -85,9 +90,9 @@ export function makeSettings(initial = {}) {
   };
 }
 
-/** 出厂预置名册的副本（可安全传给 `makeSettings`）。 */
+/** 出厂预置角色的副本（旧测试夹具沿用；现在任务预设还包含团队）。 */
 export function defaultRoster() {
-  return cloneDefaultSpecialists();
+  return cloneDefaultTaskPresets().roles;
 }
 
 /**

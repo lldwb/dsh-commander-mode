@@ -324,10 +324,11 @@ function spyNext(value = { kind: 'allow' }) {
 
 test('注册了指挥者 prompt section，名字与 order 是约定的', () => {
   const { record } = boot();
-  assert.equal(record.sections.length, 2);
+  assert.equal(record.sections.length, 3);
   assert.equal(record.sections[0].name, SECTION_NAME);
   assert.equal(record.sections[0].order, SECTION_ORDER);
-  assert.equal(record.sections[1].name, 'commander:lead-role');
+  assert.equal(record.sections[1].name, 'commander:task-presets');
+  assert.equal(record.sections[2].name, 'commander:lead-role');
   assert.equal(SECTION_NAME, 'commander:mode');
   // 排在 team 策略（600）之后、工具指导块之前。
   assert.equal(SECTION_ORDER, 650);
@@ -353,7 +354,7 @@ test('没有配置服务时用默认值降级（模式仍然成立）', () => {
   const made = makeCtx({ withSpecialistServices: false });
   // 没有任何服务：模式行仍要注册协议与门禁。
   apply(made.ctx);
-  assert.equal(made.record.sections.length, 2);
+  assert.equal(made.record.sections.length, 3);
   const text = made.record.sections[0].text({ agent: LEAD });
   assert.ok(text.includes('指挥者'));
   assert.ok(text.includes('ask_user_question'));
@@ -384,7 +385,7 @@ test('registerSkill: false 时不注册 skill', () => {
 test('没有 skills 服务的部署里不炸', () => {
   const { record } = boot({ withSkills: false });
   assert.equal(record.skills.length, 0);
-  assert.equal(record.sections.length, 2);
+  assert.equal(record.sections.length, 3);
   assert.ok(record.listeners.some((item) => item.event === 'tools/pre-execute'));
 });
 
@@ -752,110 +753,6 @@ test('指挥者协议不注入给 teammate（0.4.0 修复的系统提示泄漏�
   // 不传 agent（旧调用方 / 单测直接调用）时仍按指挥者渲染 —— 不能因为拿不到身份就整段消失。
   assert.ok(section.text().includes('指挥者模式'));
   assert.ok(section.text({ agent: LEAD }).includes('指挥者模式'));
-});
-
-test('名册里每个 specialist 注册一个 preset 与一个前台工具', async () => {
-  const { record } = boot({ specialists: ROSTER });
-  await flush();
-
-  assert.equal(record.presets.length, 2);
-  assert.deepEqual(specialistTools(record).map((tool) => tool.name).sort(), ['subagent_architect', 'subagent_reviewer']);
-  for (const preset of record.presets) {
-    // preset 是完整组合：必须带能力行与人设行。
-    assert.ok(preset.plugins.some((row) => row.name === 'dsh-commander-mode/specialist'));
-    assert.ok(preset.plugins.some((row) => row.id === 'tool-fs'));
-    assert.ok(!preset.plugins.some((row) => row.id === 'commander-mode-agent'), 'specialist 不能挂指挥者协议');
-  }
-  for (const tool of specialistTools(record)) {
-    assert.equal(tool.parameters.type, 'object');
-    assert.deepEqual(tool.parameters.required, ['task']);
-    assert.equal(tool.output.schema.type, 'object');
-  }
-});
-
-test('maxSpecialists 从配置服务读，名册被截断', async () => {
-  const settings = makeSettings({ specialists: ROSTER, options: { maxSpecialists: 1 } });
-  const { record } = boot({ settings });
-  await flush();
-  assert.equal(specialistTools(record).length, 1);
-  assert.equal(specialistTools(record)[0].name, 'subagent_architect');
-});
-
-test('工具执行会带 agentPreset 与模型覆盖，并返回子代理结算文本', async () => {
-  // 同步回退路径（0.5.0 行为）：显式关掉异步。
-  const settings = makeSettings({ specialists: [ROSTER[1]], options: { asyncDelegation: false } });
-  const { record } = boot({ settings });
-  await flush();
-  const tool = specialistTools(record)[0];
-  assert.equal(tool.name, 'subagent_reviewer');
-
-  const value = await tool.execute({ task: '审一下这个改动' }, { agent: LEAD, signal: new AbortController().signal });
-  assert.equal(record.activations.length, 1);
-  const activation = record.activations[0];
-  // 7.0.0 修复：DSH 0.2.2-rc.2 的 `SubagentActivationSpec` 要求 `prompt` / `parent` /
-  // `agentPreset` / `agentOptions` / `maxDepth` 在**顶层**（旧代码包在 `request: {…}` 里，
-  // 运行时读 `spec.parent.id` 会抛 `Cannot read properties of undefined (reading 'id')`，
-  // 真实会话 session-fb21d6a0）。
-  assert.equal(activation.provider, 'spawn');
-  assert.equal(activation.delivery, 'caller');
-  assert.equal(activation.parent, LEAD);
-  assert.equal(activation.request, undefined, '不得再有 request 包装（rc.2 契约）');
-  assert.equal(activation.agentOptions.provider, 'sub2api');
-  assert.equal(activation.agentOptions.model, 'gpt-6.1-sol');
-  assert.ok(activation.agentPreset.startsWith('commander-specialist-reviewer-'));
-  assert.equal(activation.prompt[0].text, '审一下这个改动');
-
-  assert.equal(value.childId, 'child-1');
-  assert.equal(value.stopReason, 'completed');
-  assert.equal(value.text, '子代理答复');
-  assert.equal(value.truncated, false);
-});
-
-test('名册更新后，旧工具执行会被拒绝（重新读名册）', async () => {
-  const { record, settings } = boot({ specialists: [ROSTER[1]] });
-  await flush();
-  const tool = record.tools.find((entry) => entry.name === 'subagent_reviewer');
-  assert.ok(tool);
-
-  settings.update([]);
-  await flush();
-  await assert.rejects(
-    async () => tool.execute({ task: 'x' }, { agent: LEAD, signal: new AbortController().signal }),
-    /不在当前名册/u,
-  );
-});
-
-test('配置服务广播变化时重建 specialist', async () => {
-  const { record, settings } = boot({ specialists: [...ROSTER] });
-  await flush();
-  assert.deepEqual(specialistTools(record).map((tool) => tool.name).sort(), ['subagent_architect', 'subagent_reviewer']);
-
-  settings.update([{ id: 'tester', provider: 'sub2api', model: 'glm-5.3-flash', description: '负责测试' }]);
-  await flush();
-
-  assert.equal(record.presets.length, 1);
-  assert.ok(record.presets[0].id.startsWith('commander-specialist-tester-'));
-  assert.deepEqual(specialistTools(record).map((tool) => tool.name), ['subagent_tester'], '旧工具已释放，只留新工具');
-});
-
-test('没有 specialist 服务的部署里只退化协议，不炸', async () => {
-  const { record } = boot({ withSpecialistServices: false });
-  await flush();
-  assert.equal(record.presets.length, 0);
-  assert.ok(record.tools.every((tool) => tool.name === 'commander_task_report'));
-  assert.equal(record.sections.length, 2);
-});
-
-test('4.0.0：协议不再点名具体 specialist 工具名', async () => {
-  const { record } = boot({ specialists: ROSTER });
-  const textBefore = record.sections[0].text({ agent: LEAD });
-  assert.ok(!textBefore.includes('subagent_architect'), '安装完成前协议不应点名工具');
-
-  await flush();
-  const textAfter = record.sections[0].text({ agent: LEAD });
-  assert.ok(!textAfter.includes('subagent_architect'));
-  assert.ok(!textAfter.includes('subagent_reviewer'));
-  assert.ok(textAfter.includes('subagent'));
 });
 
 // ---------------------------------------------------------------- 0.6.0 工单 ---

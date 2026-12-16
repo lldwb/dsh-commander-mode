@@ -158,9 +158,9 @@
       # ⚠️ 下面每个键都必须在 host.js 导出的 `Config`（= lib/config.js）里声明：
       # 按 id 定向的 patch 整块替换 config、不做深合并。
       #
-      # 只有 `specialists` 是 volatile：设置页编辑它时 Loader 只热更新运行中的引用
-      # （不重载本行），配置行通过 `commanderSettings` 服务广播，模式行据此重建
-      # specialist preset 与工具。其余字段是加载期配置。
+      # 可在设置页编辑的 volatile：`taskPresets`（任务预设角色/团队）、数值限额与
+      # 运行期开关。设置页保存时 Loader 只热更新运行中的引用（不重载本行），
+      # 提示词 section 每次组装时实时读取任务预设目录。
       config:
         # 规划/拆分完成后必须先让用户确认（本模式的核心要求）。
         confirmPlan: true
@@ -189,11 +189,6 @@
         # 账本文件位置。空 = <DSH_HOME>/commander/<profile>.json。
         # 相对路径以 DSH_HOME 为基准；以 .json 结尾视为文件，否则视为目录。
         stateDir: ''
-        # 一次性 specialist 是否异步派发（0.7.0 默认开）：工具立即返回，完成时用一条
-        # 「【指挥者·派工完成】」通知唤醒指挥者并写账本；关掉回退 0.5.0 的前台阻塞行为。
-        asyncDelegation: true
-        # 同一会话同时在飞的一次性 specialist 上限（1–16）。3.0.0：8 → 16（规则 2）。
-        maxAsyncTasks: 16
         # ---- Worker Session（0.8.0；7.0.0 下线，7.0.1 实现已删除）----------------
         # 这五个键（workerSessions / workRoot / maxWorkers / prepareCommand / workerPermission）
         # 仍保留在 `lib/config.js` 的 schema 里，只为让旧 profile patch 不报「未知配置键」；
@@ -209,15 +204,11 @@
         # tools/pre-execute 无条件拒绝（lib/guard.js 的 evaluateWaitForbidden()），
         # 这里没有 maxWaitMs 之类的键可配。历史会话里出现过 1800000ms（30 分钟）的等待、
         # 单次最长 127.5 分钟、会话累计 11 小时。
-        # 可配置的多模型 specialist 名册：每项一个 `subagent_<id>` 前台工具。
-        #
-        # 这里**故意不写** `specialists`：默认值就是出厂预置名册（lib/presets.js，按主流
-        # 软件开发生命周期划分的 6 个专家，模型继承指挥者），开箱即用。想开箱为空就显式写
-        # `specialists: []`；想换一套就把整份名册写在这里（按 id 定向 patch 会整块替换 config）。
-        # 设置页的编辑会写进 profile 的 cordis.patch.yml，覆盖这份默认值。
-        #
-        # 名册条数上限（防御性：每项都意味着一个 preset + 一个工具）。
-        maxSpecialists: 20
+        # 任务预设（角色 + 团队）：这里**故意不写** `taskPresets`——默认值来自
+        # lib/presets.js 的出厂角色/团队（模型路由留空=继承当前模型），设置页保存时
+        # 会把整份 `{ roles, teams }` 写进 profile 的 cordis.patch.yml。
+        # 旧版 `specialists` 不会再注册任何工具；若 profile 里还留着旧数组，会迁移为
+        # 单独子智能体角色（并告警），但新装配置不应再写它。
 
     # ---- 模式行（agent preset）-----------------------------------------------
     # 只有一个模式：指挥者模式。组合 = 能力行 + 指挥者模式行（协议 / 门禁 / 专家安装）

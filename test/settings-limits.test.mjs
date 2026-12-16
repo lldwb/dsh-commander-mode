@@ -116,16 +116,18 @@ test('1.92.0：locale 的 settings 词典必须与 client.js 内置词典逐字�
   }
 });
 
-test('1.91.2：设置页标题为「指挥官模式设置」，页内仍是限额/模板两张卡片', () => {
+test('设置页标题为「指挥官模式设置」，页内为限额 / 任务预设角色 / 任务预设团队', () => {
   // 用户 2026-12-07：「设置页标题，应该改成指挥官模式设置」。
   // 页面名字不再叫「专家模板」——「专家模板」是页内的小节名。
   assert.ok(CLIENT.includes("title: '指挥官模式设置'"), '中文标题应为「指挥官模式设置」');
   assert.ok(CLIENT.includes("title: 'Commander mode settings'"), '英文标题同步');
   assert.equal(CLIENT.includes('指挥者专家名册'), false, '不得残留旧标题');
-  assert.equal(CLIENT.includes('恢复预置名册'), false, '按钮文案同步改为「恢复预置模板」');
+  assert.equal(CLIENT.includes('恢复预置名册'), false, '按钮文案同步改为「恢复预置任务预设」');
   assert.equal(CLIENT.includes("title: '指挥者专家模板'"), false, '页面标题不再叫「指挥者专家模板」');
-  assert.ok(CLIENT.includes('rosterSectionTitle'), '模板区需要独立小节标题');
-  assert.ok(CLIENT.includes("rosterSectionTitle: '专家模板'"), '中文小节标题');
+  assert.ok(CLIENT.includes('roleSectionTitle'), '角色区需要独立小节标题');
+  assert.ok(CLIENT.includes("roleSectionTitle: '任务预设角色'"), '角色小节标题');
+  assert.ok(CLIENT.includes("teamSectionTitle: '任务预设团队'"), '团队小节标题');
+  assert.equal(CLIENT.includes('专家模板'), false, '旧「专家模板」名称必须清理');
   // 界面：内容限宽 + 分区卡片 + 数字输入不拉伸。
   for (const key of ['page:', 'section:', 'sectionHead:', 'sectionTitle:', 'numericControl:']) {
     assert.ok(CLIENT.includes(key), `样式应包含 ${key}`);
@@ -136,8 +138,10 @@ test('1.91.2：设置页标题为「指挥官模式设置」，页内仍是限�
   const enLocale = JSON.parse(fs.readFileSync(path.join(ROOT, 'locale/en.json'), 'utf8'));
   assert.equal(zhLocale.settings.title, '指挥官模式设置', 'locale/zh.json 的 settings.title 必须同步');
   assert.equal(enLocale.settings.title, 'Commander mode settings', 'locale/en.json 同步');
-  assert.equal(zhLocale.settings.rosterSectionTitle, '专家模板', '新小节标题两套词典同键');
-  assert.equal(enLocale.settings.rosterSectionTitle, 'Specialist templates');
+  assert.equal(zhLocale.settings.roleSectionTitle, '任务预设角色', '角色小节标题两套词典同键');
+  assert.equal(enLocale.settings.roleSectionTitle, 'Task preset roles');
+  assert.equal(zhLocale.settings.teamSectionTitle, '任务预设团队');
+  assert.equal(enLocale.settings.teamSectionTitle, 'Task preset teams');
   for (const dict of [zhLocale.settings, enLocale.settings]) {
     for (const [key, value] of Object.entries(dict)) {
       assert.ok(!String(value).includes('名册') && !String(value).includes('roster'), `${key} 不得残留旧名`);

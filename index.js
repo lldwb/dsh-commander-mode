@@ -34,7 +34,6 @@
 import { Config, resolveConfig } from './lib/config.js';
 import { CommanderEventInbox, EVENTS_SERVICE_NAME } from './lib/event-inbox.js';
 import { COMMANDER_COMPACTION_SERVICE, createCompactionPolicyService } from './lib/compaction-policy.js';
-import { hidePresetsFromCatalog, isSpecialistPresetId } from './lib/preset-catalog.js';
 import { provideSettings } from './lib/settings-service.js';
 import { installForcedTeamMode } from './lib/team-mode.js';
 import { installTimelineMode } from './lib/timeline-mode.js';
@@ -130,29 +129,7 @@ export function apply(ctx, config) {
     });
   }
 
-  // ③ 把 specialist preset 从**模式菜单**里隐藏。
-  //
-  //    每位专家都要一份独立 preset 来承载人设（0.2.x 起 tool-subagent/subagents 不再接受
-  //    persona 参数），而注册出来的 preset 默认会出现在模式选择菜单里 —— 用户会看到六条
-  //    「指挥官 specialist: …」，像是可选模式。它们不是模式，只是指挥者内部的专家。
-  //
-  //    这里只包 `remoteExportList`（目录的 UI 通道），不碰注册/挂载：工具照常按 id 挂载、
-  //    人设照常生效，只是不再出现在菜单里。细节见 `lib/preset-catalog.js`。
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['agentPresets'], (presetCtx) => {
-      try {
-        presetCtx.effect(
-          () => hidePresetsFromCatalog(presetCtx.agentPresets, isSpecialistPresetId),
-          'commander-mode: hide specialist presets from the mode menu',
-        );
-      } catch (error) {
-        // 隐藏失败只是菜单里多出几行，不影响专家本身能否被调用 —— 降级为警告。
-        ctx.logger?.warn?.('commander-mode: 无法从模式菜单隐藏 specialist preset：%o', error);
-      }
-    });
-  }
-
-  // ④ 智能体团队：指挥官会话**默认启用且不可关闭**（用户 2026-11-12 硬要求）。
+  // ③ 智能体团队：指挥官会话**默认启用且不可关闭**（用户 2026-11-12 硬要求）。
   //
   //    DSH 0.2.2-rc.2 把 Agent Teams 改成**按根会话选择**（`team/mode` 事件），新会话默认
   //    关闭；Team 的四个任务工具在关闭时连 schema 都不出现。而「指挥者模式」的三层指挥链

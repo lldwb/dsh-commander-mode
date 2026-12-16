@@ -1,3 +1,37 @@
+## 5.0.0 — 2026-12-16
+
+**整体变化**：专家模板升级为「任务预设」（角色 + 团队），并移除遗留的一次性专家工具通道。
+
+### 变更
+
+- **数据模型 / 配置**：`specialists`（平铺专家名册）改为 `taskPresets = { roles, teams }`（volatile 整对象）。
+  - 角色分「单独的小组长（kind=lead）」与「单独的子智能体（kind=subagent）」，带职责、角色提示词、可选 provider/model、建议推理等级与 maxTokens。
+  - 团队是「一个单独小组长角色 + 一个配套单独子智能体角色」的组合模板；引用按 kind 校验。
+  - 旧 `specialists` 在未保存过 `taskPresets` 时迁移为单独子智能体角色（并补齐出厂小组长角色与仍有效的团队）；`maxSpecialists` / `asyncDelegation` / `maxAsyncTasks` 废弃并告警忽略。
+  - 为保证「未配置」与「显式清空」可区分，schema 的 `taskPresets` 用宽松 volatile，结构由 `lib/task-presets.js` 规范化并 warn 跳过非法条目/悬空团队引用。
+- **角色与团队依据（本地全部指挥官模式会话归纳）**：64 棵会话树（47 棵有实际派工；1180 个 L1、1359 个 L2，共 2603 份日志，2026-11-04～12-16）。
+  - 按派发短描述（2431 条，多标签）：实现/开发 503、文档/报告 406、审查/审计/验收 373、数据/文件处理 356、测试/验证 305、修复/排障 297、调研/分析 291、发版/发布 249、运维/部署/远程 158。
+  - 352/1180 的 L1 自己派过 L2；L1 工具以 `pwsh/edit/read/write` 为主，SSH `ssh_exec` 8374 次、`ssh_upload` 1032 次、`ssh-remote` skill 147 次；只读取证以 `read` 42803 次 /`grep` 14345 次 / `web_search` 371 / `web_fetch` 829 为特征；`read_image` 8304 次。
+  - 旧一次性专家工具全历史只有 167 次调用，对比 `subagent` 2271 次，确认为低使用遗留通道。
+  - 出厂角色：单独小组长 `engineering-lead`(xhigh) / `research-lead`(high) / `review-lead`(high) / `operations-lead`(high) / `docs-lead`(medium)；单独子智能体 `implementer`(high) / `researcher`(high) / `reviewer`(high) / `tester`(medium) / `ops-steward`(medium) / `doc-writer`(low)。
+  - 出厂团队：`engineering-delivery`（engineering-lead+implementer）、`investigation`（research-lead+researcher）、`quality-acceptance`（review-lead+reviewer）、`testing`（engineering-lead+tester）、`ops-migration`（operations-lead+ops-steward）、`docs-report`（docs-lead+doc-writer）。
+- **提示词**：新增 `commander:task-presets` section，每轮在上下文预算 4000 字符内渲染目录；指挥官看团队 + 小组长/子智能体角色，L1 只看单独子智能体角色，L2 不注入。用法明确「模板是起点，按任务改写；没有合适的就自己搓」；推理等级需调用 `subagent`/`subagent_fork` 时同时传 provider/model/reasoning_effort（模板路由为空用当前路由）。同步清理主协议/长文里对已移除一次性专家工具的点名。
+- **移除**：动态注册的 `subagent_<id>` 一次性专家工具与 `commander-specialist-*` agent preset、`lib/specialists.js` / `lib/preset-catalog.js` / `specialist.js` 及其接线；不再需要从模式菜单隐藏专家 preset。模式的 preset 组合与工具面回到唯一的 Team 通道。
+- **设置页**：改名「任务预设」。限额卡片保留；新增任务预设角色（增删改、kind 选择、推理等级/路由/角色提示词、maxTokens）与任务预设团队（lead/subagent 下拉引用、校验）两张卡片；中英词典 85 键同步到 `locale/*.json`。客户端与 Host 的出厂默认任务预设由测试逐项比对防漂移。
+- **README**：更新加载方式、任务预设章节、配置表与文件表（删除旧一次性专家描述）。
+
+### 兼容与用户要做什么
+
+- 在 profile 的 `cordis.patch.yml` 里删除旧 `specialists`、`maxSpecialists`、`asyncDelegation`、`maxAsyncTasks`（不删也能启动：旧 specialists 会迁移并告警，但建议改用设置页保存新的 `taskPresets`）。
+- **必须重启 DSH 应用**（Host 半删除工具/改配置 schema）；只 F12 重载不够。重启会 dispose 正在运行的下级。
+- 旧会话里若曾保存旧专家工具列表，历史日志照常可读，只是新回合不再有 `subagent_<id>` 工具；统一走 `subagent`/`subagent_fork`。
+
+### 验证
+
+- 新增 `test/task-presets.test.mjs`（10 项）：出厂结构/推理等级差异、默认与显式空、坏条目规范化、旧配置迁移、schema/废弃键、目录渲染与预算截断、客户端默认同源、section 接线（指挥官/L1/L2）、不再注册旧工具/preset。
+- 更新配置/设置/补丁/接线测试；全量 `node --test "test/**/*.test.mjs"`：**649 项通过 / 0 失败**；`check-plugin-lint`：0 问题。
+- 真实 Loader 沙箱与 UI 截图验收见交付记录。
+
 ## 4.0.3 — 2026-12-16
 
 **补丁**：按 `session-3d5d5fac` 复盘，把「主动并行拆线 + 一次建齐一次确认」写进指挥官常驻协议与按需手册。
@@ -15,6 +49,7 @@
 - 真实现场依据：`session-3d5d5fac` 从 12:06 侦察完成到 16:34 只有一位执行小组长串行做发版、临时数据、
   四目录审计/清理；规则线与 GUI 461.2s 缺陷线直到 16:36 用户说「可以并发干的啊」才在 16:37 新增任务、
   16:38 派发；期间无并发额度拒绝样本。新增协议测试（`test/34`）；全量 722 项通过。
+
 
 ## 4.0.2 — 2026-12-16
 

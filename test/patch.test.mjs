@@ -192,13 +192,13 @@ test('配置行不注册任何工具（避免能力泄漏到别的模式）', ()
   assert.ok(block.includes("name: 'dsh-commander-mode'"));
 });
 
-test('配置行的 config 写全了加载期配置键（specialists 故意不写）', () => {
+test('配置行的 config 写全了加载期配置键（taskPresets 故意不写）', () => {
   // 声明 Config 之后，patch 里的 config 会整块通过 schema 校验；而按 id 定向的覆盖会
   // **整块替换** config —— 用户抄这一行做覆盖时，少写一个键就等于把它重置成默认值。
   // 所以加载期键都显式写出来，既是文档也是覆盖模板。
   //
-  // `specialists` 是**故意不写**的：它的默认值是出厂预置名册（lib/presets.js），
-  // 写 `specialists: []` 会把开箱专家抹掉；写一份数组又会在代码里多一份要维护的副本。
+  // `taskPresets` 是**故意不写**的：默认值是出厂任务预设（lib/presets.js）；
+  // 推荐用户从设置页编辑，而不是在包里维护第二份副本。
   for (const key of [
     'confirmPlan',
     'escalateOnConflict',
@@ -208,10 +208,7 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
     // 3.0.0：三层指挥链门禁开关（默认开）。漏写它，按 id 定向覆盖时会被整块替换回默认值。
     'delegationHierarchy',
     'registerSkill',
-    'maxSpecialists',
     'stateDir',
-    'asyncDelegation',
-    'maxAsyncTasks',
     'eventInbox',
     'eventPollMs',
   ]) {
@@ -219,16 +216,14 @@ test('配置行的 config 写全了加载期配置键（specialists 故意不写
   }
   // 4.0.0：blockedTools 清单不再在 patch 里维护第二份（单一来源：lib/guard.js）。
   assert.ok(!/\n {8}blockedTools:/u.test(PATCH), 'blockedTools 不应写进 patch');
-  assert.ok(!/\n {8}specialists:/u.test(PATCH), 'specialists 不应写进 patch（默认即预置名册）');
-  // 但必须留一行说明"默认即预置、想清空怎么写"，否则用户不知道从哪改。
-  assert.match(PATCH, /默认值就是出厂预置名册/u);
-  assert.match(PATCH, /specialists: \[\]/u, '注释里要给出清空写法');
+  assert.ok(!/\n {8}specialists:/u.test(PATCH), 'specialists 已废弃，不应写进 patch');
+  assert.ok(!/\n {8}taskPresets:/u.test(PATCH), 'taskPresets 不应写死进 patch');
+  assert.match(PATCH, /任务预设（角色 \+ 团队）/u);
 });
 
-test('名册开箱即预置：默认来自 lib/presets.js，不是空数组', () => {
-  assert.match(PATCH, /maxSpecialists: 20/u);
-  // patch 不覆盖 specialists → schema 默认值（出厂预置名册）生效。
+test('任务预设开箱即预置：默认来自 lib/presets.js，不在 patch 里重复', () => {
   assert.ok(!/\n {8}specialists:/u.test(PATCH));
+  assert.ok(!/\n {8}maxSpecialists:/u.test(PATCH));
 });
 
 test('patch 不含 maxWaitMs 配置键（禁止等待、不设开关）', () => {
@@ -265,12 +260,10 @@ test('1.1.0：patch 写全外部事件配置（默认开启 + 轮询间隔）', 
   assert.match(PATCH, /steer/u);
 });
 
-test('0.7.0：patch 写全异步派工配置（默认开）', () => {
-  assert.match(PATCH, /\n {8}asyncDelegation: true/u);
-  // 3.0.0：8 → 16（规则 2，与运行时并行上限对齐）。
-  assert.match(PATCH, /\n {8}maxAsyncTasks: 16/u);
-  // 关掉后的语义要写清楚：回退 0.5.0 的前台阻塞行为。
-  assert.match(PATCH, /回退 0\.5\.0 的前台阻塞行为/u);
+test('5.0.0：一次性专家通道移除，patch 不再写异步派工配置', () => {
+  assert.doesNotMatch(PATCH, /\n {8}asyncDelegation:/u);
+  assert.doesNotMatch(PATCH, /\n {8}maxAsyncTasks:/u);
+  assert.doesNotMatch(PATCH, /\n {8}maxSpecialists:/u);
 });
 
 test('1.91.0：patch 不写限额键（走 schema 默认值），三层指挥链开关默认开', () => {
@@ -322,7 +315,7 @@ test('3.0.0：patch 不再写已删除的自建任务系统配置键', () => {
   // 仍然保留的键：stateDir（额度账本与事件目录都用它）。
   assert.match(PATCH, /\n {8}stateDir: ''/u);
   // 剩下的加载期键必须写全（按 id 定向覆盖会整块替换 config）。
-  for (const key of ['confirmPlan', 'escalateOnConflict', 'delegationHierarchy', 'registerSkill', 'asyncDelegation']) {
+  for (const key of ['confirmPlan', 'escalateOnConflict', 'delegationHierarchy', 'registerSkill']) {
     assert.match(PATCH, new RegExp(`\\n {8}${key}:`, 'u'), `patch 缺 ${key}`);
   }
 });

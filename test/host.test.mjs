@@ -17,8 +17,8 @@ import test, { after } from 'node:test';
 
 import { apply, Config, name } from '../index.js';
 import { CAPABILITY_ROWS } from '../lib/capabilities.js';
-import { SpecialistSchema } from '../lib/config.js';
-import { defaultSpecialistIds } from '../lib/presets.js';
+import { TaskRoleSchema, TaskTeamSchema } from '../lib/config.js';
+import { defaultTaskRoleIds } from '../lib/presets.js';
 
 /**
  * 本文件所有 `apply()` 共用的临时 stateDir（1.1.1）。
@@ -76,11 +76,11 @@ function makeCtx() {
   return { ctx, record };
 }
 
-/** 一份带名册的配置（模拟 Loader 解析后的形态：specialists 是 volatile 引用）。 */
-function configWith(roster = [], overrides = {}) {
+/** 一份带任务预设的配置（模拟 Loader 解析后的形态：taskPresets 是 volatile 引用）。 */
+function configWith(taskPresets = { roles: [], teams: [] }, overrides = {}) {
   return {
     ...Config({
-      specialists: roster,
+      taskPresets,
       // 默认用临时 stateDir：绝不让单测写用户真实账本（见文件头 STATE_DIR 注释）。
       stateDir: STATE_DIR,
       // 默认关掉外部事件轮询：否则每个 host 用例都会在真实 HOME 下建目录并起定时器。
@@ -88,8 +88,8 @@ function configWith(roster = [], overrides = {}) {
       eventInbox: false,
       ...overrides,
     }),
-    // 模拟 volatile 引用的读法：resolveRoster 通过 readSpecialists 读 .get()
-    specialists: { get: () => roster },
+    // 模拟 volatile 引用的读法：resolveTaskPresets 通过 .get() 读取
+    taskPresets: { get: () => taskPresets },
   };
 }
 
@@ -99,15 +99,14 @@ test('行名与设置命名空间一致（commander-mode）', () => {
   assert.equal(name, 'commander-mode');
 });
 
-test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文预算 + 重启自动恢复', () => {
+test('导出 Config，volatile 字段 = 任务预设 + 两个累计限额 + 上下文预算 + 重启自动恢复', () => {
   assert.ok(Config, 'index.js 必须导出 Config');
-  assert.equal(Config.dict.specialists.meta.volatile, true);
-  // volatile 字段解析后是引用（有 .get()），不是普通数组。
-  const live = Config().specialists;
+  assert.equal(Config.dict.taskPresets.meta.volatile, true);
+  // taskPresets 故意不设 schema 默认值：缺省时由 lib/task-presets.js 判断迁移或出厂预置。
+  const live = Config().taskPresets;
   const value = typeof live?.get === 'function' ? live.get() : live;
-  // 默认是出厂预置名册（按主流开发流程划分的 6 个专家，模型继承指挥者）。
-  assert.deepEqual(value.map((entry) => entry.id), defaultSpecialistIds());
-  assert.ok(value.length >= 5, '开箱应当带一套覆盖开发流程的专家');
+  assert.equal(value, undefined, '未配置 taskPresets 时由 resolver 回落到出厂预置 / 旧配置迁移');
+  assert.ok(defaultTaskRoleIds().length >= 5, '出厂应当带一套覆盖常见任务的角色');
   // 1.87.0 / 3.1.0：**用户可调**的运行期额度也是 volatile，必须出现在设置页。
   // （其余加载期配置仍不该 volatile：改了不生效，暴露编辑入口只会误导。）
   const volatileKeys = Object.keys(Config.dict).filter((key) => Config.dict[key].meta?.volatile === true);
@@ -117,33 +116,40 @@ test('导出 Config，volatile 字段 = 名册 + 两个累计限额 + 上下文�
   // 3.2.0：`autoResumeOnRestart` 也是运行期读取（每回合看开关），放设置页让用户能关掉
   // 「重启后自动唤醒」——它是行为开关，不是加载期组合。
   assert.deepEqual(volatileKeys, [
-    'specialists', 'maxTeammates', 'maxFanoutPerLead',
+    'taskPresets', 'maxTeammates', 'maxFanoutPerLead',
     'maxActiveLeads', 'maxOpenTasks', 'maxOpenBoardTasks', 'hygiene',
     'runtimeContextBudget', 'autoResumeOnRestart',
   ]);
 });
 
-test('specialist 的 schema 与 SpecialistSchema 同义（字段集一致）', () => {
-  const fields = Object.keys(SpecialistSchema.dict).sort();
-  assert.deepEqual(fields, [
+test('任务预设角色与团队的 schema 字段集', () => {
+  assert.deepEqual(Object.keys(TaskRoleSchema.dict).sort(), [
     'description',
     'id',
+    'kind',
     'maxTokens',
     'model',
     'persona',
     'provider',
     'reasoningEffort',
+    'title',
+  ]);
+  assert.deepEqual(Object.keys(TaskTeamSchema.dict).sort(), [
+    'description',
+    'id',
+    'lead',
+    'subagent',
+    'title',
   ]);
 });
 
 test('apply 提供 commanderSettings 服务', () => {
   const { ctx, record } = makeCtx();
-  apply(ctx, configWith([{ id: 'architect', provider: 'sub2api', model: 'glm-5.3-flash', description: '架构' }]));
+  apply(ctx, configWith({ roles: [{ id: 'architect', title: '架构设计', kind: 'subagent', provider: 'sub2api', model: 'glm-5.3-flash', description: '架构' }], teams: [] }));
   const service = record.services.commanderSettings;
   assert.ok(service, '必须提供 commanderSettings 服务');
-  assert.deepEqual(service.specialists().map((entry) => entry.id), ['architect']);
+  assert.deepEqual(service.taskPresets().roles.map((entry) => entry.id), ['architect']);
   assert.equal(service.options().confirmPlan, true);
-  assert.equal(service.maxSpecialists(), 20);
 });
 
 test('apply 关掉自动生成的设置页（本包自带 client 半）', () => {
@@ -153,11 +159,11 @@ test('apply 关掉自动生成的设置页（本包自带 client 半）', () => 
 });
 
 test('volatile 变化通过服务广播给订阅者', () => {
-  const roster = [];
+  const taskPresets = { roles: [], teams: [] };
   const { ctx, record } = makeCtx();
   // ⚠️ 不要直接 `apply(ctx, Config())`：默认 stateDir/eventInbox 会写真实 HOME
   // （1.1.1 的污染就是这么来的）。临时 stateDir + 关事件轮询。
-  apply(ctx, { ...Config({ stateDir: STATE_DIR, eventInbox: false }), specialists: { get: () => roster } });
+  apply(ctx, { ...Config({ stateDir: STATE_DIR, eventInbox: false }), taskPresets: { get: () => taskPresets } });
   const service = record.services.commanderSettings;
 
   const seen = [];
@@ -165,16 +171,16 @@ test('volatile 变化通过服务广播给订阅者', () => {
 
   const listener = record.listeners.find((entry) => entry.event === 'loader/volatile-update');
   assert.ok(listener, '配置行必须监听 loader/volatile-update');
-  listener.listener([['specialists']]);
+  listener.listener([['taskPresets']]);
   assert.equal(seen.length, 1);
-  assert.deepEqual(seen[0], [['specialists']]);
+  assert.deepEqual(seen[0], [['taskPresets']]);
 
   // 无关字段的变化不广播。
   listener.listener([['confirmPlan']]);
   assert.equal(seen.length, 1);
 
   unsubscribe();
-  listener.listener([['specialists']]);
+  listener.listener([['taskPresets']]);
   assert.equal(seen.length, 1, '退订后不再收到');
 });
 
@@ -187,7 +193,7 @@ test('订阅者抛错不影响其它订阅者', () => {
     throw new Error('boom');
   });
   service.subscribe(() => seen.push('ok'));
-  assert.doesNotThrow(() => service.notify([['specialists']]));
+  assert.doesNotThrow(() => service.notify([['taskPresets']]));
   assert.deepEqual(seen, ['ok']);
 });
 
@@ -207,6 +213,6 @@ test('配置行不注册任何工具（能力泄漏会污染别的模式）', ()
 
 test('1.1.0 eventInbox:false 时不提供 commanderEvents（也不起轮询）', () => {
   const { ctx, record } = makeCtx();
-  assert.doesNotThrow(() => apply(ctx, configWith([], { eventInbox: false })));
+  assert.doesNotThrow(() => apply(ctx, configWith({ roles: [], teams: [] }, { eventInbox: false })));
   assert.equal(record.services.commanderEvents, undefined);
 });

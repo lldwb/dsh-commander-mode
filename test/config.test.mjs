@@ -41,7 +41,7 @@ test('resolveConfig 的 options 覆盖除 volatile 之外的每个 schema 键（
   const options = resolveConfig(undefined).options;
   // 只声明、不读取的键（设置页/Worker 兼容用）——必须在 KNOWN 里、且确实是"不读"。
   const declaredOnly = new Set([
-    'specialists', // 由 settings 服务实时读，不在加载期 options 里拍快照
+    'taskPresets', // 由 settings 服务实时读，不在加载期 options 里拍快照
     'workerSessions', 'workRoot', 'maxWorkers', 'prepareCommand', 'workerPermission', // 7.0.1 已删实现
   ]);
   const missing = schemaKeys().filter((key) => !declaredOnly.has(key) && !(key in options));
@@ -61,7 +61,6 @@ test('默认值：confirmPlan / 退化看门狗 / 分支额度 / 上下文预算
   assert.equal(options.runtimeContextBudget, 1500);
   assert.equal(options.delegateMaxOutputTokens, 0);
   assert.equal(options.oneQuestionAtATime, true);
-  assert.equal(options.asyncDelegation, true);
   assert.equal(options.eventInbox, true);
 });
 

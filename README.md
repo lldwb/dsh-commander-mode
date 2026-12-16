@@ -10,7 +10,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 ## 加载方式
 
-加载方式：按需（挂载点：声明「指挥者模式」agent preset——`commander:mode` 战术协议 section、`commander:lead-role` 小组长角色 section、`commander_task_report` 结构化报告工具、每位专家一个 `subagent_<id>`（出厂模板 6 位），以及每轮运行时上下文（时间线计划快照与自动清理摘要），都由 preset 内的行注册；顶层配置行只做配置与服务；未选中该模式时不加载这些能力。本包不提供全局侧栏面板：子代理、共享任务与后台任务看原生 Session Panel。硬依赖：`@deepseek-ai/dsh-agent-team` 与 `@deepseek-ai/dsh-timeline`——后者由 `lib/timeline-mode.js` 在运行时确保 Loader 行已启用）
+加载方式：按需（挂载点：声明「指挥者模式」agent preset——`commander:mode` 战术协议 section、`commander:task-presets` 任务预设目录 section、`commander:lead-role` 小组长角色 section、`commander_task_report` 结构化报告工具，以及每轮运行时上下文（时间线计划快照与自动清理摘要），都由 preset 内的行注册；顶层配置行只做配置与服务；未选中该模式时不加载这些能力。本包不提供全局侧栏面板：子代理、共享任务与后台任务看原生 Session Panel。硬依赖：`@deepseek-ai/dsh-agent-team` 与 `@deepseek-ai/dsh-timeline`——后者由 `lib/timeline-mode.js` 在运行时确保 Loader 行已启用）
 
 ## 生效方式
 
@@ -23,14 +23,14 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 1. **接单与规划**：指挥官与用户澄清必要信息，用 `timeline_tree` 建活动计划树，用 `timeline_tasks` 写清目标、验收判据与可验收子任务。
 2. **计划确认**：用 `ask_user_question`（问题 id `commander-plan`，推荐选项「确认，开始执行」）让用户确认；未确认前派发会被拒绝；计划结构变化后需要重新确认。
 3. **派发**：用 `subagent` / `subagent_fork` 建小组长，用 `send_message` 派活或续做；任务书带 `[task:task-N]` 与 `Timeline: tree=<id>; tasks=<ids>`，插件在派发成功后自动绑定 owner（派发即认主）。
-4. **执行**：小组长自己读代码、做方案、实现、跑测试，也可以继续派 L2 子智能体或使用一次性的 `subagent_<id>` 专家。
+4. **执行**：小组长自己读代码、做方案、实现、跑测试，也可以继续派 L2 子智能体；派发前参考任务预设目录调整职责与任务书。
 5. **独立验收**：执行者用 `commander_task_report` 提交 `kind=ready` + `evidence`；另一位 verifier 小组长提交 `kind=verdict, verdict=pass` + `evidence`；缺任一项，任务完成调用会被拒绝。`task_id` 可填团队任务 id（`task-N`）或时间线叶子 id，插件按任务书的 `Timeline: tree=…; tasks=…` 映射互认。指挥官只接收/退回，不替执行者盖章。
 6. **收尾与归档**：所有必需叶子 `done` 或 `retired` 后，树进入关闭状态，插件写归档并在保留期后自动移除；过期任务、失联 owner 与陈旧任务板条目自动回收。
 
 ## 角色分工
 
 - **指挥官（根会话）**：只安排任务、向用户汇报、在方案之间让用户拍板、接收/退回结果。不能读源码、写文件、跑命令或做独立验收。
-- **小组长（L1）**：收到专属角色块，负责具体方案、实现、测试与证据；可派 L2 或使用 `subagent_<id>`；会收到回传预算提示。
+- **小组长（L1）**：收到专属角色块，负责具体方案、实现、测试与证据；可派 L2（按单独子智能体角色模板调整任务书）；会收到回传预算提示。
 - **子智能体（L2）**：执行被分配的单一内聚任务并回传摘要与证据路径。
 - **verifier**：由指挥官派出的独立小组长；不能与执行者在同一会话，必须提交独立证据与 `verdict=pass`。
 
@@ -43,7 +43,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | 官方时间线 | `timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` / `timeline_reply` |
 | 官方团队任务板 | `team_task_create`（subject / description / blocked_by / write_scopes）/ `team_task_list` / `team_task_get` / `team_task_update` |
 | 派发与沟通 | `subagent` / `subagent_fork` / `send_message` / `list_agents` / `interrupt_agent` / `list_subagent_models` / `ask_user_question` / `skill` |
-| 本插件 | `commander_task_report`（L1 / verifier 结构化报告）；每位专家一个 `subagent_<id>`（由小组长调用） |
+| 本插件 | `commander_task_report`（L1 / verifier 结构化报告） |
 
 指挥官的可用工具由 `lib/commander-allowlist.js` 的 allow-list 固定：源码侦察（`read` / `grep` / `glob`）、写文件、shell、`cua_run_code`、文档/SSH/浏览器/终端执行工具、工作区级 workflow 工具都不在清单里，`tools/pre-execute` 每次调用都会拒绝（即使 skill 动态加载出新工具，或把 `blockedTools` 清空也无法放开）。`blockedTools` 只是额外加严的配置，基础清单唯一来源是 `lib/guard.js`。
 
@@ -54,7 +54,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **并行拆线与一次确认**：侦察/读回结果后先列出全部独立工作流（不同问题/交付物、不共享前置、写作用域不重叠），每条线单独叶子并派一位小组长并行推进；同一交付物的阶段/切片仍归一位统筹小组长。新增并行任务时本回合一次建齐并只用一次 `ask_user_question` 确认，确认后立即派发，不等用户催促；不要让一条忙线遮住空闲小组长额度。常驻协议显式包含这两条规则，手册 `commander-mode` 有展开说明。
 - **独立验收完成门禁**：`team_task_update complete` 与 `timeline_tasks` 把任务标 `done` 前，必须已有带证据的 `ready` 报告和另一位 agent 的 `verdict=pass` 报告；同一执行者给自己写 verdict 无效。团队任务 id（`task-N`）与时间线叶子 id（如 `recon`）按任务板描述的 `Timeline: tree=…; tasks=…` 互认并合并判定。`timeline_tasks` 校验是整批原子的：任一 `done` 未过门禁会整批拒绝，需把 `done` 更新与其它状态更新拆成两次调用重试。
 - **禁止等待**：`wait_agent` 全链硬拒绝；同一回合连续查询状态的门禁与派活前建树提醒已接线生效。
-- **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；一次性专家与 `workflow` 扇出只给小组长使用；小组长不能加载 `commander-mode` 技能。
+- **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；小组长可再派 L2；小组长不能加载 `commander-mode` 技能。
 - **重启恢复**：只唤醒仍持有未完成团队任务/未结算任务的下级；已完成或无任务的离线下级不再被自动唤醒；唤醒前按剩余并发名额截断。
 - **门禁状态持久化**：计划确认签名与独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重新确认或重交。文件损坏/不可读时 warn 并退回空状态（需要重新确认/提交，偏安全）。
 
@@ -74,6 +74,17 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 归档文件位于插件状态目录的 `archive/<rootSessionId>.jsonl`，包含树/任务快照、验收证据与讨论记录；默认状态目录为 `<DSH_HOME>/commander`。自动动作**不会**把任何任务标成 `done`：只做 retired / release / delete / 树归档与移除。
 
+## 任务预设
+
+任务预设是给指挥官/小组长参考与改写的**模板目录**，不注册任何工具，也不自带模型路由：
+
+- **任务预设角色**分两类：「单独的小组长」（由指挥官用 `subagent`/`subagent_fork` 建人）与「单独的子智能体」（由小组长派 L2）。每个角色有职责、角色提示词与建议推理等级。
+- **任务预设团队**是「一个单独小组长 + 一个配套单独子智能体」的组合模板；团队可直接参考，也可拆开单独使用角色。
+- 每次请求的任务预设目录写在 `commander:task-presets` section 中（指挥官看团队与角色；L1 看单独子智能体角色；L2 不重复注入）。指挥官/小组长选中模板后按任务改写职责与任务书再派发；**没有合适的模板就自己按目标、验收判据、写作用域与回报格式编写**。
+- **推理等级怎样生效**：模板里的 `reasoningEffort` 是建议值。调用 `subagent`/`subagent_fork` 时，把 `provider`、`model`、`reasoning_effort` 三个参数一起传（模板路由为空时重复当前模型路由；不传 effort 则继承父会话当前等级）。只有 `reasoning_effort` 单独传会被运行时拒绝；子代理模型路由还需宿主 `subagentModelSelection` 策略允许。
+- 出厂角色：单独小组长有 `engineering-lead`（xhigh）、`research-lead`（high）、`review-lead`（high）、`operations-lead`（high）、`docs-lead`（medium）；单独子智能体有 `implementer`（high）、`researcher`（high）、`reviewer`（high）、`tester`（medium）、`ops-steward`（medium）、`doc-writer`（low）。另有 `engineering-delivery`、`investigation`、`quality-acceptance`、`testing`、`ops-migration`、`docs-report` 六个配套团队。
+- 设置页「任务预设」可增删改角色与团队，保存到 `taskPresets`（`{ roles, teams }`）。旧版 `specialists` 配置会在未提供 `taskPresets` 时迁移为单独子智能体角色；旧的一次性专家工具与独立专家 preset 已移除。
+
 ## 预算与上下文
 
 - **累计兜底**：`maxTeammates`（默认 16）与 `maxFanoutPerLead`（默认 6）按会话累计创建数计，只增不减；`maxTeammates=0` 表示不限。
@@ -84,7 +95,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 ## 配置
 
-配置行 id 为 `commander-mode`（设置页命名空间与 Loader 行 id 一致）；`specialists` 是可在设置页编辑的专家名册（默认出厂 6 位）。常用键：
+配置行 id 为 `commander-mode`（设置页命名空间与 Loader 行 id 一致）；`taskPresets` 是可在设置页编辑的任务预设（角色 + 团队，默认出厂值见 `lib/presets.js`）。常用键：
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -98,8 +109,6 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | `runtimeContextBudget` | `1500` | 每轮运行时上下文字符预算，0=不限 |
 | `delegateMaxOutputTokens` | `0` | 子代理每响应输出 maxTokens，0=不设（加载期配置） |
 | `autoResumeOnRestart` | `true` | 重启后只唤醒仍持有未完成任务的离线下级 |
-| `asyncDelegation` / `maxAsyncTasks` | `true` / `16` | 一次性专家异步派发与在飞上限 |
-| `maxSpecialists` | `20` | 专家名册上限 |
 | `registerSkill` | `true` | 是否注册按需的 `commander-mode` skill |
 | `stateDir` | `''` | 插件状态目录（空 = `<DSH_HOME>/commander`；分支额度、清理状态、归档与 `gate-state` 都按根会话隔离） |
 | `eventInbox` / `eventPollMs` | `true` / `15000` | 外部事件队列（CI/告警等 steer 会话） |
@@ -156,7 +165,8 @@ node bin/commander-event.mjs       # 外部事件 CLI
 | `lib/task-report.js` | `commander_task_report` 工具与独立 verifier 完成门禁 |
 | `lib/protocol.js` | 精简常驻协议与按需 `commander-mode` skill 手册 |
 | `lib/timeline-source.js` | 时间线计划事实源、计划快照与建树提醒 |
-| `lib/lead-role.js` 等角色/专家模块 | L1 角色块、专家名册与派发辅助 |
+| `lib/lead-role.js` | L1 小组长角色块 |
+| `lib/presets.js` / `lib/task-presets.js` | 出厂任务预设角色/团队、规范化/迁移与目录渲染 |
 | `lib/restart-recovery.js` | 重启后按未完成任务定向恢复离线下级 |
 | `lib/branch-ledger.js` | 分支累计额度持久化账本 |
 

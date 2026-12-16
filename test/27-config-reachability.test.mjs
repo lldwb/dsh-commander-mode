@@ -43,8 +43,8 @@ import { Config, KNOWN_CONFIG_KEYS, resolveConfig } from '../lib/config.js';
  * @type {ReadonlyMap<string, string>}
  */
 const INTENTIONALLY_UNREAD = new Map([
-  // 名册走 `CommanderSettings.specialists()` 单独读（它是 volatile 引用，不是普通值）。
-  ['specialists', '名册由 specialists() 单独读取（volatile 引用，不走 options）'],
+  // 任务预设走 `CommanderSettings.taskPresets()` 单独读（它是 volatile 引用，不是普通值）。
+  ['taskPresets', '任务预设由 taskPresets() 单独读取（volatile 引用，不走 options）'],
   // Worker Session 实现已在 7.0.1 删除；schema 保留这些键只为让旧 profile patch 不报"未知键"。
   ['workerSessions', 'Worker Session 已删除，保留键仅为兼容旧配置'],
   ['workRoot', 'Worker Session 已删除，保留键仅为兼容旧配置'],

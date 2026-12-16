@@ -33,7 +33,7 @@ const README = fs.readFileSync(path.join(HERE, '..', 'README.md'), 'utf8');
  * 3.0.0 删掉了自建工单通道（四个 commander_ticket_*），剩下的只有：
  * - `commander_workflow`（agent.js，只给指挥者本人）；
  * - `commander_node_report`（workflow-host.js，只给正在跑工作流节点的会话）；
- * - `subagent_<id>`（specialists.js，每个配置的专家一个；README 里写成占位形式）。
+ * 任务预设只是配置/提示词模板，不注册工具。
  */
 const REGISTERED_TOOLS = Object.freeze(['commander_task_report']);
 
@@ -85,6 +85,5 @@ test('1.97.2 能力一致性：README 工具表覆盖全部已注册工具', () 
   for (const name of REGISTERED_TOOLS) {
     assert.ok(README.includes(name), `README 缺工具说明：${name}`);
   }
-  // 名册生成的专家工具是 `subagent_<id>` 的占位写法，README 里出现该前缀即可。
-  assert.ok(README.includes('subagent_<id>'), 'README 应说明 subagent_<id> 这一族工具');
+  assert.equal(README.includes('subagent_<id>'), false, 'README 不得再点名已移除的一次性专家工具');
 });

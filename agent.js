@@ -25,8 +25,8 @@
  *
  * 1. **建小组长**（唯一通道）：`subagent` / `subagent_fork` 建人 + `send_message` 派活/续做
  *    + `team_task_*` 管板 + `list_agents` 读状态；`interrupt_agent` 纠偏。
- * 2. **小组长的通道**（L1→L2）：名册生成的 `subagent_<id>` 一次性专家、`workflow` 扇出、
- *    再开下级 —— 由**小组长自己**调用，指挥官调用会被硬门禁拒绝。
+ * 2. **小组长的通道**（L1→L2）：`subagent` / `subagent_fork` 再开下级、`workflow` 扇出；
+ *    附加的任务预设计模板（角色/团队）只是提示词目录，由指挥官或小组长按任务调整后使用。
  *
  * 见 `lib/guard.js` 的 `evaluateCommanderChannels()`。
  *
@@ -120,7 +120,6 @@ import {
   extractLeadRole,
   hasUsableDispatchChannel,
   isDelegatedAgent,
-  isSpecialistDispatchTool,
 } from './lib/guard.js';
 import { isNewWorkTool, sessionIdOf } from './lib/agent-utils.js';
 import {
@@ -162,7 +161,8 @@ import { createUserStopRegistry } from './lib/user-stop.js';
 import { DEGENERATION_FIRE_LIMIT, DEGENERATION_FIRE_WINDOW_MS, DegenerationTracker, buildDegenerationNotice } from './lib/degeneration-guard.js';
 import { createColdWaker, handleSettlement, parseSettlement, steerParent } from './lib/wake-chain.js';
 import { buildInFlightAdvisory } from './lib/in-flight-advisory.js';
-import { installSpecialist, outputText, MAX_RESULT_CHARS } from './lib/specialists.js';
+import { cloneDefaultTaskPresets } from './lib/presets.js';
+import { renderTaskPresetCatalog, TASK_PRESET_CATALOG_BUDGET } from './lib/task-presets.js';
 // 3.0.0：自建任务登记册已删除。运行时上下文只需要两个常量（section 名与排序）。
 export const TASK_CONTEXT_NAME = 'devkit:commander-task-context';
 export const TASK_CONTEXT_ORDER = 640;
@@ -669,14 +669,6 @@ export function apply(ctx) {
   }
 
   /**
-   * 已**成功安装**的 specialist 名册快照。
-   *
-   * 协议里点名工具之前必须先确认工具真的在：名册里有、但 preset/工具注册失败的条目必须
-   * 被排除 —— 否则模型会照着协议去调一个不存在的工具，当场卡住。
-   */
-  let installedRoster = [];
-
-  /**
    * 取一个可选服务（可能还没被别的行提供，也可能这个部署里根本没有）。
    *
    * @param {string} name - 服务名。
@@ -978,10 +970,7 @@ export function apply(ctx) {
     }
   };
 
-  /**
-   */
-
-  // ------------------------------------------------------ 异步派工（0.7.0） ---
+  // ------------------------------------------------------ 小组长目录 ---
 
   /**
    * 读本会话已有的小组长名册（name → 定位），供「不要重复建人」门禁使用。
@@ -1014,182 +1003,6 @@ export function apply(ctx) {
     }
   };
 
-  /** 异步 activation 的生命周期 signal（与工具调用脱钩；作用域销毁时中止）。 */
-  const asyncController = new AbortController();
-  try {
-    if (typeof ctx.effect === 'function') {
-      ctx.effect(() => () => {
-        try {
-          asyncController.abort(new Error('commander-mode scope disposed'));
-        } catch {
-          // 已中止不影响释放。
-        }
-      }, 'commander-mode: async delegation lifetime');
-    }
-  } catch {
-    // 没有 effect 的宿主：最多是作用域销毁时 child 继续跑，不影响正常路径。
-  }
-
-  /**
-   * 在飞异步派发：childId → 元数据。
-   *
-   * 只用于**展示与上限**。3.0.0 起不再写任何账本：计划在时间线、协作在官方团队任务板。
-   */
-  const inFlight = new Map();
-
-  /** 某会话在飞数量。 */
-  const asyncCount = (sessionId) => {
-    let count = 0;
-    for (const entry of inFlight.values()) {
-      if (entry.sessionId === sessionId) count += 1;
-    }
-    return count;
-  };
-
-  /**
-   * 异步容量理由：超过 `maxAsyncTasks` 时拒绝（在启动前调用，避免先记 Assignment）。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @returns {string | undefined} 拒绝理由。
-   */
-  const asyncCapacityReason = (agent) => {
-    try {
-      const sessionId = sessionIdOf(agent);
-      if (sessionId === undefined) return undefined;
-      const limit = Number(readOptions().maxAsyncTasks);
-      // 3.0.0：兜底与 schema 默认一致（16）。2.x 这里是 4 的残留常量。
-      const max = Number.isSafeInteger(limit) && limit >= 1 ? limit : 16;
-      if (asyncCount(sessionId) < max) return undefined;
-      return [
-        `指挥者模式：在飞的一次性派发已达上限（${max} 个）。`,
-        '不要重复派同一任务；等完成通知，或把多阶段/长任务改用 Team 通道（subagent）——它是常驻队友，不受这个上限限制。',
-      ].join('\n');
-    } catch {
-      return undefined;
-    }
-  };
-
-  /**
-   * 用一条运行时通知唤醒指挥者（异步完成 / 失败时）。
-   *
-   * 用 `agent.steer()`（不是 inject）：steer 会**唤醒**空闲 agent，inject 只写历史。
-   * 消息形状与原型 `src/app/delivery.ts` 对齐：id + user role + source。
-   *
-   * @param {object} agent - 指挥者 agent。
-   * @param {string} text - 通知正文。
-   * @param {string} summary - 一行摘要（UI/inbox 用）。
-   * @returns {boolean} 是否投递成功。
-   */
-  const steerCommander = (agent, text, summary) => {
-    try {
-      if (agent === null || typeof agent !== 'object' || typeof agent.steer !== 'function') return false;
-      agent.steer({
-        id: randomUUID(),
-        role: 'user',
-        content: [{ type: 'text', text }],
-        source: { kind: 'dsh-commander-mode', form: 'notice', summary },
-      });
-      return true;
-    } catch (error) {
-      ctx.logger?.warn?.('commander-mode: 投递异步完成通知失败（会话可能已关闭）：%o', error);
-      return false;
-    }
-  };
-
-  /**
-   * 异步派发启动成功：登记在飞，并挂后台结算处理。
-   *
-   * @param {object} info - 参数。
-   * @param {object} info.agent - 指挥者 agent（发起派发者）。
-   * @param {string} info.childId - 子会话 id。
-   * @param {string} info.toolName - 工具名。
-   * @param {string} info.specialistId - specialist id。
-   * @param {Promise<object>} info.result - activation 的结算 Promise。
-   * @returns {void}
-   */
-  const asyncStarted = ({ agent, childId, toolName, specialistId, result }) => {
-    const sessionId = sessionIdOf(agent);
-    if (sessionId === undefined) throw new Error('无法定位指挥者会话（agent.session.id 为空）');
-    const entry = { agent, sessionId, childId, toolName, specialistId, startedAt: Date.now() };
-    inFlight.set(childId, entry);
-    ctx.logger?.info?.('commander-mode: 异步派发已启动 %s（%s）', childId, specialistId);
-    Promise.resolve(result).then(
-      (settled) => asyncCompleted(entry, settled),
-      (error) => asyncFailed(entry, error),
-    );
-  };
-
-  /** 清理在飞记录（幂等）。 */
-  const finishInFlight = (entry) => {
-    if (entry?.childId !== undefined && inFlight.get(entry.childId) === entry) inFlight.delete(entry.childId);
-  };
-
-  /** 把结算文本压成通知里的摘要（截断到预算）。 */
-  const settleTextOf = (settled) => {
-    let text = outputText(settled?.output).trim();
-    if (text === '') {
-      const reason = typeof settled?.stopReason === 'string' ? settled.stopReason : 'unknown';
-      text = reason === 'completed' ? '（子代理没有留下收尾文本）' : '（没有收尾文本；停止原因：' + reason + '）';
-    }
-    if (text.length > MAX_RESULT_CHARS) text = text.slice(0, MAX_RESULT_CHARS) + '\n…（已截断，原始 ' + text.length + ' 字符）';
-    return text;
-  };
-
-  /**
-   * 异步结算成功：唤醒指挥者（派工完成通知）。
-   *
-   * 3.0.0：不再写任何自建账本——计划与进度以时间线为事实源，协作以官方团队任务板为事实源，
-   * 这里只负责「把子代理的收尾文本送回指挥者」，其余判断交给模型 + 那两套官方设施。
-   *
-   * @param {object} entry - 在飞记录。
-   * @param {object} settled - activation 结算结果。
-   * @returns {void}
-   */
-  const asyncCompleted = (entry, settled) => {
-    try {
-      finishInFlight(entry);
-      const text = settleTextOf(settled);
-      const stopReason = typeof settled?.stopReason === 'string' ? settled.stopReason : 'unknown';
-      const notice = [
-        `【指挥者·派工完成】${entry.toolName} 已结算（child ${entry.childId}，stopReason ${stopReason}）。`,
-        '',
-        text,
-        '',
-        '下一步：核对产物与验收判据 → 把进度写进时间线（`timeline_tasks`）；与其它 agent 协作'
-          + '用官方 `team_task_*`；需要用户决策就 `ask_user_question`。不要用 `wait_agent` / `list_agents` 轮询。',
-      ].join('\n');
-      steerCommander(entry.agent, notice, `派工完成：${entry.toolName}`);
-    } catch (error) {
-      ctx.logger?.warn?.('commander-mode: 处理异步结算失败：%o', error);
-    }
-  };
-
-  /**
-   * 异步结算失败：唤醒指挥者（带错误原文）。
-   *
-   * @param {object} entry - 在飞记录。
-   * @param {unknown} error - 错误。
-   * @returns {void}
-   */
-  const asyncFailed = (entry, error) => {
-    try {
-      finishInFlight(entry);
-      const message = error instanceof Error ? error.message : String(error);
-      steerCommander(
-        entry.agent,
-        [
-          `【指挥者·派工完成】${entry.toolName} 异步结算**失败**（child ${entry.childId}）。`,
-          `错误：${message}`,
-          '',
-          '下一步：先只读核对产物；能继续就补派，需要用户决定就用 `ask_user_question` 上报。不要重复派同一任务。',
-        ].join('\n'),
-        `派工失败：${entry.toolName}`,
-      );
-    } catch (error_) {
-      ctx.logger?.warn?.('commander-mode: 处理异步失败通知时出错：%o', error_);
-    }
-  };
-
   // ---------------------------------------------------------------- 提示词 ---
 
   ctx.systemPrompt.section({
@@ -1197,15 +1010,12 @@ export function apply(ctx) {
     order: SECTION_ORDER,
     text: (context) => {
       try {
-        // 0.4.0 修复：teammate / specialist 与指挥者共用同一个 preset scope，也会被问到
-        // 这份 section。此前它们会收到完整的「指挥者模式」协议（"你不执行操作"），
-        // 既浪费每个请求约 4 KB，又和它们自己的执行者人设冲突。子级一律返回空串。
+        // 小组成员与指挥者共用同一个 preset scope，也会被问到这份 section。
+        // 它们有自己的执行者职责，不能收到「你不执行操作」的指挥者协议。子级一律返回空串。
         const agent = context?.agent;
         if (agent !== undefined && isDelegatedAgent(agent)) return '';
         return renderModeOpening({
           ...readOptions(),
-          specialists: installedRoster,
-          hasSpecialistTools: installedRoster.length > 0,
           // 3.0.0：时间线是硬依赖，但部署里可能没装（沙箱/精简 profile）。协议不能点名
           // 一个**不存在**的工具（§14.8），所以按服务是否可用来切换口径。
           timelineAvailable: getService('timeline') !== undefined,
@@ -1215,6 +1025,41 @@ export function apply(ctx) {
         // 明确的降级提示，而不是把会话弄挂或伪装成「没有内容」。
         ctx.logger?.warn?.('commander-mode: 渲染 prompt section 失败：%o', error);
         return '## 指挥者模式（协议降级）\n协议渲染失败（commander.render-failed）：本轮不要派发或执行，直接向用户说明并等待修复。';
+      }
+    },
+  });
+
+  // 任务预设目录：角色（单独小组长/单独子智能体）与团队（小组长+配套子智能体）。
+  // 它只是可调整的模板目录，不注册工具；指挥官与 L1 各自看到与自己派发相关的部分。
+  ctx.systemPrompt.section({
+    name: 'commander:task-presets',
+    order: SECTION_ORDER + 2,
+    text: (context) => {
+      try {
+        const agent = context?.agent;
+        if (agent === undefined || agent === null) return '';
+        const depth = typeof agent?.session?.header?.delegationDepth === 'number'
+          ? agent.session.header.delegationDepth
+          : 0;
+        if (isDelegatedAgent(agent) && depth >= 2) return '';
+        const settings = getService('commanderSettings');
+        const presets = settings !== undefined && typeof settings.taskPresets === 'function'
+          ? settings.taskPresets()
+          : cloneDefaultTaskPresets();
+        let currentModel;
+        try {
+          currentModel = typeof agent.model?.current === 'function' ? agent.model.current() : undefined;
+        } catch {
+          currentModel = undefined;
+        }
+        return renderTaskPresetCatalog(presets, {
+          audience: isDelegatedAgent(agent) ? 'delegated' : 'commander',
+          currentModel,
+          budget: TASK_PRESET_CATALOG_BUDGET,
+        });
+      } catch (error) {
+        ctx.logger?.warn?.('commander-mode: 渲染任务预设目录失败：%o', error);
+        return '【任务预设降级】目录渲染失败（commander.task-presets.render-failed）；按目标、验收判据、写作用域与回报格式自行编写任务书，不要等待目录。';
       }
     },
   });
@@ -3019,17 +2864,6 @@ export function apply(ctx) {
         }
       }
 
-      // 0.7.0 异步容量：一次性 specialist 在飞数量达上限时**在启动前**拒绝，
-      // 避免"先启动 child、再发现超限"或"先记 Assignment 再失败"。
-      // 异步容量只约束**名册生成的一次性专家**（`subagent_<id>`）；`subagent_fork` 是 Team 通道。
-      if (isSpecialistDispatchTool(toolName) && readOptions().asyncDelegation !== false) {
-        const capacityReason = asyncCapacityReason(exec?.agent);
-        if (typeof capacityReason === 'string' && capacityReason !== '') {
-          ctx.logger?.info?.('commander-mode: 异步派发达到上限，拒绝 %s', toolName);
-          return { kind: 'deny', reason: capacityReason };
-        }
-      }
-
   // 3.0.0：**分支上限硬门禁**放在其它门禁之后——被别的门禁拒掉的尝试没有真的派出去，
       // 派出去，不能占额度；这个位置之后只剩「记 Assignment」与 `next()`，放行即代表真要建人。
       {
@@ -3095,119 +2929,6 @@ export function apply(ctx) {
         );
       } catch (error) {
         ctx.logger?.warn?.('commander-mode: 无法注册 %s skill：%o', SKILL_NAME, error);
-      }
-    });
-  }
-
-  // ------------------------------------------------------------ specialist ---
-
-  /**
-   * specialist 的安装与重建。
-   *
-   * 配置在配置行里、名册是 volatile：设置页保存后 Loader 只热更新配置行的引用，然后配置行
-   * 通过服务广播。这里订阅该广播，释放旧 preset/工具、按新名册重新注册。已经打开的会话保留
-   * 它启动时的工具（DSH 的既定语义，设置页文案里也写明）。
-   *
-   * 缺服务时的降级：`tools` / `subagents` / `agentPresets` / `commanderSettings` 任何一个
-   * 不存在，就只注册协议与门禁、不注册 specialist 工具 —— 模式退化为「只会做协议的普通
-   * agent」，而不是把会话弄挂。
-   */
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['tools', 'subagents', 'agentPresets', 'commanderSettings'], (toolCtx) => {
-      try {
-        /** 已安装 specialist 的异步释放函数。 */
-        let disposers = [];
-        /** 串行化重建，避免两次通知交错注册。 */
-        let queue = Promise.resolve();
-        /** 子级作用域已销毁。 */
-        let disposed = false;
-
-        const settings = toolCtx.commanderSettings;
-
-        /**
-         * 取 `subagents` 服务（可能晚于本行出现）。
-         *
-         * @returns {object | undefined} 服务实例。
-         */
-        const getSubagents = () => {
-          try {
-            return typeof toolCtx.get === 'function' ? toolCtx.get('subagents') : toolCtx.subagents;
-          } catch {
-            return undefined;
-          }
-        };
-
-        /** 释放当前已安装的全部 specialist（失败不阻断其余释放）。 */
-        const releaseAll = async () => {
-          const previous = disposers;
-          disposers = [];
-          for (const dispose of previous) {
-            try {
-              await dispose();
-            } catch (error) {
-              toolCtx.logger?.warn?.('commander-mode: 释放 specialist 失败：%o', error);
-            }
-          }
-        };
-
-        /** 按当前名册重建 specialist preset 与工具。 */
-        const rebuild = () => {
-          queue = queue.then(async () => {
-            if (disposed) return;
-            await releaseAll();
-            // 先清空协议视图：重建期间旧工具已经释放，此时协议不能还点名它们。
-            installedRoster = [];
-            const roster = settings.specialists();
-            const enabled = new Set(roster.map((specialist) => specialist.id));
-            const installed = [];
-            for (const specialist of roster) {
-              try {
-                disposers.push(
-                  await installSpecialist({
-                    ctx: toolCtx,
-                    specialist,
-                    getSubagents,
-                    isEnabled: () => enabled.has(specialist.id) && settings.specialists().some((entry) => entry.id === specialist.id),
-                    // 0.7.0：默认异步派发（工具立即返回，完成通知 steer 唤醒指挥者）；
-                    // 配置 asyncDelegation:false 回退 0.5.0 的前台阻塞行为。
-                    asyncMode: readOptions().asyncDelegation !== false,
-                    onAsyncStarted: asyncStarted,
-                    asyncCapacityReason,
-                    asyncSignal: () => asyncController.signal,
-                    // 3.1.0：子代理每次响应输出上限（0 = 不设）。specialist 的 preset 也走
-                    // 同一套 delegation 行，所以这里必须一起带上，否则"配置了却没生效"。
-                    delegateMaxOutputTokens: readOptions().delegateMaxOutputTokens,
-                  }),
-                );
-                installed.push(specialist);
-              } catch (error) {
-                // 单个 specialist 注册失败（例如 preset id 冲突）不应拖垮整个模式，也不能
-                // 留在协议里 —— 协议点名一个没挂上的工具会让模型当场卡住。
-                toolCtx.logger?.warn?.('commander-mode: 安装 specialist "%s" 失败：%o', specialist.id, error);
-              }
-            }
-            installedRoster = installed;
-            toolCtx.logger?.info?.('commander-mode: 已安装 %d 个 specialist 工具', installed.length);
-          }).catch((error) => {
-            toolCtx.logger?.warn?.('commander-mode: 重建 specialist 失败：%o', error);
-          });
-          return queue;
-        };
-
-        // 配置行广播"名册变了" → 重建。退订函数跟着本行作用域释放。
-        toolCtx.effect(() => settings.subscribe(() => void rebuild()), 'commander-mode: roster subscription');
-
-        toolCtx.effect(() => {
-          void rebuild();
-          return () => {
-            disposed = true;
-            void queue.then(releaseAll).catch(() => {});
-          };
-        }, 'commander-mode: specialist tools');
-      } catch (error) {
-        // 接线层自己出错时只损失 specialist 通道，**不能**让整行 broken ——
-        // 那会让指挥者协议与门禁一起消失，模式整个失效。
-        ctx.logger?.warn?.('commander-mode: specialist 接线失败，本会话退化为无 specialist 通道：%o', error);
       }
     });
   }
