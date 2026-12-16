@@ -1,3 +1,12 @@
+## 5.0.2 — 2026-12-16
+
+**补丁**：按 `session-3d5d5fac` 与 `session-b0c2f3fd` 复盘，加固独立验收与时间线字段/映射契约。
+
+- **独立报告者门禁**：`lib/task-report.js` 的完成判定在原有「verdict 报告者 ≠ 执行 complete 调用者」基础上，要求 verdict 报告者还必须不同于至少一条有效 `ready` 报告者；`ready` 必须带非空 `reporterSessionId`。同一 verifier 自己连交 `ready`+`verdict` 不再算独立验收——修复 4.0.2 别名合并后的剩余漏洞：`3d5d5fac` 中 `task-4` 映射到 `execute,accept`，verifier 的 ready+verdict 原本会让 `execute`/`accept` 被误放行；现在同一报告者两条会被拒。**边界**：别名合并仍按任务书的 `tasks=` 映射收集报告；若任务书把其它任务的 ready 也错误映射到同一叶子，仍可能凑成不同报告者组合。因此同时补精确映射规则（验收任务不得映射总括/无关叶子）——门禁只能校验报告者不同，无法自动判断映射意图是否错误。拒绝原文与 `commander_task_report` 工具描述同步说明两个报告者必须不同会话。
+- **协议补字段预算与精确映射**：常驻协议/手册/README 新增 `timeline_tasks` 的 `description ≤320`、`note ≤400`，长验收报告写文件而非塞进 note；每个团队任务的 `Timeline: …; tasks=…` 只映射实际执行/验收的叶子，验收任务不得把 `accept`/总括叶子/无关叶子写进映射，新增时间线叶子同步建对应团队任务。真实会话因此类超长被拒 4 次（3d5d5fac 3 次、b0c2 1 次），并出现 `temp-relocate` 无团队任务、`dir-audit` 不在任何映射等问题。
+- 测试新增：同一 verifier 连交 ready+verdict 拒绝、执行者补 ready 后放行、缺 reporter 的 ready 拒绝；协议断言字段预算/精确映射/不同报告者，覆盖 timeline 不可用分支。全量 651/651（基于 5.0.1 并合入本补丁）；`devkit_lint` 0 错 0 警；locale/toolname/client 门禁绿。
+- 复盘与 README 同步；devkit 同步固化验收/字段/映射教训。
+
 ## 5.0.1 — 2026-12-16
 
 **补丁**：修正任务预设关于 `subagent_fork` 的能力表述。

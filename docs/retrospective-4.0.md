@@ -1,6 +1,6 @@
 # 指挥官模式 4.0 开发复盘：经验与教训
 
-范围：`dsh-commander-mode` 4.0.0 → 4.0.3，以及由本轮实践反哺的 `dsh-plugin-devkit` 开发约定。
+范围：`dsh-commander-mode` 4.0.0 → 5.0.2，以及由本轮实践反哺的 `dsh-plugin-devkit` 开发约定。
 目的：把这次付过代价的问题写成**下次动手前的判据**，而不只是记在变更历史里。
 
 ## 一句话结论
@@ -122,3 +122,36 @@
 - **落地**：4.0.3 常驻 section 增加「并行拆线」「一次确认」，团队形状口径明确「独立工作流各 1 位
   小组长」；`COMMANDER_PROTOCOL` 增加「并行拆分与一次确认」节；测试锁定这些短语并在时间线不可用时
   不点名 `timeline_*`。后续插件开发按同一口径写并行规则，避免“默认一个小组长”压过独立工作流拆分。
+
+## 补充（5.0.2）：独立验收要两个不同报告者；字段预算与任务书映射要写进协议
+
+- **现象 A（自查放行漏洞，代码缺陷）**：4.0.2 的别名合并让团队任务 id 与时间线 id 互通，但只校验
+  「verdict 报告者 ≠ 执行 complete 的调用者」。`3d5d5fac` 中 `task-4`（1.9.38 发版验收）被错误映射
+  到 `execute,accept`，verifier 同时提交了 `task-4` 的 `ready` 与 `verdict=pass`；若指挥官调用
+  `timeline_tasks done` 标 `execute`/`accept`，actor 是 root，verifier ≠ root，旧逻辑会放行——尽管
+  115 全量未开始、最终验收未做。根因：同一 verifier 连交 ready+verdict 被当成“执行者 ready +
+  独立 verifier verdict”。修复（5.0.2）：ready 须带非空 reporter，且 verdict 报告者必须不同于
+  至少一条有效 ready 报告者（与 actor 不同仍保留）；同一报告者连交两条被拒。`3d5d5fac` 的
+  `task-4` 两条都来自 `cc729175`，修复后不再能解锁 `execute`/`accept`；`recon`（`task-1` ready 来自
+  continuation-lead、verdict 来自 `cc729175`）仍能正常通过。**边界**：5.0.2 只封堵「同一报告者
+  自查直接满足 ready+verdict」；若错误映射把其它任务的 ready（例如 `task-5` 的 `dir-audit-lead`
+  ready）也挂到 `execute` 叶子，仍可与 `task-4` verifier 的 verdict 凑成不同报告者组合。代码无法
+  从报告判断映射意图，所以同时要求任务书精确映射且执行叶子必须拆到可验收粒度；现存会话要由
+  指挥官修正映射后再标 done。
+- **现象 B（字段超长，协议缺预算）**：`3d5d5fac` 中 `note` 超 400 两次（seq582、867）、
+  `description` 超 320 一次（seq620）；`b0c2f3fd` 也有 description 超 320。模型把整段验收报告
+  复制进时间线字段，靠试错得知上限。修复：常驻协议、手册、README 显式写入 `description ≤320`、
+  `note ≤400`，长报告写文件/回复正文，字段只留状态、下一步与证据路径。
+- **现象 C（任务书映射写错）**：`3d5d5fac` 的 `task-2` 映射 `recon,accept`、`task-4` 映射
+  `execute,accept`、`task-5` 映射 `temp-relocate,execute`（实际是 `dir-audit`），`temp-relocate`
+  没有自己的团队任务，`dir-audit` 不在任何映射里；结果有的叶子永远结不清，有的总括叶子被
+  子阶段验收报告误放行。修复：协议/手册要求每个团队任务只映射自己实际负责的叶子，验收任务
+  只映射被验收的那个叶子、不得写 `accept`/总括/无关叶子；新增时间线叶子同步建团队任务。
+- **教训归纳**：
+  1. 别名合并只是把两套 id 接上，**不校验报告者角色**会把“验收任务的 ready”当成“执行任务的 ready”；
+     独立验收的判据必须是「执行者 ready + 另一位 verifier pass」，不是“有 ready + 有 pass”。
+  2. 门禁放宽（别名合并）后必须立刻回放**误放行方向**的反例；只测「合法组合能过」不够，要测
+     「非法组合必须被拒」。本次新增测试直接复现 `task-4` 自查放行场景。
+  3. 任何官方 schema 的字符上限都应写进模型可见协议，别让模型靠试错；长报告链接化。
+  4. 任务书中的映射是机器读取的契约（`Timeline: …; tasks=…`），不是备注；每个叶子都要有
+     正确映射的团队任务，否则门禁不是太严就是太松。

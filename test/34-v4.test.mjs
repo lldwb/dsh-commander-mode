@@ -311,6 +311,41 @@ test('4.0.2 gate-state：团队任务 id 与时间线 id 互为别名，合并 r
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('5.0.2 task-report：ready 与 verdict 必须来自不同报告者（同一 verifier 自查不算独立验收）', () => {
+  const dir = tempDir();
+  const gate = createGateState({ stateDir: dir });
+  // 复现 3d5d5fac：独立验收任务 task-4 映射到 execute/accept；若 verifier 自己连交
+  // ready+verdict，旧门禁只比对 actor（root）就会误放行汇总叶子。
+  gate.record({ rootId: 'root-1', taskId: 'task-4', kind: 'ready', summary: '验收完成', evidence: ['verification.log'], reporterSessionId: 'verifier-1' });
+  gate.record({ rootId: 'root-1', taskId: 'task-4', kind: 'verdict', verdict: 'pass', summary: '验收通过', evidence: ['rerun passed'], reporterSessionId: 'verifier-1' });
+  assert.equal(
+    gate.evaluateCompletion({ rootId: 'root-1', taskId: 'execute', taskIds: ['task-4'], actorSessionId: 'root' }).ok,
+    false,
+    '同一报告者连交 ready+verdict 不能放行被错误映射的总括叶子',
+  );
+  assert.equal(
+    gate.evaluateCompletion({ rootId: 'root-1', taskId: 'task-4', actorSessionId: 'lead-1' }).ok,
+    false,
+    'verdict 报告者与 ready 报告者相同仍不能放行',
+  );
+  // 执行者另交 ready 后，verifier 的 verdict 才构成独立验收。
+  gate.record({ rootId: 'root-1', taskId: 'task-3', kind: 'ready', summary: '执行完成', evidence: ['impl.diff'], reporterSessionId: 'lead-1' });
+  assert.equal(
+    gate.evaluateCompletion({ rootId: 'root-1', taskId: 'execute', taskIds: ['task-3', 'task-4'], actorSessionId: 'lead-1' }).ok,
+    true,
+    '执行者 ready + 不同报告者 verdict 应放行',
+  );
+  // 没有报告者 id 的旧 ready 记录不算有效执行证据（fail-closed）；verdict 报告者缺失同理。
+  gate.record({ rootId: 'root-1', taskId: 'task-5', kind: 'ready', summary: '无报告者', evidence: ['x'], reporterSessionId: '' });
+  gate.record({ rootId: 'root-1', taskId: 'task-5', kind: 'verdict', verdict: 'pass', summary: '通过', evidence: ['y'], reporterSessionId: 'verifier-1' });
+  assert.equal(
+    gate.evaluateCompletion({ rootId: 'root-1', taskId: 'leaf-x', taskIds: ['task-5'], actorSessionId: 'root' }).ok,
+    false,
+    'ready 缺少报告者 id 不应通过独立验收',
+  );
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('4.0.0 活跃任务/团队预算纯函数与拒绝文案', () => {
   const state = {
     view: {
@@ -387,6 +422,28 @@ test('4.0.3 协议：侦察后主动并行拆线、一次建齐一次确认、�
   const fallback = renderCommanderSection({ timelineAvailable: false });
   assert.ok(fallback.includes('**并行拆线**'));
   assert.ok(fallback.includes('**一次确认**'));
+  for (const name of ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply']) {
+    assert.equal(fallback.includes(name), false);
+  }
+  assert.ok(section.length <= 6_000);
+});
+
+test('5.0.2 协议：字段长度预算、任务书精确映射、ready/verdict 不同报告者写入协议', () => {
+  const section = renderCommanderSection({});
+  const handbook = COMMANDER_PROTOCOL;
+  assert.ok(section.includes('`description` ≤320 字符、`note` ≤400 字符'));
+  assert.ok(section.includes('验收任务只映射被验收的那个叶子'));
+  assert.ok(section.includes('不要把 `accept` 或无关叶子写进映射'));
+  assert.ok(section.includes('新增时间线叶子时同步建对应团队任务'));
+  assert.ok(section.includes('ready 与 verdict 必须来自**不同会话**'));
+  assert.ok(handbook.includes('字段长度预算'));
+  assert.ok(handbook.includes('`description` ≤320 字符、`note` ≤400 字符'));
+  assert.ok(handbook.includes('任务书映射必须精确'));
+  assert.ok(handbook.includes('不要把整段验收报告复制进 note/description'));
+  assert.ok(handbook.includes('ready 与 verdict 必须来自不同会话'));
+  assert.ok(handbook.includes('同一报告者连交 ready+verdict 只是自查'));
+  const fallback = renderCommanderSection({ timelineAvailable: false });
+  assert.ok(fallback.includes('ready 与 verdict 必须来自**不同会话**'));
   for (const name of ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply']) {
     assert.equal(fallback.includes(name), false);
   }
