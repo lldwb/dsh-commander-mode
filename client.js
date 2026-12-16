@@ -916,6 +916,29 @@ window.__ModuleLoader__.load({
       { field: 'description', labelKey: 'fieldDescription', hintKey: 'hintDescription', kind: 'multiline', rows: 2, wide: true },
     ];
 
+    /**
+     * 把字段声明的 `optionsKey` 解析成真正的 options 数组。
+     *
+     * 5.0.2 的真实 UI 事故：角色展开时 `kind` 字段是 select，但构建 ROLE_FIELDS
+     * 时漏了把 kindOptions 解析进 spec.options，渲染层 `spec.options.map` 直接抛错，
+     * 整个设置卡片崩溃——静态文案测试与单测都看不见。所有 select 字段统一经这里
+     * 解析；缺 options 直接抛带字段名的错误（而不是渲染空下拉或难以定位的 TypeError）。
+     */
+    function resolveFieldSpec(spec, optionSets) {
+      if (spec === null || typeof spec !== 'object' || spec.kind !== 'select') return spec;
+      const options = spec.optionsKey !== undefined && optionSets !== null && typeof optionSets === 'object'
+        ? optionSets[spec.optionsKey]
+        : undefined;
+      if (!Array.isArray(options)) {
+        throw new Error('commander-mode: select field "' + String(spec.field) + '" has no options for ' + String(spec.optionsKey));
+      }
+      return Object.assign({}, spec, { options });
+    }
+
+    function resolveFields(fields, optionSets) {
+      return fields.map((spec) => resolveFieldSpec(spec, optionSets));
+    }
+
     function TaskPresetsCard(props) {
       const t = props.t;
       const state = props.useTaskPresetsCard((snapshot) => snapshot);
@@ -934,6 +957,8 @@ window.__ModuleLoader__.load({
         state.roles.filter((role) => role.kind === 'subagent').map((role) => ({ value: role.id.trim(), label: (role.title.trim() || role.id.trim() || '?') + (role.id.trim() ? ' (' + role.id.trim() + ')' : '') })),
       );
       const optionSets = { kindOptions, leadOptions, subagentOptions };
+      const roleFieldSpecs = resolveFields(ROLE_FIELDS, optionSets);
+      const teamFieldSpecs = resolveFields(TEAM_FIELDS, optionSets);
 
       const limitFields = state.limitSpecs.map((spec) => h.jsx(Field, {
         idPrefix: 'commander-limit',
@@ -953,11 +978,10 @@ window.__ModuleLoader__.load({
         const route = inherited ? t('summaryInherited') : row.provider.trim() + '/' + row.model.trim();
         const effort = row.reasoningEffort.trim() !== '' ? row.reasoningEffort.trim() : t('effortInherited');
         const summary = row.description.trim() !== '' ? row.description.trim() : t('summaryNoDescription');
-        const fields = ROLE_FIELDS.map((spec) => {
-          const resolved = spec.optionsKey !== undefined ? { ...spec, options: optionSets[spec.optionsKey] } : spec;
+        const fields = roleFieldSpecs.map((spec) => {
           return h.jsx(Field, {
             idPrefix: 'commander-role-' + row.renderKey,
-            spec: resolved,
+            spec,
             value: row[spec.field],
             disabled,
             label: t(spec.labelKey),
@@ -1004,11 +1028,10 @@ window.__ModuleLoader__.load({
           ? t('invalidTeamRefs')
           : format(t('teamMembership'), { lead: leadTitle.title.trim() || leadTitle.id.trim(), subagent: subTitle.title.trim() || subTitle.id.trim() });
         const summary = row.description.trim() !== '' ? row.description.trim() : t('summaryNoDescription');
-        const fields = TEAM_FIELDS.map((spec) => {
-          const resolved = spec.optionsKey !== undefined ? { ...spec, options: optionSets[spec.optionsKey] } : spec;
+        const fields = teamFieldSpecs.map((spec) => {
           return h.jsx(Field, {
             idPrefix: 'commander-team-' + row.renderKey,
-            spec: resolved,
+            spec,
             value: row[spec.field],
             disabled,
             label: t(spec.labelKey),
@@ -1169,6 +1192,10 @@ window.__ModuleLoader__.load({
     exports.ID_PATTERN = ID_PATTERN;
     exports.DEFAULT_TASK_PRESETS = DEFAULT_TASK_PRESETS;
     exports.DICTIONARIES = { zh, en };
+    exports.ROLE_FIELDS = ROLE_FIELDS;
+    exports.TEAM_FIELDS = TEAM_FIELDS;
+    exports.resolveFieldSpec = resolveFieldSpec;
+    exports.resolveFields = resolveFields;
     exports.apply = apply;
     exports.inject = inject;
     return module.exports;

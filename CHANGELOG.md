@@ -1,3 +1,12 @@
+## 5.0.3 — 2026-12-16
+
+**补丁**：按 5.0 改造复盘收尾：移除已废弃的 specialist 预设生成器，并把真实 UI 崩溃与文案能力不符钉成回归测试。
+
+- 删除 `lib/capabilities.js` 的 `specialistPresetPlugins()`（一次性专家通道已移除，无调用方）及对应旧测试；`test/delegate-output-budget.test.mjs` 只保留现行 delegation 行契约。
+- `client.js` 抽出 `resolveFieldSpec()` / `resolveFields()`：所有 select 字段先解析 `optionsKey → options`，缺失时抛出带字段名的错误；修复 5.0.0 真实 UI 中角色展开时 `spec.options.map` 的崩溃路径。
+- `test/task-presets.test.mjs` 新增 2 项回归：① 客户端所有 select 字段必须经 `resolveFields` 解析出 `options` 数组，缺 options 必须抛出可定位错误；② 任务预设目录/协议只让 `subagent` 接收 provider/model/reasoning_effort 覆盖，`subagent_fork` 只继承父会话等级。
+- 全量 `node --test "test/**/*.test.mjs"`：**649 项通过 / 0 失败**；`devkit_lint` 0 问题。
+
 ## 5.0.2 — 2026-12-16
 
 **补丁**：按 `session-3d5d5fac` 与 `session-b0c2f3fd` 复盘，加固独立验收与时间线字段/映射契约。

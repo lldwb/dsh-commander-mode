@@ -22,7 +22,6 @@ import test from 'node:test';
 
 import { capabilityEntries } from '../lib/capabilities.js';
 import { commanderPresetPlugins } from '../lib/preset-plugins.js';
-import { specialistPresetPlugins } from '../lib/capabilities.js';
 import { delegateMaxOutputTokensOf } from '../preset-commander.js';
 
 /** 取 delegation 组里 spawn / fork 两行的 config。 */
@@ -51,17 +50,6 @@ test('3.1.0：>0 时 delegation 的 spawn / fork 两行都带 agentOptions.maxTo
     // 原有字段不能被覆盖掉（否则 maxDepth / provider 丢失 → 三层指挥链断）。
     assert.ok(typeof row.config.provider === 'string' && row.config.provider !== '', 'provider 必须保留');
     assert.equal(row.config.maxDepth, 2, 'maxDepth: 2 必须保留');
-  }
-});
-
-test('3.1.0：specialist preset 同样带 maxTokens（它也用同一套 delegation 行）', () => {
-  const plugins = specialistPresetPlugins({
-    personaSectionName: 'x',
-    persona: 'p',
-    delegateMaxOutputTokens: 2_048,
-  });
-  for (const row of delegationRowConfigs(plugins)) {
-    assert.deepEqual(row.config.agentOptions, { maxTokens: 2_048 });
   }
 });
 

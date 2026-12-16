@@ -13,7 +13,7 @@
  * 1. **YAML 里不再有第二份**（没有 `plugins:`、没有 CAPABILITIES 块、没有能力行 id）；
  * 2. **两个 preset 共享同一份能力行**（逐字相同，唯一差异是 PM 的 `customSkillDirs`）；
  * 3. 模式行不串味（指挥者不带项目经理协议，反之亦然）；
- * 4. `toEntry` / `specialistPresetPlugins` 的既有契约不变（specialist 路径没被改坏）。
+ * 4. `toEntry` / `capabilityEntries` 的既有契约不变。
  */
 
 import './helpers/isolate-dsh-home.mjs';
@@ -26,7 +26,6 @@ import {
   allCapabilityRowIds,
   capabilityEntries,
   capabilityRowIds,
-  specialistPresetPlugins,
   toEntry,
 } from '../lib/capabilities.js';
 import {
@@ -337,50 +336,4 @@ test('allCapabilityRowIds 按文件顺序展开顶层行与子行', () => {
   assert.deepEqual(allCapabilityRowIds(), expected);
   assert.ok(allCapabilityRowIds().includes('compaction-basic'));
   assert.ok(allCapabilityRowIds().includes('workflow-ptc'));
-});
-
-// ---------------------------------------------- specialist preset 的 plugins ---
-
-test('specialistPresetPlugins 是完整组合：能力行 + 执行者注意力行 + 末尾人设行', () => {
-  // specialist preset 是完整组合，不是叠加层。漏一行 = 子代理少一项能力，
-  // 而人设行必须在最后 —— 它是 `./specialist` 出口的 Loader 行，name 写错就 import 失败。
-  const plugins = specialistPresetPlugins({ personaSectionName: 'dsh-commander-mode/specialist', persona: '你是审查者。' });
-  assert.equal(plugins.length, CAPABILITY_ROWS.length + MODE_ROWS.length);
-  assert.deepEqual(plugins.slice(0, -2), CAPABILITY_ROWS.map((row) => toEntry(row)));
-  assert.deepEqual(plugins.at(-2), { id: 'executor-attention', name: 'dsh-commander-mode/executor' });
-  assert.deepEqual(plugins.at(-1), {
-    id: 'specialist-persona',
-    name: 'dsh-commander-mode/specialist',
-    config: { persona: '你是审查者。' },
-  });
-  for (const entry of plugins) {
-    assert.ok(typeof entry.id === 'string' && entry.id !== '');
-    assert.ok(typeof entry.name === 'string' && entry.name !== '');
-  }
-  // shell 两行在 specialist preset 里同样互斥。
-  const shellRows = plugins.filter((entry) => entry.id === 'tool-bash' || entry.id === 'tool-pwsh');
-  assert.equal(shellRows.length, 2);
-  assert.notEqual(shellRows[0].disabled, shellRows[1].disabled);
-});
-
-test('specialistPresetPlugins 绝不包含指挥者协议行', () => {
-  // 最关键的否定断言：specialist 若挂上 `commander-mode`，它也会读到"指挥者不自己
-  // 动手"，于是拒绝任何写文件/跑命令的派活。人设行的 name 是包出口
-  // `dsh-commander-mode/specialist`，所以不能用"含 dsh-commander-mode 子串"来判。
-  const plugins = specialistPresetPlugins({ personaSectionName: 'dsh-commander-mode/specialist', persona: '人设' });
-  assert.ok(!plugins.some((entry) => entry.id === 'commander-mode'));
-  assert.ok(!plugins.some((entry) => entry.name === 'dsh-commander-mode'));
-  assert.ok(plugins.some((entry) => entry.name === 'dsh-commander-mode/specialist'));
-});
-
-test('specialistPresetPlugins 每次返回独立的数组与对象', () => {
-  // 每装一个 specialist 就调用一次。共享数组会让第二次注册带上第一次的改动。
-  const first = specialistPresetPlugins({ personaSectionName: 'x', persona: 'a' });
-  first[0].config.maxBytes = 1;
-  first.push({ id: 'junk', name: 'junk' });
-
-  const second = specialistPresetPlugins({ personaSectionName: 'x', persona: 'a' });
-  assert.equal(second.length, CAPABILITY_ROWS.length + MODE_ROWS.length);
-  assert.equal(second[0].config.maxBytes, 65536);
-  assert.equal(second.at(-1).config.persona, 'a');
 });

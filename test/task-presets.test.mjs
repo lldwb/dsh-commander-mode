@@ -214,3 +214,52 @@ test('模式行不再注册旧的一次性专家工具/独立专家 preset', () 
   const specialistTools = made.record.tools.filter((tool) => String(tool.name).startsWith('subagent_'));
   assert.deepEqual(specialistTools, [], '不应再注册 subagent_<id> 工具');
 });
+
+test('客户端 select 字段必须经 resolveFieldSpec 解析出 options（5.0 真实 UI 崩溃回归）', () => {
+  const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8');
+  let exportsObject;
+  const fakeRequire = (name) => {
+    if (name === 'react/jsx-runtime') return { jsx: () => null, jsxs: () => null };
+    if (name === '@deepseek-ai/dsh-client-ui-primitives') return { SettingsForm: 'SettingsForm' };
+    throw new Error(`unexpected require ${name}`);
+  };
+  const sandbox = { window: { __ModuleLoader__: { load(definition) { exportsObject = definition.factory(fakeRequire); } } } };
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' });
+  const optionSets = {
+    kindOptions: [{ value: 'lead', label: 'L' }, { value: 'subagent', label: 'S' }],
+    leadOptions: [{ value: '', label: '—' }],
+    subagentOptions: [{ value: '', label: '—' }],
+  };
+  for (const fields of [exportsObject.ROLE_FIELDS, exportsObject.TEAM_FIELDS]) {
+    const resolved = exportsObject.resolveFields(fields, optionSets);
+    for (const original of fields) {
+      if (original.kind !== 'select') continue;
+      assert.ok(typeof original.optionsKey === 'string' && original.optionsKey !== '', `${original.field} 是 select 但缺 optionsKey`);
+      const spec = resolved.find((entry) => entry.field === original.field);
+      assert.ok(Array.isArray(spec.options), `${original.field} 必须解析出 options 数组`);
+      assert.ok(spec.options.length > 0);
+    }
+  }
+  // 缺 options 时必须抛出带字段名的错误（不能只报 undefined.map）。
+  assert.throws(
+    () => exportsObject.resolveFieldSpec({ field: 'kind', kind: 'select', optionsKey: 'kindOptions' }, {}),
+    /select field "kind" has no options/,
+  );
+  // 源码里所有 select 字段都必须走 resolveFields/TEAM_FIELDS 等解析路径，不得裸用 optionsKey。
+  assert.ok(source.includes('resolveFields(ROLE_FIELDS, optionSets)'));
+  assert.ok(source.includes('resolveFields(TEAM_FIELDS, optionSets)'));
+});
+
+test('模板/协议文案只让 subagent 接收推理覆盖，不声称 subagent_fork 支持覆盖', () => {
+  const catalog = renderTaskPresetCatalog(cloneDefaultTaskPresets(), { audience: 'commander' });
+  const forkLines = catalog.split('\n').filter((line) => line.includes('subagent_fork'));
+  assert.ok(forkLines.length >= 1, '目录应说明 subagent_fork 的继承行为');
+  for (const line of forkLines) {
+    assert.ok(/继承父会话等级|不要用/.test(line), `subagent_fork 说明必须写清只继承、不能覆盖：${line}`);
+    assert.equal(/调用 `subagent_fork` 时把 `provider`|`subagent_fork` 的 `provider`/.test(line), false, `不得让模型向 subagent_fork 传覆盖参数：${line}`);
+  }
+  const protocolSource = fs.readFileSync(path.join(ROOT, 'lib', 'protocol.js'), 'utf8');
+  const projectLines = protocolSource.split('\n').map((line) => line.replaceAll('\\`', '`')).filter((line) => line.includes('模板的推理等级通过'));
+  assert.ok(projectLines.length >= 1);
+  assert.ok(projectLines.some((line) => line.includes('`subagent` 的 provider/model/reasoning_effort') && line.includes('`subagent_fork` 始终继承')));
+});
