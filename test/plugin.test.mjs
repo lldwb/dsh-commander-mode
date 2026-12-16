@@ -1182,3 +1182,69 @@ test('4.0.0 接线：没有独立验收报告时 team_task_update complete 被�
   assert.equal(decision?.kind, 'deny');
   assert.ok(decision.reason.includes('还不能标为完成') || decision.reason.includes('独立验收'), decision.reason);
 });
+
+test('4.0.2 接线：task-1 的 ready 与 recon 的 verdict 互认，timeline_tasks done / complete 放行；整批拒绝给出拆分提示', async () => {
+  const gateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'commander-gate-'));
+  try {
+    const settings = makeSettings({ options: { stateDir: gateDir } });
+    const boardTasks = [{
+      id: 'task-1',
+      description: '数据基线。Timeline: tree-1; tasks=recon。回传给指挥者：≤1500 字符。',
+    }];
+    const tree = {
+      ...V4_TREE,
+      id: 'tree-1',
+      tasks: [
+        { ...V4_TREE.tasks[0], id: 'recon', title: '只读基线', status: 'pending' },
+        { ...V4_TREE.tasks[0], id: 'unreported', title: '未提交报告', status: 'pending' },
+      ],
+    };
+    const { record } = boot({
+      settings,
+      extraServices: { timeline: timelineService([tree]), agentTeams: { listTasks: async () => boardTasks } },
+    });
+    const reportTool = record.tools.find((tool) => tool.name === 'commander_task_report');
+    assert.ok(reportTool, '必须注册 commander_task_report');
+    const verifier = {
+      id: 'session-verifier',
+      session: { id: 'session-verifier', header: { id: 'session-verifier', parentSession: 'session-lead', origin: 'subagent', delegationDepth: 1 } },
+    };
+    await reportTool.execute(
+      { task_id: 'task-1', kind: 'ready', summary: 'recon 基线完成', evidence: ['docs/recon_survey.md'] },
+      { agent: TEAMMATE },
+    );
+    await reportTool.execute(
+      { task_id: 'recon', kind: 'verdict', verdict: 'pass', summary: '独立核对通过', evidence: ['独立复跑通过'] },
+      { agent: verifier },
+    );
+
+    // 团队任务 complete（按 task-1 查，verdict 在 recon 下）→ 互认放行。
+    const teamNext = spyNext();
+    const teamDecision = await preExecute(record)(
+      { name: 'team_task_update', agent: TEAMMATE, arguments: { action: 'complete', task_id: 'task-1' } },
+      teamNext.next,
+    );
+    assert.equal(teamDecision?.kind, 'allow', JSON.stringify(teamDecision));
+    assert.equal(teamNext.calls.count, 1);
+
+    // 时间线 done（按 recon 查，ready 在 task-1 下）→ 互认放行。
+    const timelineNext = spyNext();
+    const timelineDecision = await preExecute(record)(
+      { name: 'timeline_tasks', agent: LEAD, arguments: { tree: 'tree-1', tasks: [{ id: 'recon', status: 'done', done: [1, 1] }] } },
+      timelineNext.next,
+    );
+    assert.equal(timelineDecision?.kind, 'allow', JSON.stringify(timelineDecision));
+    assert.equal(timelineNext.calls.count, 1);
+
+    // 同批里有一个未提交报告的 done → 整批拒绝，并告知整批未生效、需拆分重试。
+    const denied = await preExecute(record)(
+      { name: 'timeline_tasks', agent: LEAD, arguments: { tree: 'tree-1', tasks: [{ id: 'recon', status: 'done' }, { id: 'unreported', status: 'done' }] } },
+      spyNext().next,
+    );
+    assert.equal(denied?.kind, 'deny');
+    assert.ok(denied.reason.includes('整批未生效'), denied.reason);
+    assert.ok(denied.reason.includes('拆成两次调用'), denied.reason);
+  } finally {
+    fs.rmSync(gateDir, { recursive: true, force: true });
+  }
+});

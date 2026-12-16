@@ -38,6 +38,7 @@ import {
   createTaskReportRegistry,
   createTaskReportTool,
   TASK_REPORT_TOOL_NAME,
+  timelineTaskIdsFromDescription,
 } from '../lib/task-report.js';
 
 function tempDir() {
@@ -284,6 +285,29 @@ test('4.0.1 gate-state：计划确认与任务报告跨实例持久化，重启�
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(saved.planApproval.signature, 'plan-signature-1');
   assert.equal(saved.taskReports['t-1'].ready.length, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('4.0.2 gate-state：团队任务 id 与时间线 id 互为别名，合并 ready/verdict 判定', () => {
+  const dir = tempDir();
+  const gate = createGateState({ stateDir: dir });
+  // 真实任务书：团队任务 task-1 覆盖时间线叶子 recon,annex-design。
+  assert.deepEqual(
+    timelineTaskIdsFromDescription('目标…… Timeline: tree-49aad6d4545cdef4; tasks=recon,annex-design。回传给指挥者：≤1500 字符'),
+    ['recon', 'annex-design'],
+  );
+  assert.deepEqual(timelineTaskIdsFromDescription('Timeline: tree=tree-1; tasks=recon'), ['recon']);
+  assert.deepEqual(timelineTaskIdsFromDescription('没有映射的描述'), []);
+
+  gate.record({ rootId: 'root-1', taskId: 'task-1', kind: 'ready', summary: 'recon 完成', evidence: ['recon_survey.md'], reporterSessionId: 'migration-lead' });
+  gate.record({ rootId: 'root-1', taskId: 'recon', kind: 'verdict', verdict: 'pass', summary: '独立核对通过', evidence: ['独立复跑通过'], reporterSessionId: 'verifier-1' });
+  // 时间线 done 按 recon 查，但 ready 存在 task-1 下；团队任务 complete 按 task-1 查，但 verdict 存在 recon 下。
+  assert.equal(gate.evaluateCompletion({ rootId: 'root-1', taskId: 'recon', taskIds: ['task-1'], actorSessionId: 'migration-lead' }).ok, true);
+  assert.equal(gate.evaluateCompletion({ rootId: 'root-1', taskId: 'task-1', taskIds: ['recon'], actorSessionId: 'migration-lead' }).ok, true);
+  assert.equal(gate.evaluateCompletion({ rootId: 'root-1', taskId: 'recon', taskIds: ['task-1'], actorSessionId: 'verifier-1' }).ok, false, 'verifier 不能给自己放行');
+  // 新实例（Host 重启）同样按别名读取。
+  const reopened = createGateState({ stateDir: dir });
+  assert.equal(reopened.evaluateCompletion({ rootId: 'root-1', taskId: 'recon', taskIds: ['task-1'], actorSessionId: 'migration-lead' }).ok, true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

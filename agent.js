@@ -93,7 +93,7 @@ import { commanderAllowDenial, isCommanderToolAllowed } from './lib/commander-al
 import { createHygieneController, renderHygieneSummary } from './lib/hygiene.js';
 import { createGateState } from './lib/gate-state.js';
 import { LEAD_ROLE_TEXT } from './lib/lead-role.js';
-import { createTaskReportTool, TASK_REPORT_TOOL_NAME } from './lib/task-report.js';
+import { createTaskReportTool, TASK_REPORT_TOOL_NAME, timelineTaskIdsFromDescription } from './lib/task-report.js';
 import {
   buildActiveLeadBudgetDenial,
   buildMessageBudgetDenial,
@@ -923,7 +923,18 @@ export function apply(ctx) {
       return sessionIdOf(agent);
     }
   };
-  const evaluateVerificationGate = (exec, toolName) => {
+  /** 读取任务板任务，供完成门禁解析 task-N ↔ 时间线 id 映射；读取失败返回空列表。 */
+  const readBoardTasksForGate = async (agent) => {
+    try {
+      const agentTeams = getService('agentTeams');
+      if (typeof agentTeams?.listTasks !== 'function') return [];
+      const listed = await Promise.resolve(agentTeams.listTasks(agent));
+      return Array.isArray(listed) ? listed : [];
+    } catch {
+      return [];
+    }
+  };
+  const evaluateVerificationGate = async (exec, toolName) => {
     try {
       if (isDelegatedAgent(exec?.agent) && toolName === TASK_REPORT_TOOL_NAME) return undefined;
       const args = parseToolArguments(exec?.arguments);
@@ -931,18 +942,38 @@ export function apply(ctx) {
       if (rootId === undefined) return undefined;
       const actorSessionId = sessionIdOf(exec?.agent) ?? '';
       if (toolName === 'team_task_update' && args?.action === 'complete' && typeof args?.task_id === 'string') {
-        const verdict = taskReports.evaluateCompletion({ rootId, taskId: args.task_id, actorSessionId });
+        const boardTasks = await readBoardTasksForGate(exec?.agent);
+        const boardTask = boardTasks.find((task) => task?.id === args.task_id);
+        const aliases = boardTask === undefined ? [] : timelineTaskIdsFromDescription(boardTask.description);
+        const verdict = taskReports.evaluateCompletion({ rootId, taskId: args.task_id, taskIds: aliases, actorSessionId });
         if (!verdict.ok) return { kind: 'deny', reason: verdict.reason };
       }
       if (toolName === 'timeline_tasks' && Array.isArray(args?.tasks)) {
         const doneIds = args.tasks.filter((task) => task?.status === 'done' && typeof task?.id === 'string').map((task) => task.id);
+        if (doneIds.length === 0) return undefined;
+        const boardTasks = await readBoardTasksForGate(exec?.agent);
         for (const taskId of doneIds) {
-          const verdict = taskReports.evaluateCompletion({ rootId, taskId, actorSessionId });
-          if (!verdict.ok) return { kind: 'deny', reason: verdict.reason };
+          const aliases = boardTasks
+            .filter((task) => timelineTaskIdsFromDescription(task?.description).includes(taskId))
+            .map((task) => task.id)
+            .filter((id) => typeof id === 'string' && id !== '');
+          const verdict = taskReports.evaluateCompletion({ rootId, taskId, taskIds: aliases, actorSessionId });
+          if (!verdict.ok) {
+            return {
+              kind: 'deny',
+              reason: [
+                verdict.reason,
+                '',
+                '**本次 `timeline_tasks` 调用整批未生效**：请把 `done` 更新与其它任务的状态/说明更新拆成两次调用后重试；',
+                '`commander_task_report` 的 `task_id` 可填团队任务 id（task-N）或时间线任务 id，插件按任务书的 `Timeline:` 映射互认。',
+              ].join('\n'),
+            };
+          }
         }
       }
       return undefined;
-    } catch {
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 验收门禁判定异常（放行）：%o', error);
       return undefined;
     }
   };
@@ -2775,7 +2806,7 @@ export function apply(ctx) {
 
       // 4.0.0：独立验收完成门禁（放在任务板写入角色门禁之后：指挥官仍先得到“进度归小组长”的拒因）。
       {
-        const verificationGate = evaluateVerificationGate(exec, toolName);
+        const verificationGate = await evaluateVerificationGate(exec, toolName);
         if (verificationGate !== undefined) return verificationGate;
       }
 

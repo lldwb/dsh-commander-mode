@@ -24,7 +24,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 2. **计划确认**：用 `ask_user_question`（问题 id `commander-plan`，推荐选项「确认，开始执行」）让用户确认；未确认前派发会被拒绝；计划结构变化后需要重新确认。
 3. **派发**：用 `subagent` / `subagent_fork` 建小组长，用 `send_message` 派活或续做；任务书带 `[task:task-N]` 与 `Timeline: tree=<id>; tasks=<ids>`，插件在派发成功后自动绑定 owner（派发即认主）。
 4. **执行**：小组长自己读代码、做方案、实现、跑测试，也可以继续派 L2 子智能体或使用一次性的 `subagent_<id>` 专家。
-5. **独立验收**：执行者用 `commander_task_report` 提交 `kind=ready` + `evidence`；另一位 verifier 小组长提交 `kind=verdict, verdict=pass` + `evidence`；缺任一项，任务完成调用会被拒绝。指挥官只接收/退回，不替执行者盖章。
+5. **独立验收**：执行者用 `commander_task_report` 提交 `kind=ready` + `evidence`；另一位 verifier 小组长提交 `kind=verdict, verdict=pass` + `evidence`；缺任一项，任务完成调用会被拒绝。`task_id` 可填团队任务 id（`task-N`）或时间线叶子 id，插件按任务书的 `Timeline: tree=…; tasks=…` 映射互认。指挥官只接收/退回，不替执行者盖章。
 6. **收尾与归档**：所有必需叶子 `done` 或 `retired` 后，树进入关闭状态，插件写归档并在保留期后自动移除；过期任务、失联 owner 与陈旧任务板条目自动回收。
 
 ## 角色分工
@@ -51,7 +51,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 - **单活动树**：同一会话同时只允许一棵还有未完成/未归档叶子的计划树；新建第二棵会被拒绝。旧树关闭并归档移除后才开始新项目/阶段。
 - **计划确认真实门禁**：`confirmPlan` 默认开；确认状态绑定计划结构签名；未确认、没有计划树时 `subagent` / `subagent_fork` / `send_message` 会被拒绝；修改任务结构后签名变化，需要重新确认。
-- **独立验收完成门禁**：`team_task_update complete` 与 `timeline_tasks` 把任务标 `done` 前，必须已有带证据的 `ready` 报告和另一位 agent 的 `verdict=pass` 报告；同一执行者给自己写 verdict 无效。
+- **独立验收完成门禁**：`team_task_update complete` 与 `timeline_tasks` 把任务标 `done` 前，必须已有带证据的 `ready` 报告和另一位 agent 的 `verdict=pass` 报告；同一执行者给自己写 verdict 无效。团队任务 id（`task-N`）与时间线叶子 id（如 `recon`）按任务板描述的 `Timeline: tree=…; tasks=…` 互认并合并判定。`timeline_tasks` 校验是整批原子的：任一 `done` 未过门禁会整批拒绝，需把 `done` 更新与其它状态更新拆成两次调用重试。
 - **禁止等待**：`wait_agent` 全链硬拒绝；同一回合连续查询状态的门禁与派活前建树提醒已接线生效。
 - **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；一次性专家与 `workflow` 扇出只给小组长使用；小组长不能加载 `commander-mode` 技能。
 - **重启恢复**：只唤醒仍持有未完成团队任务/未结算任务的下级；已完成或无任务的离线下级不再被自动唤醒；唤醒前按剩余并发名额截断。

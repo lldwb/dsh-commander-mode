@@ -1,3 +1,21 @@
+## 4.0.2 — 2026-12-16
+
+**补丁**：修复真实长会话 `session-b0c2f3fd` 暴露的验收门禁 ID 命名空间错配与整批拒绝提示。
+
+- **团队任务 id ↔ 时间线任务 id 互认**：`commander_task_report` 的 `task_id` 既接受任务书里的
+  团队任务 id（`task-1` / `task-7`），也接受时间线叶子 id（`recon` / `doc-audit`）。`gate-state`
+  在按别名合并 ready/verdict 后判定；`team_task_update complete` 从任务板任务的
+  `Timeline: tree-…; tasks=…` 描述解析时间线别名，`timeline_tasks done` 反向解析到覆盖该叶子的
+  团队任务 id。修复前报告以 `task-N` 存储，而 `timeline_tasks done` 以 `recon` 查询，永远不命中
+  （现场 gate-state 只有 `task-1,7,8,9,10,11`，时间线任务全部停在 pending/active）。
+- **整批被拒的可恢复提示**：`timeline_tasks` 任一 `done` 未过门禁会拒绝整批；拒绝原因现在明确
+  告知「本次调用整批未生效」，要求把 `done` 更新与其它状态更新拆成两次调用重试，并说明
+  `task_id` 两种写法都可。协议同步补充该说明与「`timeline_tasks` 没有 `blocked_by` 字段」。
+- **报告工具契约**：工具描述与 `task_id` schema 明确两种 id 与映射规则。
+- 新增正反接线测试：`task-1` 的 ready + `recon` 的 verdict 同时放行
+  `team_task_update complete` 与 `timeline_tasks done`，未报任务的同批 `done` 被拒并带拆分提示；
+  `test/34` 覆盖别名合并与跨实例读取。全量测试 721 项通过。
+
 ## 4.0.1 — 2026-12-15
 
 **补丁**：按 4.0 开发复盘把「门禁状态持久化 / 静默失败可见化 / 复盘沉淀」落回插件。
