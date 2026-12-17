@@ -1,3 +1,18 @@
+## 5.2.1 — 2026-12-17
+
+**补丁**：默认职位库新增成员岗位「文员」（`clerk`），并加入文档报告团队与综合项目组。
+
+- **新增职位（`lib/presets.js`）**：`clerk` 文员，`kind: 'subagent'`，`provider`/`model` 留空，`reasoningEffort: 'medium'`（处理表格/公式与格式核对，比 `writer` 的 `low` 略高）。职责为日常工作文档与单据处理：整理、录入、排版、校对、汇总与归档收款单、报价单、对账单、台账、报表等 Word/Excel/PPT/PDF 工作文档，按规范填表、核对金额与字段、转换格式并交付可编辑可打印的成品。岗位提示要求：先读清原文件与要求，保留原有格式/数据/业务语义；从口语化需求提取业务事实并结构化录入（主体、品名规格、数量、单价、日期、编号、合计及人民币大小写等），主动复算金额，缺项留空或标注待确认，编号与日期按授权生成；熟悉表单/明细表/合计行/签章栏/固定版式与打印约束；优先使用 `docx_*`/`xlsx_*`/`pptx_*`/`pdf_*` 等文档工具（xlsx 公式重算验证、docx/pptx 版式渲染检查，复杂版式再用脚本并验证，不手搓旁路），中文单据显式处理字体与版式、不随意增删装饰或说明；填写汇总后逐项核对；把改稿指令当硬约束、改后同时核对新增项与删除项；修改既有文档先备份或另存；交付前做内容回读、结构检查、渲染检查与反向缺项检查，清理临时文件，只交付用户指定格式；命名、版本与归档路径写清，不输出或泄露业务敏感信息。与 `writer`（文档工程师，负责撰写文档/报告/手册）分工，`clerk` 负责处理既有工作文档、单据表格、排版校对与归档。
+- **团队编制**：`docs-report` 文档报告团队成员改为 `['writer','clerk','analyst','reviewer']`（4 人），`cross-functional` 综合项目组改为 `['engineer','analyst','reviewer','tester','operator','writer','clerk']`（7 人），两个团队 description 同步说明文员负责工作文档处理与归档；其余 5 个团队（`engineering-delivery` / `investigation` / `quality-acceptance` / `testing` / `ops-migration`）成员保持不变；`clerk` 跨 `docs-report` 与 `cross-functional` 两个团队复用。默认职位库变为 **2 个负责人岗位 + 7 个成员岗位**（共 9 个职位），schema 与 5.2.0 保持兼容，`TASK_PRESET_CATALOG_BUDGET` 保持 4000（默认目录 3735 字符）。
+- **客户端同源**：`client.js` 内嵌 `DEFAULT_TASK_PRESETS` 由脚本从新 `lib/presets.js` 重新注入（与 Host 逐项同值，现有防漂移测试通过）；中英词典键不变（无需新增键）。
+- **文档**：README 任务预设章节更新为 2 负责人岗位 + 7 成员岗位（列出 `clerk` 文员/medium 与收款单、报价单、对账单、台账、汇总表、报告排版归档等示例），并更新 `docs-report` 与 `cross-functional` 的成员清单。未改动 `TASK_PRESET_CATALOG_BUDGET` 与职位/团队 schema。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**654 项通过 / 0 失败**；`test/task-presets.test.mjs` 更新默认 9 职位（2 负责人 + 7 成员）/7 团队精确成员表（`docs-report` 4 人、`cross-functional` 7 人）、全部 7 个成员岗位均跨至少 2 个团队复用、`clerk` 复用团队为 `docs-report`/`cross-functional`、目录预算 4000 与渲染行格式断言，并新增 `clerk` 的 title/等级/职责关键词（含单据、金额、收款单、报价单、对账单、台账、报表、口语化、人民币大小写、签章栏、反向缺项检查、临时文件、只交付用户指定格式等）及与 `writer` 分工回归；旧单数兼容/规范化/迁移映射/fork 文案回归保持通过。
+- `check-plugin-lint.mjs`、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过；`check-plugin-release.mjs --remote --github` 通过。
+- 真实 Loader + UI 回归（web 沙箱 `commander-clerk-regress`，装本包 5.2.1）：进入「指挥官模式设置」显示「9 个职位（2 个负责人岗位 / 7 个成员岗位）」与「7 个团队编制」，职位行出现「文员 成员岗位 推理 medium」；展开文档报告团队看到 7 个成员岗位复选框选项，其中默认勾选 `writer`/`clerk`/`analyst`/`reviewer`（4 人）；展开综合项目组看到 7 个复选框且 7 个成员（含 `clerk`）全部默认勾选；编辑取消勾选 `operator` 并保存后读回沙箱 profile `cordis.patch.yml`，`cross-functional` 的 `subagents:` 数组落盘为 `[engineer, analyst, reviewer, tester, writer, clerk]`，`clerk` 位于其中。截图经 `read_image` 检查，沙箱随后关闭销毁。
+
 ## 5.2.0 — 2026-12-17
 
 **功能改造**：默认任务预设从「任务型角色 + 固定任务团队」泛化为「通用职位库 + 团队编制」——职位是跨团队复用的通用能力/职责单元，团队是按任务由负责人岗位 + 成员岗位组成的编制；schema 与 5.1.0 保持兼容（Role 仍 `kind: lead|subagent`，Team 仍 `lead` + `subagents: string[]`，旧单数 `subagent` 仍兼容）。
