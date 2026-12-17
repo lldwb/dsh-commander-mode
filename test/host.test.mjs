@@ -122,7 +122,7 @@ test('导出 Config，volatile 字段 = 任务预设 + 两个累计限额 + 上�
   ]);
 });
 
-test('任务预设角色与团队的 schema 字段集', () => {
+test('任务预设职位与团队编制的 schema 字段集', () => {
   assert.deepEqual(Object.keys(TaskRoleSchema.dict).sort(), [
     'description',
     'id',

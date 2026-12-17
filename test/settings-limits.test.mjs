@@ -116,7 +116,7 @@ test('1.92.0：locale 的 settings 词典必须与 client.js 内置词典逐字�
   }
 });
 
-test('设置页标题为「指挥官模式设置」，页内为限额 / 任务预设角色 / 任务预设团队', () => {
+test('设置页标题为「指挥官模式设置」，页内为限额 / 任务预设职位 / 任务预设团队编制', () => {
   // 用户 2026-12-07：「设置页标题，应该改成指挥官模式设置」。
   // 页面名字不再叫「专家模板」——「专家模板」是页内的小节名。
   assert.ok(CLIENT.includes("title: '指挥官模式设置'"), '中文标题应为「指挥官模式设置」');
@@ -124,9 +124,9 @@ test('设置页标题为「指挥官模式设置」，页内为限额 / 任务�
   assert.equal(CLIENT.includes('指挥者专家名册'), false, '不得残留旧标题');
   assert.equal(CLIENT.includes('恢复预置名册'), false, '按钮文案同步改为「恢复预置任务预设」');
   assert.equal(CLIENT.includes("title: '指挥者专家模板'"), false, '页面标题不再叫「指挥者专家模板」');
-  assert.ok(CLIENT.includes('roleSectionTitle'), '角色区需要独立小节标题');
-  assert.ok(CLIENT.includes("roleSectionTitle: '任务预设角色'"), '角色小节标题');
-  assert.ok(CLIENT.includes("teamSectionTitle: '任务预设团队'"), '团队小节标题');
+  assert.ok(CLIENT.includes('roleSectionTitle'), '职位区需要独立小节标题');
+  assert.ok(CLIENT.includes("roleSectionTitle: '任务预设职位'"), '职位小节标题');
+  assert.ok(CLIENT.includes("teamSectionTitle: '任务预设团队编制'"), '团队编制小节标题');
   assert.equal(CLIENT.includes('专家模板'), false, '旧「专家模板」名称必须清理');
   // 界面：内容限宽 + 分区卡片 + 数字输入不拉伸。
   for (const key of ['page:', 'section:', 'sectionHead:', 'sectionTitle:', 'numericControl:']) {
@@ -138,10 +138,17 @@ test('设置页标题为「指挥官模式设置」，页内为限额 / 任务�
   const enLocale = JSON.parse(fs.readFileSync(path.join(ROOT, 'locale/en.json'), 'utf8'));
   assert.equal(zhLocale.settings.title, '指挥官模式设置', 'locale/zh.json 的 settings.title 必须同步');
   assert.equal(enLocale.settings.title, 'Commander mode settings', 'locale/en.json 同步');
-  assert.equal(zhLocale.settings.roleSectionTitle, '任务预设角色', '角色小节标题两套词典同键');
-  assert.equal(enLocale.settings.roleSectionTitle, 'Task preset roles');
-  assert.equal(zhLocale.settings.teamSectionTitle, '任务预设团队');
-  assert.equal(enLocale.settings.teamSectionTitle, 'Task preset teams');
+  assert.equal(zhLocale.settings.roleSectionTitle, '任务预设职位', '职位小节标题两套词典同键');
+  assert.equal(enLocale.settings.roleSectionTitle, 'Task preset positions');
+  assert.equal(zhLocale.settings.teamSectionTitle, '任务预设团队编制');
+  assert.equal(enLocale.settings.teamSectionTitle, 'Task preset team lineups');
+  // 5.2 职位库 + 团队编制语义：岗位层级/负责人岗位/成员岗位文案。
+  assert.ok(CLIENT.includes("fieldKind: '岗位层级'"), '岗位层级标签');
+  assert.ok(CLIENT.includes("kindLead: '负责人岗位'"), '负责人岗位标签');
+  assert.ok(CLIENT.includes("kindSubagent: '成员岗位'"), '成员岗位标签');
+  assert.ok(CLIENT.includes("fieldLead: '负责人岗位'"), '团队负责人字段');
+  assert.ok(CLIENT.includes("fieldSubagents: '成员岗位（可多选）'"), '团队成员字段');
+  assert.ok(CLIENT.includes('同一职位可跨团队复用'), '文案要说明职位可跨团队复用');
   for (const dict of [zhLocale.settings, enLocale.settings]) {
     for (const [key, value] of Object.entries(dict)) {
       assert.ok(!String(value).includes('名册') && !String(value).includes('roster'), `${key} 不得残留旧名`);

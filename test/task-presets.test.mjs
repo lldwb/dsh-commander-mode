@@ -1,5 +1,5 @@
 /**
- * 任务预设（角色 + 团队）的纯函数、渲染、配置读取与客户端同源门禁。
+ * 任务预设（通用职位库 + 团队编制）的纯函数、渲染、配置读取与客户端同源门禁。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,32 +29,68 @@ import './helpers/isolate-dsh-home.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-test('出厂任务预设包含单独小组长/单独子智能体与配套团队，推理等级各异', () => {
+test('出厂任务预设：通用职位库（2 负责人岗位 + 6 成员岗位）与 7 个团队编制，职位跨团队复用', () => {
   const roles = DEFAULT_TASK_ROLES;
   const leads = roles.filter((role) => role.kind === 'lead');
   const subagents = roles.filter((role) => role.kind === 'subagent');
-  assert.ok(leads.length >= 4, '应有覆盖常见工作的单独小组长角色');
-  assert.ok(subagents.length >= 5, '应有覆盖常见工作的单独子智能体角色');
+  assert.deepEqual(leads.map((role) => role.id), ['project-lead', 'tech-lead'], '默认应有 2 个负责人岗位');
+  assert.deepEqual(
+    subagents.map((role) => role.id),
+    ['engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer'],
+    '默认应有 6 个通用成员岗位',
+  );
+  assert.deepEqual(
+    defaultTaskRoleIds(),
+    ['project-lead', 'tech-lead', 'engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer'],
+  );
   assert.equal(defaultTaskRoleIds().length, roles.length);
-  assert.equal(new Set(defaultTaskRoleIds()).size, roles.length, '角色 id 不得重复');
+  assert.equal(new Set(defaultTaskRoleIds()).size, roles.length, '职位 id 不得重复');
+  const expectedTeams = {
+    'engineering-delivery': { lead: 'tech-lead', subagents: ['engineer', 'tester', 'reviewer'] },
+    investigation: { lead: 'project-lead', subagents: ['analyst', 'reviewer', 'writer'] },
+    'quality-acceptance': { lead: 'project-lead', subagents: ['reviewer', 'tester'] },
+    testing: { lead: 'tech-lead', subagents: ['tester', 'engineer'] },
+    'ops-migration': { lead: 'project-lead', subagents: ['operator', 'analyst', 'writer'] },
+    'docs-report': { lead: 'project-lead', subagents: ['writer', 'analyst', 'reviewer'] },
+    'cross-functional': { lead: 'project-lead', subagents: ['engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer'] },
+  };
+  assert.deepEqual(DEFAULT_TASK_TEAMS.map((team) => team.id), Object.keys(expectedTeams));
+  assert.equal(DEFAULT_TASK_TEAMS.length, 7, '默认应有 7 个团队编制（含 cross-functional）');
   // 每类 kind 的 id 不藏在错误 kind 里；团队引用必须符合 kind 约定。
   const byId = new Map(roles.map((role) => [role.id, role]));
+  const reuse = new Map(subagents.map((role) => [role.id, 0]));
+  const usedLeads = new Set();
   for (const team of DEFAULT_TASK_TEAMS) {
-    assert.equal(byId.get(team.lead)?.kind, 'lead', `${team.id} 的 lead 必须引用单独小组长`);
+    const expected = expectedTeams[team.id];
+    assert.equal(team.lead, expected.lead, `${team.id} 的负责人岗位不符合预期`);
+    assert.deepEqual(team.subagents, expected.subagents, `${team.id} 的成员岗位不符合预期`);
+    assert.equal(byId.get(team.lead)?.kind, 'lead', `${team.id} 的负责人必须引用负责人岗位`);
+    usedLeads.add(team.lead);
     assert.ok(Array.isArray(team.subagents), `${team.id} 的 subagents 必须是数组`);
-    assert.ok(team.subagents.length >= 2, `${team.id} 默认团队应配套至少 2 个子智能体，当前 ${team.subagents.length}`);
+    assert.ok(team.subagents.length >= 2, `${team.id} 默认团队编制应配套至少 2 个成员岗位，当前 ${team.subagents.length}`);
     assert.equal(new Set(team.subagents).size, team.subagents.length, `${team.id} 的 subagents 不得重复`);
     for (const subagentId of team.subagents) {
-      assert.equal(byId.get(subagentId)?.kind, 'subagent', `${team.id} 的 ${subagentId} 必须引用单独子智能体`);
+      assert.equal(byId.get(subagentId)?.kind, 'subagent', `${team.id} 的 ${subagentId} 必须引用成员岗位`);
+      reuse.set(subagentId, (reuse.get(subagentId) ?? 0) + 1);
     }
     assert.equal('subagent' in team, false, `${team.id} 不得残留旧单数字段 subagent`);
     assert.ok(team.title && team.description);
-    assert.ok(!('provider' in team) && !('model' in team), '团队不直接绑定模型，成员角色各自绑定');
+    assert.ok(!('provider' in team) && !('model' in team), '团队编制不直接绑定模型，职位各自绑定');
+  }
+  assert.equal(DEFAULT_TASK_TEAMS.find((team) => team.id === 'cross-functional').subagents.length, 6, '综合项目组应含 6 个成员岗位');
+  assert.deepEqual([...usedLeads].sort(), ['project-lead', 'tech-lead'], '两个负责人岗位都应被团队编制使用');
+  for (const role of subagents) {
+    assert.ok(reuse.get(role.id) >= 2, `${role.id} 应跨至少 2 个团队复用（当前 ${reuse.get(role.id)}）`);
   }
   assert.deepEqual(defaultTaskTeamIds(), DEFAULT_TASK_TEAMS.map((team) => team.id));
   // 「推理等级不同」：至少覆盖 4 个不同档位（low/medium/high/xhigh）。
   const levels = new Set(roles.map((role) => role.reasoningEffort));
-  assert.ok(levels.size >= 4, `默认角色应体现不同推理等级，当前只有 ${[...levels].join(', ')}`);
+  assert.ok(levels.size >= 4, `默认职位应体现不同推理等级，当前只有 ${[...levels].join(', ')}`);
+  assert.equal(byId.get('project-lead').reasoningEffort, 'xhigh');
+  assert.equal(byId.get('tech-lead').reasoningEffort, 'high');
+  assert.equal(byId.get('tester').reasoningEffort, 'medium');
+  assert.equal(byId.get('operator').reasoningEffort, 'medium');
+  assert.equal(byId.get('writer').reasoningEffort, 'low');
   for (const role of roles) {
     assert.ok(role.title && role.description && role.persona, `${role.id} 缺少模板内容`);
     assert.equal(role.provider, '', '出厂模板不得硬编码 provider');
@@ -119,9 +155,14 @@ test('normalizeTaskPresets：坏角色/坏团队被跳过并 warn，不把非法
   assert.equal(out.roles[1].reasoningEffort, 'low');
 });
 
-test('旧 specialists 配置迁移为任务预设：旧条目成为单独子智能体角色，出厂小组长与有效团队保留', () => {
+test('旧 specialists 配置迁移：旧出厂 id 映射为新通用成员岗位，保留路由/职责/提示词，title 为空回落新默认', () => {
   const legacy = [
-    { id: 'implementer', provider: 'p', model: 'm', description: '旧实现专家', reasoningEffort: 'high' },
+    { id: 'implementer', provider: 'p', model: 'm', description: '旧实现专家', persona: '旧实现提示词', reasoningEffort: 'high' },
+    { id: 'researcher', description: '旧调研专家' },
+    { id: 'reviewer', title: '我的审查岗位', description: '旧审查专家' },
+    { id: 'tester', description: '旧测试专家' },
+    { id: 'ops-steward', description: '旧运维专家' },
+    { id: 'doc-writer', description: '旧文档专家' },
     { id: 'custom-role', description: '自定义角色' },
   ];
   assert.ok(DEPRECATED_CONFIG_KEYS.includes('specialists'));
@@ -129,17 +170,63 @@ test('旧 specialists 配置迁移为任务预设：旧条目成为单独子智�
   const migrated = resolveTaskPresets({ specialists: legacy, maxSpecialists: 20 });
   const leads = migrated.roles.filter((role) => role.kind === 'lead');
   const subs = migrated.roles.filter((role) => role.kind === 'subagent');
-  assert.ok(leads.length >= 4, '迁移时补上出厂小组长角色');
-  assert.deepEqual(subs.map((role) => role.id).sort(), ['custom-role', 'implementer']);
-  assert.equal(subs.find((role) => role.id === 'implementer').kind, 'subagent');
-  assert.deepEqual(migrated.teams.map((team) => team.id).sort(), ['engineering-delivery', 'testing'], '出厂团队收窄到旧 specialists 仍能提供的成员，保留至少有一个成员的团队');
-  const engineeringTeam = migrated.teams.find((team) => team.id === 'engineering-delivery');
-  assert.deepEqual(engineeringTeam.subagents, ['implementer'], 'engineering-delivery 自适应只保留可用的 implementer');
-  const testingTeam = migrated.teams.find((team) => team.id === 'testing');
-  assert.deepEqual(testingTeam.subagents, ['implementer'], 'testing 团队同样收窄为可用的 implementer');
+  assert.deepEqual(leads.map((role) => role.id), ['project-lead', 'tech-lead'], '迁移时补上出厂负责人岗位');
+  const byId = new Map(subs.map((role) => [role.id, role]));
+  assert.deepEqual([...byId.keys()].sort(), ['analyst', 'custom-role', 'engineer', 'operator', 'reviewer', 'tester', 'writer']);
+  for (const role of subs) assert.equal(role.kind, 'subagent', `${role.id} 必须迁移为成员岗位`);
+  // 映射 + 保留 provider/model/description/persona/reasoningEffort + title 回落新默认 title。
+  assert.equal(byId.get('engineer').title, '研发工程师', 'implementer 映射为 engineer 且 title 回落新默认');
+  assert.equal(byId.get('engineer').provider, 'p');
+  assert.equal(byId.get('engineer').model, 'm');
+  assert.equal(byId.get('engineer').description, '旧实现专家');
+  assert.equal(byId.get('engineer').persona, '旧实现提示词');
+  assert.equal(byId.get('engineer').reasoningEffort, 'high');
+  assert.equal(byId.get('analyst').title, '调研分析师', 'researcher 映射为 analyst');
+  assert.equal(byId.get('operator').title, '运维工程师', 'ops-steward 映射为 operator');
+  assert.equal(byId.get('writer').title, '文档工程师', 'doc-writer 映射为 writer');
+  assert.equal(byId.get('tester').title, '测试工程师', 'tester 同名映射且 title 回落新默认');
+  assert.equal(byId.get('reviewer').title, '我的审查岗位', '原有 title 必须保留');
+  assert.equal(byId.get('custom-role').title, 'custom-role', '未知旧 id 保留并回落 id');
+  // 全部 6 个成员岗位都可用时，7 个团队编制全部保留。
+  assert.deepEqual(migrated.teams.map((team) => team.id), [
+    'engineering-delivery', 'investigation', 'quality-acceptance', 'testing', 'ops-migration', 'docs-report', 'cross-functional',
+  ]);
   // 显式 taskPresets 优先于旧字段。
   const direct = resolveTaskPresets({ taskPresets: { roles: [], teams: [] }, specialists: legacy });
   assert.deepEqual(direct, { roles: [], teams: [] });
+});
+
+test('旧 specialists 迁移按可用成员收窄团队编制：只保留至少有一员的团队', () => {
+  const migrated = resolveTaskPresets({
+    specialists: [
+      { id: 'implementer', provider: 'p', model: 'm', description: '旧实现专家' },
+      { id: 'custom-role', description: '自定义角色' },
+    ],
+  });
+  const subs = migrated.roles.filter((role) => role.kind === 'subagent');
+  assert.deepEqual(subs.map((role) => role.id).sort(), ['custom-role', 'engineer']);
+  assert.deepEqual(migrated.teams.map((team) => team.id).sort(), ['cross-functional', 'engineering-delivery', 'testing']);
+  for (const team of migrated.teams) {
+    assert.deepEqual(team.subagents, ['engineer'], `${team.id} 应只保留可用的 engineer`);
+    assert.equal(migrated.roles.find((role) => role.id === team.lead)?.kind, 'lead', `${team.id} 的负责人岗位必须有效`);
+  }
+});
+
+test('旧版显式保存的 taskPresets 保持原样不重写（不把旧职位自动替换为新版）', () => {
+  const saved = {
+    roles: [
+      { id: 'engineering-lead', title: '工程交付小组长', kind: 'lead', description: '旧负责人', provider: '', model: '' },
+      { id: 'implementer', title: '实现与修复', kind: 'subagent', description: '旧成员', provider: '', model: '' },
+    ],
+    teams: [
+      { id: 'engineering-delivery', title: '工程交付团队', lead: 'engineering-lead', subagent: 'implementer', description: '旧保存团队' },
+    ],
+  };
+  const resolved = resolveTaskPresets({ taskPresets: saved, specialists: [{ id: 'implementer', description: '不应被迁移' }] });
+  assert.deepEqual(resolved.roles.map((role) => role.id), ['engineering-lead', 'implementer'], '显式 taskPresets 的旧职位不得被映射重写');
+  assert.equal(resolved.teams.length, 1);
+  assert.equal(resolved.teams[0].lead, 'engineering-lead');
+  assert.deepEqual(resolved.teams[0].subagents, ['implementer'], '旧单数 subagent 仅规范化为数组，不改职位 id');
 });
 
 test('Config：taskPresets 是唯一新增的 volatile（不再有旧 specialists 键），旧键告警但不抛错', () => {
@@ -153,46 +240,54 @@ test('Config：taskPresets 是唯一新增的 volatile（不再有旧 specialist
   assert.ok(resolved.warnings.some((line) => line.includes('specialists')), '旧 specialists 应给迁移告警');
 });
 
-test('renderTaskPresetCatalog：指挥官看角色+团队，L1 看子智能体角色，L2 不重复注入', () => {
+test('renderTaskPresetCatalog：指挥官看职位库+团队编制，L1 看成员岗位，L2 不重复注入', () => {
   const presets = cloneDefaultTaskPresets();
   const commanderText = renderTaskPresetCatalog(presets, { audience: 'commander', currentModel: { provider: 'subapi', model: 'deepseek-flash', reasoningEffort: 'xhigh' } });
-  assert.ok(commanderText.includes('任务预设'));
+  assert.ok(commanderText.includes('## 任务预设（职位库 + 团队编制；模板可调整，没有合适的就自己搓）'));
   assert.ok(commanderText.includes('当前模型路由：subapi/deepseek-flash（当前推理 xhigh）'));
   assert.ok(commanderText.includes('工程交付团队'));
-  assert.ok(commanderText.includes('单独小组长角色'));
-  assert.ok(commanderText.includes('单独子智能体角色'));
-  assert.ok(commanderText.includes('engineering-lead'));
-  assert.ok(commanderText.includes('implementer'));
+  assert.ok(commanderText.includes('### 团队编制（负责人岗位 + 成员岗位）'));
+  assert.ok(commanderText.includes('### 负责人岗位'));
+  assert.ok(commanderText.includes('### 成员岗位'));
+  assert.ok(commanderText.includes('project-lead'));
+  assert.ok(commanderText.includes('tech-lead'));
+  assert.ok(commanderText.includes('engineer'));
+  assert.ok(commanderText.includes('cross-functional'));
+  assert.equal(commanderText.includes('engineering-lead'), false, '不得再出现旧出厂负责人 id');
+  assert.equal(commanderText.includes('implementer'), false, '不得再出现旧出厂成员 id');
+  assert.equal(commanderText.includes('单独小组长角色'), false, '旧角色标题已移除');
+  assert.equal(commanderText.includes('单独子智能体角色'), false, '旧角色标题已移除');
   const engineeringLine = commanderText.split('\n').find((line) => line.includes('`engineering-delivery`'));
   assert.ok(engineeringLine, '应渲染 engineering-delivery 团队');
   assert.ok(
-    engineeringLine.includes('子智能体=`implementer`、`tester`、`reviewer`'),
-    `工程交付团队应列出多个子智能体：${engineeringLine}`,
+    engineeringLine.includes('负责人=`tech-lead` + 成员=`engineer`、`tester`、`reviewer`'),
+    `工程交付团队应列出负责人与多个成员：${engineeringLine}`,
   );
-  assert.ok(commanderText.includes('没有合适的模板时，自己'));
+  assert.ok(commanderText.includes('没有合适的职位或编制时，自己'));
   assert.ok(commanderText.includes('provider') && commanderText.includes('reasoning_effort'));
   assert.ok(commanderText.length <= TASK_PRESET_CATALOG_BUDGET, `默认目录 ${commanderText.length} 超出预算 ${TASK_PRESET_CATALOG_BUDGET}`);
   assert.equal(commanderText.includes('subagent_<id>'), false, '不能再点名已移除的工具');
 
   const leadText = renderTaskPresetCatalog(presets, { audience: 'delegated' });
-  assert.ok(leadText.includes('单独子智能体角色'));
-  assert.equal(leadText.includes('工程交付团队'), false, 'L1 不需要团队目录');
-  assert.equal(leadText.includes('### 单独小组长角色'), false);
-  assert.equal(leadText.includes('implementer'), true);
+  assert.ok(leadText.includes('### 成员岗位（供你派 L2 使用）'));
+  assert.equal(leadText.includes('工程交付团队'), false, 'L1 不需要团队编制目录');
+  assert.equal(leadText.includes('### 负责人岗位'), false);
+  assert.equal(leadText.includes('engineer'), true);
+  assert.equal(leadText.includes('analyst'), true);
 
   assert.equal(renderTaskPresetCatalog({ roles: [], teams: [] }, { audience: 'commander' }), '');
   assert.equal(renderTaskPresetCatalog({ roles: [{ id: 'x', kind: 'lead', description: 'x' }], teams: [] }, { audience: 'delegated' }), '');
 });
 
-test('renderTaskPresetCatalog：兼容旧单数 subagent 字段的团队预设并渲染单个子智能体', () => {
+test('renderTaskPresetCatalog：兼容旧单数 subagent 字段的团队数据并渲染单个成员', () => {
   const text = renderTaskPresetCatalog({
     roles: [
-      { id: 'lead-a', title: '组长', kind: 'lead', description: '负责统筹', provider: '', model: '' },
-      { id: 'sub-a', title: '子A', kind: 'subagent', description: '负责执行', provider: '', model: '' },
+      { id: 'lead-a', title: '负责人A', kind: 'lead', description: '负责统筹', provider: '', model: '' },
+      { id: 'sub-a', title: '成员A', kind: 'subagent', description: '负责执行', provider: '', model: '' },
     ],
     teams: [{ id: 'legacy-team', title: '旧团队', description: '旧单数团队', lead: 'lead-a', subagent: 'sub-a' }],
   }, { audience: 'commander' });
-  assert.ok(text.includes('`legacy-team` 旧团队：小组长=`lead-a` + 子智能体=`sub-a`'), `旧单数团队应可渲染：${text}`);
+  assert.ok(text.includes('`legacy-team` 旧团队：负责人=`lead-a` + 成员=`sub-a`'), `旧单数团队应可渲染：${text}`);
 });
 
 test('renderTaskPresetCatalog：超预算时安全截断且保留省略提示', () => {
@@ -232,9 +327,10 @@ test('接线：模式行注入任务预设 section（指挥官/L1 可见，L2 �
   const commanderText = section.text({ agent: { ...LEAD, model: { current: () => ({ provider: 'p', model: 'm', reasoningEffort: 'high' }) } } });
   assert.ok(commanderText.includes('任务预设'));
   assert.ok(commanderText.includes('当前模型路由：p/m（当前推理 high）'));
-  assert.ok(commanderText.includes('engineering-lead'));
+  assert.ok(commanderText.includes('tech-lead'));
+  assert.ok(commanderText.includes('project-lead'));
   const leadText = section.text({ agent: TEAMMATE });
-  assert.ok(leadText.includes('单独子智能体角色'));
+  assert.ok(leadText.includes('成员岗位'));
   assert.equal(leadText.includes('工程交付团队'), false);
   assert.equal(section.text({ agent: SUBAGENT }), '', 'L2 不再注入目录（保持上下文预算）');
 
@@ -245,7 +341,8 @@ test('接线：模式行注入任务预设 section（指挥官/L1 可见，L2 �
   });
   const updated = section.text({ agent: LEAD });
   assert.ok(updated.includes('custom-lead'));
-  assert.equal(updated.includes('engineering-lead'), false);
+  assert.equal(updated.includes('project-lead'), false);
+  assert.equal(updated.includes('tech-lead'), false);
 });
 
 test('模式行不再注册旧的一次性专家工具/独立专家 preset', () => {
@@ -269,7 +366,7 @@ test('客户端 select/checks 字段必须经 resolveFieldSpec 解析出 options
   const optionSets = {
     kindOptions: [{ value: 'lead', label: 'L' }, { value: 'subagent', label: 'S' }],
     leadOptions: [{ value: '', label: '—' }],
-    subagentOptions: [{ value: 'implementer', label: 'I' }, { value: 'tester', label: 'T' }],
+    subagentOptions: [{ value: 'engineer', label: 'E' }, { value: 'tester', label: 'T' }],
   };
   for (const fields of [exportsObject.ROLE_FIELDS, exportsObject.TEAM_FIELDS]) {
     const resolved = exportsObject.resolveFields(fields, optionSets);
@@ -287,7 +384,7 @@ test('客户端 select/checks 字段必须经 resolveFieldSpec 解析出 options
   assert.equal(subagentsField.wide, true);
   assert.equal(exportsObject.TEAM_FIELDS.some((entry) => entry.field === 'subagent'), false, '不得残留旧单数 subagent 字段');
   const resolvedSubagents = exportsObject.resolveFields(exportsObject.TEAM_FIELDS, optionSets).find((entry) => entry.field === 'subagents');
-  assert.deepEqual(resolvedSubagents.options.map((option) => option.value), ['implementer', 'tester'], 'checks 字段必须解析出子智能体角色选项');
+  assert.deepEqual(resolvedSubagents.options.map((option) => option.value), ['engineer', 'tester'], 'checks 字段必须解析出成员岗位选项');
   assert.ok(source.includes("spec.kind === 'checks'"), 'client.js 需要 checks 渲染分支');
   assert.ok(source.includes("type: 'checkbox'"), 'checks 分支应渲染 checkbox');
   // 缺 options 时必须抛出带字段名的错误（不能只报 undefined.map）。
@@ -310,6 +407,20 @@ test('客户端 select/checks 字段必须经 resolveFieldSpec 解析出 options
     assert.equal('fieldSubagent' in dict, false, `${lang} 词典不得残留单数 fieldSubagent`);
     assert.equal('hintSubagent' in dict, false, `${lang} 词典不得残留单数 hintSubagent`);
   }
+  // 5.2 职位库 + 团队编制 UI 语义。
+  assert.equal(exportsObject.DICTIONARIES.zh.roleSectionTitle, '任务预设职位');
+  assert.equal(exportsObject.DICTIONARIES.en.roleSectionTitle, 'Task preset positions');
+  assert.equal(exportsObject.DICTIONARIES.zh.teamSectionTitle, '任务预设团队编制');
+  assert.equal(exportsObject.DICTIONARIES.en.teamSectionTitle, 'Task preset team lineups');
+  assert.equal(exportsObject.DICTIONARIES.zh.kindLead, '负责人岗位');
+  assert.equal(exportsObject.DICTIONARIES.zh.kindSubagent, '成员岗位');
+  assert.equal(exportsObject.DICTIONARIES.en.kindLead, 'Lead position');
+  assert.equal(exportsObject.DICTIONARIES.en.kindSubagent, 'Team member');
+  assert.equal(exportsObject.DICTIONARIES.zh.fieldSubagents, '成员岗位（可多选）');
+  assert.equal(exportsObject.DICTIONARIES.en.fieldSubagents, 'Member positions (multi-select)');
+  assert.ok(exportsObject.DICTIONARIES.zh.roleSectionHint.includes('同一职位可跨团队复用'));
+  assert.ok(exportsObject.DICTIONARIES.zh.hintKind.includes('同一职位可跨团队复用'));
+  assert.ok(exportsObject.DICTIONARIES.en.roleSectionHint.includes('reused across teams'));
 });
 
 test('模板/协议文案只让 subagent 接收推理覆盖，不声称 subagent_fork 支持覆盖', () => {

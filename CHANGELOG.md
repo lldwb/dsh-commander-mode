@@ -1,3 +1,31 @@
+## 5.2.0 — 2026-12-17
+
+**功能改造**：默认任务预设从「任务型角色 + 固定任务团队」泛化为「通用职位库 + 团队编制」——职位是跨团队复用的通用能力/职责单元，团队是按任务由负责人岗位 + 成员岗位组成的编制；schema 与 5.1.0 保持兼容（Role 仍 `kind: lead|subagent`，Team 仍 `lead` + `subagents: string[]`，旧单数 `subagent` 仍兼容）。
+
+- **默认职位库（`lib/presets.js`，8 个：2 负责人岗位 + 6 成员岗位，`provider`/`model` 留空）**：
+  - 负责人岗位：`project-lead` 项目负责人（xhigh，通用负责人：对齐目标与验收、拆解分工、推进节奏、汇总交付与汇报，不越权替成员执行）；`tech-lead` 技术负责人（high，方案设计/架构与技术选型/关键实现把关/质量与技术风险评审，可担任技术团队负责人）。
+  - 成员岗位：`engineer` 研发工程师（high）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high）、`tester` 测试工程师（medium）、`operator` 运维工程师（medium）、`writer` 文档工程师（low）。
+  - 每个职位保留 `id/title/kind/provider/model/description/persona/reasoningEffort`；`kind` 表示运行时派出层级（负责人岗位由指挥官派出、成员岗位由负责人派 L2），不是固定职级。
+- **默认团队编制（`lib/presets.js`，7 个，保留原 6 个 id/title 并新增 `cross-functional`）**：
+  - `engineering-delivery` 工程交付团队：`tech-lead` + `engineer`/`tester`/`reviewer`
+  - `investigation` 调研诊断团队：`project-lead` + `analyst`/`reviewer`/`writer`
+  - `quality-acceptance` 质量验收团队：`project-lead` + `reviewer`/`tester`
+  - `testing` 测试验证团队：`tech-lead` + `tester`/`engineer`
+  - `ops-migration` 运维迁移团队：`project-lead` + `operator`/`analyst`/`writer`
+  - `docs-report` 文档报告团队：`project-lead` + `writer`/`analyst`/`reviewer`
+  - `cross-functional` 综合项目组：`project-lead` + `engineer`/`analyst`/`reviewer`/`tester`/`operator`/`writer`（6 个成员岗位，按任务组合各类专业岗位）
+  - 6 个成员岗位均跨至少 2 个团队复用；`cloneDefaultTaskPresets()` 深拷贝 `subagents`。
+- **旧配置迁移（`lib/task-presets.js`）**：`migrateLegacySpecialists` 新增旧出厂成员 id → 新职位 id 映射：`implementer`→`engineer`、`researcher`→`analyst`、`reviewer`→`reviewer`、`tester`→`tester`、`ops-steward`→`operator`、`doc-writer`→`writer`；保留原 `provider/model/description/persona`，`title` 为空时回落新职位默认 title，`kind` 为 `subagent`；未知旧 id 保持原名并回落 id。随后按可用成员岗位收窄默认团队编制的成员，至少保留一员的团队（只有一个 `implementer` 时保留 `engineering-delivery`、`testing`、`cross-functional`，成员均为 `engineer`）。**旧版显式保存的 `taskPresets` 保持原样、不自动重写**；需要切到新版时在设置页点「恢复预置任务预设」再保存。
+- **目录渲染（`lib/task-presets.js`）**：标题改为 `## 任务预设（职位库 + 团队编制；模板可调整，没有合适的就自己搓）`；分段为 `### 团队编制（负责人岗位 + 成员岗位）`、`### 负责人岗位`、`### 成员岗位`（L1 为 `### 成员岗位（供你派 L2 使用）`）；团队行改为 `负责人=\`lead\` + 成员=\`id1\`、\`id2\` — desc`；用法说明改为优先匹配团队编制、从职位库选负责人/成员岗位、同一职位跨团队复用、按任务改写而非新增专属职位；保留 `subagent` 接收 provider/model/reasoning_effort 覆盖、`subagent_fork` 始终继承的能力文案。默认指挥官目录 3062 字符（预算 4000）。
+- **设置页与词典（`client.js` / `locale/zh.json` / `locale/en.json`）**：内嵌默认值由脚本从新 `DEFAULT_TASK_PRESETS` 重新注入（与 Host 逐项同值）；中英 85 键词典改为「职位 / 团队编制」语义——`roleSectionTitle` `任务预设职位` / `Task preset positions`，`teamSectionTitle` `任务预设团队编制` / `Task preset team lineups`，`kindLead`/`kindSubagent` `负责人岗位`/`成员岗位`（`Lead position`/`Team member`），`fieldKind` 岗位层级，`fieldLead` 负责人岗位，`fieldSubagents` 成员岗位（可多选），并说明负责人岗位/成员岗位是运行时派出层级、同一职位可跨团队复用；`locale/*.json` 的 `settings` 段由 client 词典同步、`meta.description` 同步提及职位库 + 团队编制。逻辑保持 team `lead` select + `subagents` checks。
+- **文档**：README 任务预设章节改为「通用职位库 + 团队编制」概念、8 个默认职位与 7 个团队编制清单、`subagents` 数组与旧单数兼容、`specialists` 迁移映射、旧保存 `taskPresets` 保持原样与恢复预置说明；`lib/config.js`/`lib/protocol.js`/`agent.js` 注释与措辞同步；`package.json` description 与 `version` 5.2.0、locale meta 同步更新。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**653 项通过 / 0 失败**；`test/task-presets.test.mjs` 更新/新增：默认 2 负责人岗位 + 6 成员岗位、7 团队编制精确成员表与 `cross-functional`、成员岗位跨团队复用 ≥2、等级档位、目录标题/分段/行格式与预算、旧单数团队数据渲染兼容、旧 specialists 映射/保留字段/title 回落/未知 id 保留、旧 specialists 收窄团队编制、旧显式保存 taskPresets 不重写、客户端 `checks` 解析与「职位/团队编制」中英词典语义回归；`test/settings-limits.test.mjs` 更新小节标题与岗位层级标签断言。
+- `check-plugin-lint.mjs`（124 个源文件，0 问题）、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过（提交后复核）。
+- 真实 Loader + UI 回归（web 沙箱 `commander-positions-regress`，装本包 5.2.0，client half 进入页面 manifest、控制台错误 0）：进入「指挥官模式设置」显示 **8 个职位（2 个负责人岗位 / 6 个成员岗位）** 与 **7 个团队编制**；职位行分别带「负责人岗位/成员岗位」标签（项目负责人 xhigh、技术负责人 high、研发工程师 high、调研分析师 high、质量审查员 high、测试工程师 medium、运维工程师 medium、文档工程师 low）；展开工程交付团队看到 6 个成员岗位复选框，默认勾选 `engineer` / `reviewer` / `tester`；展开综合项目组看到 6 个复选框全部默认勾选；取消勾选 `operator` 并保存 → 页面提示「已保存。下一次请求按新任务预设生效，无需重启。」，综合项目组摘要变为「项目负责人 + 研发工程师 + 调研分析师 + 质量审查员 + 测试工程师 + 文档工程师」；读回沙箱 profile `cordis.patch.yml`：7 个团队均为 `subagents:` 数组，`cross-functional` 落盘 `[engineer, analyst, reviewer, tester, writer]`，工程交付团队保持 `[engineer, tester, reviewer]`。截图经 `read_image` 检查（沙箱随后关闭销毁）。
+
 ## 5.1.0 — 2026-12-17
 
 **功能改造**：任务预设团队支持多个配套子智能体（`subagent` 单值 → `subagents` 数组，旧配置自动兼容迁移）。
