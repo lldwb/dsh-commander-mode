@@ -147,6 +147,7 @@ export function makeCtx({
   settlement = { output: [{ type: 'text', text: '子代理答复' }], stopReason: 'completed' },
   descendants = [],
   preRegisteredPresets = [],
+  extraServices = {},
 } = {}) {
   const record = {
     sections: [],
@@ -169,6 +170,7 @@ export function makeCtx({
   };
 
   const services = {
+    ...extraServices,
     ...(withCommanderSettings ? { commanderSettings: settings } : {}),
     ...(withSkills ? {
       skills: {

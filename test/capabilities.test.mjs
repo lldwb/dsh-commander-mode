@@ -261,6 +261,18 @@ test('关键行的 config 与行为一致', () => {
   assert.equal('config' in toEntry(control), false, 'tool-subagent-control 不应写 config（默认 interrupt: true）');
 });
 
+test('5.3.0：subagent 行开启模型选择/发现，subagent_fork 不开启（推理覆盖只能走 subagent）', () => {
+  const rows = jsChildRows();
+  const subagent = rows.find((row) => row.id === 'tool-subagent');
+  const fork = rows.find((row) => row.id === 'tool-subagent-fork');
+  assert.ok(subagent, '缺少 tool-subagent 行');
+  assert.ok(fork, '缺少 tool-subagent-fork 行');
+  assert.equal(subagent.config.modelSelection, true, '指挥官/L1 需要 subagent 暴露 provider/model/reasoning_effort');
+  assert.equal(subagent.config.modelDiscovery, true, '需要 list_subagent_models 查询授权路由与 effort 档位');
+  assert.equal(fork.config.modelSelection, undefined, 'subagent_fork 不支持覆盖，始终继承');
+  assert.equal(fork.config.modelDiscovery, undefined, 'subagent_fork 不承担模型发现');
+});
+
 // ------------------------------------------------ toEntry ---
 
 test('toEntry 展开 disabled 的三种写法', () => {

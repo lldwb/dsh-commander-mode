@@ -81,22 +81,19 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 - **职位库**：职位是跨团队复用的通用能力/职责单元，分两类运行时派出层级——「负责人岗位」（由指挥官用 `subagent`/`subagent_fork` 建人，承接任务并统筹）与「成员岗位」（由负责人/小组长派 L2）。每个职位有职责、岗位提示词与建议推理等级；同一职位可出现在多个团队，新任务类型优先组合或改写现有职位，而不是新增任务专属职位。
 - **团队编制**：按任务把「一位负责人岗位 + 一个或多个成员岗位」组合成团队编制（至少一个成员岗位）；编制可直接参考，也可拆开单独使用职位，或按任务改写/组合。
-- **默认预置保持精简**：面向常见软件交付与工作文档处理（2 个负责人岗位 + 7 个成员岗位 + 7 个团队编制）；不预置企业全职能岗位体系，不需要的职位/团队可在设置页增删。
+- **默认预置保持精简**：按小项目最小可用集合配置，面向常见协作与工作文档处理（2 个负责人岗位 + 5 个成员岗位 + 4 个团队编制）；职责重叠的岗位会合并、团队模板精简，不预置企业全职能岗位体系；不需要的职位/团队可在设置页增删，默认名单外的岗位按需添加。
 - 每次请求的任务预设目录写在 `commander:task-presets` section 中（指挥官看团队编制与全部职位；L1 看成员岗位；L2 不重复注入），标题为「任务预设（职位库 + 团队编制）」，按团队编制 / 负责人岗位 / 成员岗位分段。指挥官/小组长选中模板后按任务改写职责与任务书再派发；**没有合适的模板就自己按目标、验收判据、写作用域与回报格式编写**。
-- **推理等级怎样生效**：模板里的 `reasoningEffort` 是建议值。调用 `subagent` 时，把 `provider`、`model`、`reasoning_effort` 三个参数一起传（模板路由为空时复用当前模型路由；不传 effort 则继承父会话当前等级）；`subagent_fork` 没有模型/推理覆盖参数，始终继承父会话等级，需要覆盖时改用 `subagent`。只有 `reasoning_effort` 单独传会被运行时拒绝；子代理模型路由还需宿主 `subagentModelSelection` 策略允许。
-- 默认职位库（2 个负责人岗位 + 7 个成员岗位，`provider`/`model` 留空 = 继承当前路由）：
+- **推理等级与模型路由怎样生效**：职位的 `reasoningEffort`/`provider`/`model` 只是模板默认建议，Agent 可按任务改写或覆盖（设置页里的值只是模板预配；`maxTokens` 仅模板备注、当前不传给运行时）。官方 `subagentModelSelection` 开启「允许 Agent 为子智能体选择模型」时，指挥官可用 `subagent` 为小组长（L1）与团队配套子智能体（L2）配置/覆盖 `provider`、`model`、`reasoning_effort`，小组长也可为自己派的 L2 同样配置；未覆盖则继承。调用 `subagent` 覆盖时三参数必须同传：只传 `provider`+`model` 而省略 `reasoning_effort` 会用所选模型默认等级（不是继承父等级），三参数都不传才继承父会话路由/等级（或官方默认模型）；仅传 `reasoning_effort` 会被运行时拒绝。显式选路由前用 `list_subagent_models` 查当前授权路由与各模型支持的档位：开关开启时只能使用 `allowedModels` 内的精确路由（当前父路由不一定在列表，不在列表会被拒）；开关关闭/服务缺失时显式路由只允许当前父路由，或直接继承；不要猜未授权路由。`subagent_fork` 未开启模型选择，始终继承父会话路由/等级，不能覆盖，需要覆盖时改用 `subagent`。
+- 默认职位库（2 个负责人岗位 + 5 个成员岗位，`provider`/`model` 留空 = 模板默认，不覆盖时继承当前路由）：
   - 负责人岗位：`project-lead` 项目负责人（xhigh）、`tech-lead` 技术负责人（high）。
-  - 成员岗位：`engineer` 研发工程师（high）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high）、`tester` 测试工程师（medium）、`operator` 运维工程师（medium）、`writer` 文档工程师（low）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
-- 默认团队编制（7 个，成员岗位跨团队复用）：
-  - `engineering-delivery` 工程交付团队：`tech-lead` + `engineer`、`tester`、`reviewer`
+  - 成员岗位：`engineer` 研发工程师（high，实现/修复/重构/自动化，兼部署、环境配置、数据整理备份、迁移清理与故障支持）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high，独立审查兼测试验证/回归/E2E/真机验证/缺陷复现/验收，不放宽断言）、`writer` 文档工程师（low）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
+- 默认团队编制（4 个，成员岗位跨团队复用）：
+  - `engineering-delivery` 工程交付团队：`tech-lead` + `engineer`、`reviewer`
   - `investigation` 调研诊断团队：`project-lead` + `analyst`、`reviewer`、`writer`
-  - `quality-acceptance` 质量验收团队：`project-lead` + `reviewer`、`tester`
-  - `testing` 测试验证团队：`tech-lead` + `tester`、`engineer`
-  - `ops-migration` 运维迁移团队：`project-lead` + `operator`、`analyst`、`writer`
-  - `docs-report` 文档报告团队：`project-lead` + `writer`、`intern`、`analyst`、`reviewer`
-  - `cross-functional` 综合项目组：`project-lead` + `engineer`、`analyst`、`reviewer`、`tester`、`operator`、`writer`、`intern`
+  - `ops-migration` 运维迁移团队：`tech-lead` + `engineer`、`intern`
+  - `docs-report` 文档报告团队：`project-lead` + `writer`、`intern`、`analyst`
 - 设置页「任务预设职位 / 任务预设团队编制」可增删改职位与团队编制，保存到 `taskPresets`（`{ roles, teams }`）；负责人岗位用下拉单选，成员岗位用 `subagents` 数组引用一个或多个职位（至少一个、不重复），设置页以复选框多选。旧版单数 `subagent` 字段会自动迁移为单元素 `subagents` 数组。
-- 旧版 `specialists` 配置在未提供 `taskPresets` 时迁移为成员岗位：旧出厂 id 映射为 `implementer`→`engineer`、`researcher`→`analyst`、`reviewer`→`reviewer`、`tester`→`tester`、`ops-steward`→`operator`、`doc-writer`→`writer`；保留原 `provider`/`model`/职责/岗位提示词，`title` 为空时回落到新职位默认名称；随后按可用成员岗位收窄团队编制（至少保留一员的团队）。**已保存的旧版 `taskPresets` 保持原样、不会被重写**；需要切到新版职位库与团队编制时，在设置页点「恢复预置任务预设」再保存。旧的一次性专家工具与独立专家 preset 已移除。
+- 旧版 `specialists` 配置在未提供 `taskPresets` 时迁移为成员岗位：`implementer`→`engineer`、`researcher`→`analyst`、`reviewer`→`reviewer`、`doc-writer`→`writer`；原测试/运维旧条目分别并入 `reviewer` 与 `engineer`（多个旧条目映射到同一新职位时保留第一个，未知 id 保留原名）；保留原 `provider`/`model`/职责/岗位提示词，`title` 为空时回落到新职位默认名称；随后按可用成员岗位收窄团队编制（至少保留一员的团队）。**已保存的旧版 `taskPresets` 保持原样、不会被重写**；需要切到新版职位库与团队编制时，在设置页点「恢复预置任务预设」再保存。旧的一次性专家工具与独立专家 preset 已移除。
 
 ## 预算与上下文
 

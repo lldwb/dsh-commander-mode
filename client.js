@@ -44,8 +44,8 @@ window.__ModuleLoader__.load({
       "kind": "subagent",
       "provider": "",
       "model": "",
-      "description": "核心交付岗位：按方案完成开发、实现、重构、修复、配置或数据内容等具体交付物，最小必要改动并自检。",
-      "persona": "你先读任务书与现状（代码、配置、约定），明确写作用域与验收判据再动手；以最小必要改动完成具体交付物，不顺手改无关部分；交付时附改动/产物与验证证据（检查、测试或原始输出），方案不清或有冲突先报告，不擅自改变设计。",
+      "description": "核心交付岗位：实现、修复、重构、自动化，以及部署、环境配置、数据整理备份、迁移清理与故障支持（小团队工程师兼运维），最小必要改动并自检。",
+      "persona": "你先读任务书与现状（代码、配置、约定），明确写作用域与验收判据再动手；以最小必要改动完成开发、实现、重构、修复、自动化等交付物，不顺手改无关部分，实现后自检并附改动/产物与验证证据（检查、测试或原始输出）。涉及部署、环境配置、数据整理备份、迁移清理或故障支持时，先确认环境、影响面与回滚办法；批量数据先只读盘点并留快照，删除/迁移/清理前核对清单与校验和；完成后回报实际结果、差异、失败项与复核证据，不输出密码或密钥原文。方案不清、有冲突或超出能力/权限先报告，不擅自改变设计。",
       "reasoningEffort": "high"
     },
     {
@@ -64,29 +64,9 @@ window.__ModuleLoader__.load({
       "kind": "subagent",
       "provider": "",
       "model": "",
-      "description": "独立审查/审计/验收代码、文档、方案或交付物，按严重程度给可定位意见与明确结论；只审查不实现。",
-      "persona": "你只审查、不实现。独立核对审查对象与验收判据，不被执行者结论带节奏；逐条给出**可定位**的意见（文件、位置、问题、建议）并标注严重程度（阻断 / 应修 / 建议）；把不确定与已验证事实分开，最后给明确结论（可接受 / 需返工）；作为 verifier 时用 `commander_task_report` 提交 verdict 与 evidence。",
+      "description": "独立审查、测试验证与验收：审查/审计代码、文档、方案或交付物，设计并执行测试、回归/E2E/真机验证、复现缺陷，按严重程度给可定位意见与明确结论；只审查/验证不擅自修改被验收对象，不放宽断言。",
+      "persona": "你只审查、验证，不实现、不擅自修改被验收对象。独立核对审查对象与验收判据，不被执行者结论带节奏；设计并执行测试：覆盖正常路径、边界、异常与回归，按需做回归/E2E/真机验证，用例独立可重复；失败时给出最小复现、期望/实际对比与原始输出要点，不为了让测试变绿而放宽断言。逐条给出**可定位**的意见（文件、位置、问题、建议）并标注严重程度（阻断 / 应修 / 建议），把不确定与已验证事实分开，最后给明确结论（可接受 / 需返工）；作为 verifier 时用 `commander_task_report` 提交 verdict 与 evidence。完成后列出实际执行的命令与结果。",
       "reasoningEffort": "high"
-    },
-    {
-      "id": "tester",
-      "title": "测试工程师",
-      "kind": "subagent",
-      "provider": "",
-      "model": "",
-      "description": "测试设计、回归/E2E/真机验证、缺陷复现，报告通过失败明细与最小复现；不放宽断言。",
-      "persona": "你以\"怎么证明它是错的\"为出发点设计测试：正常路径、边界、异常与回归；用例要独立、可重复，按需做回归、E2E 与真机验证；失败时给出最小复现、期望/实际对比与原始输出要点，不为了让测试变绿而放宽断言；完成后列出实际执行的命令与结果。",
-      "reasoningEffort": "medium"
-    },
-    {
-      "id": "operator",
-      "title": "运维工程师",
-      "kind": "subagent",
-      "provider": "",
-      "model": "",
-      "description": "环境/部署/工具链/数据整理归档/迁移备份/清理/故障支持，结果可复核；安全操作、先盘点留快照、不输出密码密钥。",
-      "persona": "你先盘点环境、路径、数据量、影响面与回滚办法再操作；SSH/远程任务先看目标主机记录，批量数据操作先只读盘点并留快照，删除/迁移/清理前核对清单与校验和；完成后回报实际结果、差异、失败项与复核证据；不得输出密码或密钥原文。",
-      "reasoningEffort": "medium"
     },
     {
       "id": "writer",
@@ -113,81 +93,43 @@ window.__ModuleLoader__.load({
     {
       "id": "engineering-delivery",
       "title": "工程交付团队",
-      "description": "技术负责人统筹方案与分工，研发工程师实现，测试工程师验证，质量审查员独立验收。",
+      "description": "技术负责人统筹方案与分工，研发工程师实现/部署/自检，质量审查员独立审查、测试验证与验收。",
       "lead": "tech-lead",
       "subagents": [
         "engineer",
-        "tester",
         "reviewer"
       ]
     },
     {
       "id": "investigation",
       "title": "调研诊断团队",
-      "description": "项目负责人统筹问题与交付，调研分析师取证分析，质量审查员复核，文档工程师整理报告。",
+      "description": "项目负责人统筹问题与交付，调研分析师取证分析，质量审查员复核/验收，文档工程师整理报告。",
       "lead": "project-lead",
       "subagents": [
         "analyst",
         "reviewer",
         "writer"
-      ]
-    },
-    {
-      "id": "quality-acceptance",
-      "title": "质量验收团队",
-      "description": "项目负责人统筹范围与结论，质量审查员审查审计，测试工程师验证复现。",
-      "lead": "project-lead",
-      "subagents": [
-        "reviewer",
-        "tester"
-      ]
-    },
-    {
-      "id": "testing",
-      "title": "测试验证团队",
-      "description": "技术负责人统筹测试策略，测试工程师设计执行，研发工程师修复复测。",
-      "lead": "tech-lead",
-      "subagents": [
-        "tester",
-        "engineer"
       ]
     },
     {
       "id": "ops-migration",
       "title": "运维迁移团队",
-      "description": "项目负责人统筹变更风险，运维工程师执行，调研分析师盘点取证，文档工程师沉淀手册交接。",
-      "lead": "project-lead",
+      "description": "技术负责人统筹变更与风险，研发工程师负责部署/运维/数据备份与回滚，实习生（打杂）负责数据整理标注、文档处理与归档等辅助。",
+      "lead": "tech-lead",
       "subagents": [
-        "operator",
-        "analyst",
-        "writer"
+        "engineer",
+        "intern"
       ]
     },
     {
       "id": "docs-report",
       "title": "文档报告团队",
-      "description": "项目负责人统筹范围与交付，文档工程师撰写，实习生（打杂）负责工作文档处理与归档等辅助工作，调研分析师收集核实，质量审查员独立审校。",
+      "description": "项目负责人统筹范围交付，文档工程师撰写，调研分析师收集核实材料，实习生（打杂）处理工作文档、表格与归档等辅助。",
       "lead": "project-lead",
       "subagents": [
         "writer",
         "intern",
-        "analyst",
-        "reviewer"
-      ]
-    },
-    {
-      "id": "cross-functional",
-      "title": "综合项目组",
-      "description": "跨职能项目编制：项目负责人统筹，按任务组合研发、分析、审查、测试、运维与文档等各类专业岗位，实习生（打杂）支持工作文档处理、数据整理等辅助工作，适合复杂或跨领域任务。",
-      "lead": "project-lead",
-      "subagents": [
-        "engineer",
-        "analyst",
-        "reviewer",
-        "tester",
-        "operator",
-        "writer",
-        "intern"
+        "analyst"
       ]
     }
   ]
@@ -221,7 +163,7 @@ window.__ModuleLoader__.load({
       limitRuntimeContextBudgetHint: 'Hard cap on the context injected every turn, 0-20000; default 1500, 0 = unlimited. Over-budget details are replaced by a summary line.',
       invalidLimits: 'Limits must be integers: lifetime caps 0-64, context budget 0-20000; 0 = unlimited.',
       roleSectionTitle: 'Task preset positions',
-      roleSectionHint: 'Shared position library: lead positions (spawned by the commander to own a task) or member positions (spawned by a lead as L2). These are runtime delegation levels, not fixed ranks; the same position can be reused across teams, and each position can declare a different reasoning effort.',
+      roleSectionHint: 'Shared position library: lead positions (spawned by the commander to own a task) or member positions (spawned by a lead as L2). These are runtime delegation levels, not fixed ranks; the same position can be reused across teams. Reasoning effort and model route are template defaults only and can be overridden per task.',
       teamSectionTitle: 'Task preset team lineups',
       teamSectionHint: 'Team lineups: one lead position + one or more member positions (at least one; pick as many as the task needs). The same position can appear in several teams; lineups are adjustable starting points, not fixed headcount.',
       addRole: 'Add position',
@@ -252,8 +194,8 @@ window.__ModuleLoader__.load({
       fieldModel: 'Model',
       fieldDescription: 'Responsibility',
       fieldPersona: 'Position prompt (optional)',
-      fieldReasoningEffort: 'Reasoning effort (optional)',
-      fieldMaxTokens: 'Max output tokens (optional)',
+      fieldReasoningEffort: 'Reasoning effort (template suggestion, optional)',
+      fieldMaxTokens: 'Max output tokens (template note only)',
       fieldLead: 'Lead position',
       fieldSubagents: 'Member positions (multi-select)',
       kindLead: 'Lead position',
@@ -261,12 +203,12 @@ window.__ModuleLoader__.load({
       hintId: 'Lowercase letters, digits, "-" and "_", starting with a letter, max 48.',
       hintTitle: 'Display name; blank falls back to the id.',
       hintKind: 'Lead position = spawned by the commander to own and coordinate a task; member position = delegated L2 spawned by a lead. These are runtime delegation levels, not fixed ranks; the same position can be reused across teams.',
-      hintProvider: 'Provider id (e.g. subapi). Fill together with model, or leave both blank to inherit the current route.',
+      hintProvider: 'Template default provider id (e.g. subapi). Fill together with model; leave both blank to inherit the parent route (or the official default). An agent may override it per task; when the official "allow agents to select subagent models" setting is on, the explicit route must be in the official allowlist (use `list_subagent_models` to check routes and effort levels).',
       hintModel: 'Model id. Fill together with provider.',
       hintDescription: 'Summary used to match tasks; the commander/lead adapts it.',
       hintPersona: 'Position instructions the model copies/adapts into the task brief.',
-      hintReasoningEffort: 'Blank inherits the current level. To apply a template effort, pass provider + model + reasoning_effort together on `subagent`.',
-      hintMaxTokens: 'Blank uses the model default.',
+      hintReasoningEffort: 'Template suggestion only; an agent may override it per task. On `subagent`, pass provider + model + reasoning_effort together to set a level (provider+model without effort uses the selected model default; omitting all three inherits the parent level). When the official model-selection setting is on, the route must be in the official allowlist (use `list_subagent_models` to check routes and effort levels); `subagent_fork` always inherits.',
+      hintMaxTokens: 'Template note only; not passed to the runtime yet.',
       hintLead: 'Must reference a position whose kind is "Lead position".',
       hintSubagents: 'Pick one or more positions whose kind is "Team member".',
       chooseRole: '— choose a position —',
@@ -309,7 +251,7 @@ window.__ModuleLoader__.load({
       limitRuntimeContextBudgetHint: '每轮注入上下文的硬上限，0–20000，默认 1500，0 = 不限；超预算的明细会被一行摘要替代。',
       invalidLimits: '限额需为整数：累计额度 0–64、上下文预算 0–20000；0 = 不限。',
       roleSectionTitle: '任务预设职位',
-      roleSectionHint: '通用职位库：负责人岗位（由指挥官派出、承接任务并统筹）或成员岗位（由负责人派 L2）；它们是运行时派出层级，同一职位可跨团队复用；每个职位可设不同推理等级。',
+      roleSectionHint: '通用职位库：负责人岗位（由指挥官派出、承接任务并统筹）或成员岗位（由负责人派 L2）；它们是运行时派出层级，同一职位可跨团队复用。推理等级与模型路由只是模板默认建议，可按任务覆盖。',
       teamSectionTitle: '任务预设团队编制',
       teamSectionHint: '团队编制：一位负责人岗位 + 一个或多个成员岗位（至少选一个，可按任务需要多选）。同一职位可出现在多个团队；团队是可调整的起点，不是固定编制。',
       addRole: '添加职位',
@@ -340,8 +282,8 @@ window.__ModuleLoader__.load({
       fieldModel: '模型',
       fieldDescription: '职责',
       fieldPersona: '岗位提示词（可选）',
-      fieldReasoningEffort: '推理等级（可选）',
-      fieldMaxTokens: '最大输出 Token（可选）',
+      fieldReasoningEffort: '推理等级（模板建议值，可选）',
+      fieldMaxTokens: '最大输出 Token（仅模板备注）',
       fieldLead: '负责人岗位',
       fieldSubagents: '成员岗位（可多选）',
       kindLead: '负责人岗位',
@@ -349,12 +291,12 @@ window.__ModuleLoader__.load({
       hintId: '小写字母、数字、"-"、"_"，字母开头，最长 48 字符。',
       hintTitle: '显示名称；留空用 id。',
       hintKind: '负责人岗位 = 由指挥官派出、承接任务并统筹的岗位；成员岗位 = 由负责人派出的 L2。它们是运行时派出层级，不是固定职级；同一职位可跨团队复用。',
-      hintProvider: '提供方 id（如 sub2api）。与模型同填或同空；同空 = 继承当前模型路由。',
+      hintProvider: '模板默认的提供方 id（如 sub2api）。与模型同填或同空；同空 = 继承父会话路由（或官方默认模型）。Agent 可按任务覆盖；官方开启「允许 Agent 为子智能体选择模型」后，显式路由必须在官方授权列表内（可用 `list_subagent_models` 查询授权路由与档位）。',
       hintModel: '模型 id。与提供方同填或同空。',
       hintDescription: '职责摘要，指挥官/负责人据此匹配职位与团队编制，并按任务调整。',
       hintPersona: '岗位说明，模型派发时复制/改写到任务书。',
-      hintReasoningEffort: '留空继承当前等级。要让模板等级真正生效，调用 `subagent` 时同时传 provider + model + reasoning_effort。',
-      hintMaxTokens: '留空用模型默认。',
+      hintReasoningEffort: '模板建议值，可按任务覆盖。调用 `subagent` 时三参数同传 provider + model + reasoning_effort 才能指定等级（只传 provider+model 省略 effort 用所选模型默认等级；三参数都不传才继承父会话等级）；官方开启「允许 Agent 为子智能体选择模型」时路由须在官方授权列表内（可用 `list_subagent_models` 查询路由与档位）；`subagent_fork` 始终继承。',
+      hintMaxTokens: '仅模板备注，当前不传给运行时。',
       hintLead: '必须引用一个「负责人岗位」类型的职位。',
       hintSubagents: '至少选择一个「成员岗位」类型的职位，可多选；同一职位可跨团队复用。',
       chooseRole: '— 选择职位 —',

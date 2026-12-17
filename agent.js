@@ -1052,9 +1052,21 @@ export function apply(ctx) {
         } catch {
           currentModel = undefined;
         }
+        // 官方「允许 Agent 为子智能体选择模型」开启时透出授权路由（allowedRoutes() 返回
+        // 路由数组；未开启返回 undefined；配置异常会抛错），关闭/不可读时按 undefined 降级。
+        let allowedModels;
+        try {
+          const selection = getService('subagentModelSelection');
+          allowedModels = selection !== undefined && typeof selection.allowedRoutes === 'function'
+            ? selection.allowedRoutes()
+            : undefined;
+        } catch {
+          allowedModels = undefined;
+        }
         return renderTaskPresetCatalog(presets, {
           audience: isDelegatedAgent(agent) ? 'delegated' : 'commander',
           currentModel,
+          allowedModels,
           budget: TASK_PRESET_CATALOG_BUDGET,
         });
       } catch (error) {
