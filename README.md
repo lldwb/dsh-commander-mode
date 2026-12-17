@@ -86,7 +86,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **推理等级与模型路由怎样生效**：职位的 `reasoningEffort`/`provider`/`model` 只是模板默认建议，Agent 可按任务改写或覆盖（设置页里的值只是模板预配；`maxTokens` 仅模板备注、当前不传给运行时）。官方 `subagentModelSelection` 开启「允许 Agent 为子智能体选择模型」时，指挥官可用 `subagent` 为小组长（L1）与团队配套子智能体（L2）配置/覆盖 `provider`、`model`、`reasoning_effort`，小组长也可为自己派的 L2 同样配置；未覆盖则继承。调用 `subagent` 覆盖时三参数必须同传：只传 `provider`+`model` 而省略 `reasoning_effort` 会用所选模型默认等级（不是继承父等级），三参数都不传才继承父会话路由/等级（或官方默认模型）；仅传 `reasoning_effort` 会被运行时拒绝。显式选路由前用 `list_subagent_models` 查当前授权路由与各模型支持的档位：开关开启时只能使用 `allowedModels` 内的精确路由（当前父路由不一定在列表，不在列表会被拒）；开关关闭/服务缺失时显式路由只允许当前父路由，或直接继承；不要猜未授权路由。`subagent_fork` 未开启模型选择，始终继承父会话路由/等级，不能覆盖，需要覆盖时改用 `subagent`。
 - 默认职位库（2 个负责人岗位 + 5 个成员岗位，`provider`/`model` 留空 = 模板默认，不覆盖时继承当前路由）：
   - 负责人岗位：`project-lead` 项目负责人（xhigh）、`tech-lead` 技术负责人（high）。
-  - 成员岗位：`engineer` 研发工程师（high，实现/修复/重构/自动化，兼部署、环境配置、数据整理备份、迁移清理与故障支持）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high，独立审查兼测试验证/回归/E2E/真机验证/缺陷复现/验收，不放宽断言）、`writer` 文档工程师（low）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
+  - 成员岗位：`engineer` 研发工程师（high，实现/修复/重构/自动化，兼部署、环境配置、数据整理备份、迁移清理与故障支持）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high，独立审查兼测试验证/回归/E2E/真机验证/缺陷重现/验收，不放宽断言）、`writer` 文档工程师（low）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
 - 默认团队编制（4 个，成员岗位跨团队复用）：
   - `engineering-delivery` 工程交付团队：`tech-lead` + `engineer`、`reviewer`
   - `investigation` 调研诊断团队：`project-lead` + `analyst`、`reviewer`、`writer`

@@ -1,3 +1,16 @@
+## 5.3.1 — 2026-12-17
+
+**补丁**：修复 README 职责描述用词以消除 release 过程叙述警告，并补充推理模板/覆盖/授权语义防回退测试（无运行时代码行为变化）。
+
+- **README**：成员岗位 `reviewer` 的职责描述中「缺陷复现」改为同义「缺陷重现」，消除 `check-plugin-release.mjs` 对 commander README 的 `readme-process-narrative` 警告（该规则把「复现」视为过程叙述）；默认职位 `description`/`persona` 与运行时行为保持不变。
+- **测试（`test/task-presets.test.mjs`）**：新增「README 与协议不再出现旧误导性路由/继承表述，并写明模板默认/可覆盖/授权/fork 语义」回归——对当前 `README.md`、`lib/protocol.js` 的推理说明行与 `lib/lead-role.js` 断言不再包含「模板未写路由时用当前模型路由」「不传 effort 则继承当前等级」「留空继承当前等级」，并包含「只是模板默认建议」「可按任务改写或覆盖」「三参数必须同传」「provider」「reasoning_effort」「`subagent_fork` 始终继承」「`list_subagent_models`」「allowedModels」等关键语义；既有目录渲染、L1 角色块、client hints、`allowedRoutes()` 接线与 capabilities 防回退测试保持不变。
+- **版本**：`package.json` 5.3.0 → 5.3.1；无 schema、默认预置数据或运行时代码变更。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**662 项通过 / 0 失败**（原有 661 + 新增 1 项防回退测试）。
+- `check-plugin-lint.mjs`、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过；`check-plugin-release.mjs --remote --github` 通过，且 commander README 的 `readme-process-narrative` 警告已消除（无新增 warning）。
+
 ## 5.3.0 — 2026-12-17
 
 **功能改造**：默认任务预设压缩为「小项目最小可用集合」（职位 9→7、团队 7→4），并修正推理等级/模型路由的模板与覆盖指引（对齐官方 `subagentModelSelection` 授权语义）；README 一致性门禁与默认精简口径一并纳入本轮（5.2.4 未单独发布）。

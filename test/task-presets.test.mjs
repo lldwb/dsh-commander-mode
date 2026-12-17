@@ -511,6 +511,31 @@ test('renderTaskPresetCatalog：超预算时安全截断且保留省略提示', 
   assert.ok(text.length > 0);
 });
 
+test('5.3.1：README 与协议不再出现旧误导性路由/继承表述，并写明模板默认/可覆盖/授权/fork 语义', () => {
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  for (const banned of ['模板未写路由时用当前模型路由', '不传 effort 则继承当前等级', '留空继承当前等级']) {
+    assert.equal(readme.includes(banned), false, `README 不得再出现旧误导说法：${banned}`);
+  }
+  for (const phrase of ['只是模板默认建议', '可按任务改写或覆盖', 'list_subagent_models', '三参数必须同传', 'provider', 'reasoning_effort', 'subagent_fork', '始终继承', 'allowedModels']) {
+    assert.ok(readme.includes(phrase), `README 缺少推理模板/覆盖/授权语义：${phrase}`);
+  }
+  const protocolSource = fs.readFileSync(path.join(ROOT, 'lib', 'protocol.js'), 'utf8');
+  const protocolLine = protocolSource.split('\n').map((line) => line.replaceAll('\\`', '`')).find((line) => line.includes('模板的推理等级通过'));
+  assert.ok(protocolLine, '协议应保留推理等级说明行');
+  for (const banned of ['模板未写路由时用当前模型路由', '不传 effort 则继承当前等级']) {
+    assert.equal(protocolLine.includes(banned), false, `协议不得再出现旧误导说法：${banned}`);
+  }
+  for (const phrase of ['默认建议', '可按任务覆盖', 'list_subagent_models', 'allowedModels', '`subagent_fork` 始终继承']) {
+    assert.ok(protocolLine.includes(phrase), `协议行缺少推理模板/覆盖/授权语义：${phrase}`);
+  }
+  for (const banned of ['模板未写路由时用当前模型路由', '不传 effort 则继承当前等级', '留空继承当前等级']) {
+    assert.equal(LEAD_ROLE_TEXT.includes(banned), false, `L1 角色块不得再出现旧误导说法：${banned}`);
+  }
+  assert.ok(LEAD_ROLE_TEXT.includes('模板的推理等级与模型路由只是默认建议，可按任务覆盖'));
+  assert.ok(LEAD_ROLE_TEXT.includes('list_subagent_models'));
+  assert.ok(LEAD_ROLE_TEXT.includes('subagent_fork` 始终继承、不能覆盖'));
+});
+
 test('设置页客户端内置的默认任务预设与 Host 逐项同值（防漂移）', () => {
   const source = fs.readFileSync(path.join(ROOT, 'client.js'), 'utf8');
   let exportsObject;
