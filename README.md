@@ -80,11 +80,11 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 任务预设是给指挥官/小组长参考与改写的**模板目录**，不注册任何工具，也不自带模型路由：
 
 - **任务预设角色**分两类：「单独的小组长」（由指挥官用 `subagent`/`subagent_fork` 建人）与「单独的子智能体」（由小组长派 L2）。每个角色有职责、角色提示词与建议推理等级。
-- **任务预设团队**是「一个单独小组长 + 一个配套单独子智能体」的组合模板；团队可直接参考，也可拆开单独使用角色。
+- **任务预设团队**是「一个单独小组长 + 一个或多个配套单独子智能体」的组合模板；团队可直接参考，也可拆开单独使用角色。
 - 每次请求的任务预设目录写在 `commander:task-presets` section 中（指挥官看团队与角色；L1 看单独子智能体角色；L2 不重复注入）。指挥官/小组长选中模板后按任务改写职责与任务书再派发；**没有合适的模板就自己按目标、验收判据、写作用域与回报格式编写**。
 - **推理等级怎样生效**：模板里的 `reasoningEffort` 是建议值。调用 `subagent` 时，把 `provider`、`model`、`reasoning_effort` 三个参数一起传（模板路由为空时重复当前模型路由；不传 effort 则继承父会话当前等级）；`subagent_fork` 没有模型/推理覆盖参数，始终继承父会话等级，需要覆盖时改用 `subagent`。只有 `reasoning_effort` 单独传会被运行时拒绝；子代理模型路由还需宿主 `subagentModelSelection` 策略允许。
-- 出厂角色：单独小组长有 `engineering-lead`（xhigh）、`research-lead`（high）、`review-lead`（high）、`operations-lead`（high）、`docs-lead`（medium）；单独子智能体有 `implementer`（high）、`researcher`（high）、`reviewer`（high）、`tester`（medium）、`ops-steward`（medium）、`doc-writer`（low）。另有 `engineering-delivery`、`investigation`、`quality-acceptance`、`testing`、`ops-migration`、`docs-report` 六个配套团队。
-- 设置页「任务预设」可增删改角色与团队，保存到 `taskPresets`（`{ roles, teams }`）。旧版 `specialists` 配置会在未提供 `taskPresets` 时迁移为单独子智能体角色；旧的一次性专家工具与独立专家 preset 已移除。
+- 出厂角色：单独小组长有 `engineering-lead`（xhigh）、`research-lead`（high）、`review-lead`（high）、`operations-lead`（high）、`docs-lead`（medium）；单独子智能体有 `implementer`（high）、`researcher`（high）、`reviewer`（high）、`tester`（medium）、`ops-steward`（medium）、`doc-writer`（low）。另有 `engineering-delivery`、`investigation`、`quality-acceptance`、`testing`、`ops-migration`、`docs-report` 六个配套团队，每个团队配套 2–3 个子智能体（如 `engineering-delivery` 配套 `implementer`、`tester`、`reviewer`）。
+- 设置页「任务预设」可增删改角色与团队，保存到 `taskPresets`（`{ roles, teams }`）；团队用 `subagents` 数组引用一个或多个子智能体角色（至少一个、不重复），设置页以复选框多选。旧版单数 `subagent` 字段会自动迁移为单元素 `subagents` 数组。旧版 `specialists` 配置会在未提供 `taskPresets` 时迁移为单独子智能体角色；旧的一次性专家工具与独立专家 preset 已移除。
 
 ## 预算与上下文
 

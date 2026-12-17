@@ -1,3 +1,18 @@
+## 5.1.0 — 2026-12-17
+
+**功能改造**：任务预设团队支持多个配套子智能体（`subagent` 单值 → `subagents` 数组，旧配置自动兼容迁移）。
+
+- **默认团队多子智能体**：`lib/presets.js` 六个出厂团队改为 `{ lead, subagents: [...] }`，每个团队 2–3 个子智能体——`engineering-delivery` = `implementer` + `tester` + `reviewer`、`investigation` = `researcher` + `doc-writer`、`quality-acceptance` = `reviewer` + `tester`、`testing` = `tester` + `implementer`、`ops-migration` = `ops-steward` + `researcher` + `doc-writer`、`docs-report` = `doc-writer` + `researcher`；`cloneDefaultTaskPresets()` 深拷贝 `subagents` 数组，默认数据冻结。
+- **Schema 与规范化**：`lib/config.js` 的 `TaskTeamSchema` 字段 `subagent` → `subagents: z.array(z.string()).required()`；`lib/task-presets.js` 的 `normalizeTaskTeams` 保留至少一个且全部为 `subagent` 角色的成员、对重复成员去重、跳过空数组/空白成员/非法引用/lead 指向错误并 warn；兼容旧单数 `subagent: string` 自动转为单元素 `subagents` 数组，输出不再保留单数字段。`migrateLegacySpecialists` 按旧 `specialists` 可用角色收窄出厂团队成员并保留至少有一个成员的团队（旧配置只有 `implementer` 时，`engineering-delivery` 与 `testing` 均自适应为仅 `implementer`）。目录渲染显示 `小组长=\`lead\` + 子智能体=\`a\`、\`b\``，并兼容旧单数团队数据渲染；`COMMANDER_USAGE` 改为「一个或多个配套子智能体」。
+- **设置页 UI 多选**：`client.js` 的团队字段改为 `subagents`，新增 `kind: 'checks'` 复选框多选控件（`wide: true`、`optionsKey: 'subagentOptions'`）；`toTeamDraft` 兼容旧单数 `subagent`，`toTaskPresets` 输出 `subagents` 数组；`validateTaskPresets` 要求至少一个成员、无重复、全部存在且 `kind=subagent`；`resolveFieldSpec` 同时支持 `select` / `checks`，缺 `options` 报 `choice field "<field>" has no options`；团队行摘要显示多个成员；`locale/*.json` 与内置中英词典同步为 85 键（`hintSubagents` / `fieldSubagents` / `teamMembership` 等）。
+- **文档**：README 任务预设章节更新为多子智能体团队、`subagents` 数组与旧单数兼容说明。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**651 项通过 / 0 失败**；`test/host.test.mjs` 更新 `TaskTeamSchema` 字段集；`test/task-presets.test.mjs` 新增/更新默认团队多子智能体（每个团队 ≥2 个、引用有效且不重复、无旧单数字段）、normalize 多子智能体/旧单数兼容/去重/空数组/非法引用/lead 错误 warn、legacy specialists 收窄迁移、render 多子智能体与旧单数兼容、客户端 `checks` 字段 options 解析与中英词典回归。
+- `check-plugin-lint.mjs`（124 个源文件，0 问题）、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过。
+- 真实 Loader + UI 回归（web 沙箱 `commander-multi-subagent-regress`，装本包 5.1.0）：打开插件页 → 进入「指挥官模式设置」→ 展开「工程交付团队」→ 界面渲染 6 个 `input[type=checkbox]`（子智能体角色），默认勾选 `implementer` / `reviewer` / `tester`；取消 `reviewer`、勾选 `doc-writer` 并保存 → 页面提示「已保存。下一次请求按新任务预设生效，无需重启。」，团队摘要变为「工程交付小组长 + 实现与修复 + 测试验证 + 文档编写」；读回沙箱 profile `cordis.patch.yml` 落盘 `subagents: [implementer, tester, doc-writer]`（其余团队也均为 `subagents:` 数组）。截图见交付记录。
+
 ## 5.0.4 — 2026-12-17
 
 **补丁**：适配 DSH 0.3.0-rc.3 默认开启 CUA（`ui-cua`）后的指挥者工具面 / 提示词面与授权限制。

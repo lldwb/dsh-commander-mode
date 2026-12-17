@@ -138,7 +138,7 @@ test('任务预设角色与团队的 schema 字段集', () => {
     'description',
     'id',
     'lead',
-    'subagent',
+    'subagents',
     'title',
   ]);
 });

@@ -133,44 +133,64 @@ window.__ModuleLoader__.load({
     {
       "id": "engineering-delivery",
       "title": "工程交付团队",
-      "description": "实现、修复、重构与自测交付：工程交付小组长统筹，配套「实现与修复」子智能体；需要测试/审查时再配 tester/reviewer。",
+      "description": "实现、修复、重构与自测交付：工程交付小组长统筹，配套「实现与修复」「测试验证」「独立审查」子智能体，按任务并行分工。",
       "lead": "engineering-lead",
-      "subagent": "implementer"
+      "subagents": [
+        "implementer",
+        "tester",
+        "reviewer"
+      ]
     },
     {
       "id": "investigation",
       "title": "调研诊断团队",
-      "description": "只读调研、会话/日志取证与根因排查：调研诊断小组长统筹，配套「调研与取证」子智能体。",
+      "description": "只读调研、会话/日志取证与根因排查：调研诊断小组长统筹，配套「调研与取证」「文档编写」子智能体，取证后整理发现。",
       "lead": "research-lead",
-      "subagent": "researcher"
+      "subagents": [
+        "researcher",
+        "doc-writer"
+      ]
     },
     {
       "id": "quality-acceptance",
       "title": "质量验收团队",
-      "description": "独立审查、复核与验收：验收审查小组长统筹，配套「独立审查」子智能体。",
+      "description": "独立审查、复核与验收：验收审查小组长统筹，配套「独立审查」「测试验证」子智能体，审查与回归验证并行。",
       "lead": "review-lead",
-      "subagent": "reviewer"
+      "subagents": [
+        "reviewer",
+        "tester"
+      ]
     },
     {
       "id": "testing",
       "title": "测试验证团队",
-      "description": "回归、E2E 与真机验收：工程交付小组长统筹，配套「测试验证」子智能体。",
+      "description": "回归、E2E 与真机验收：工程交付小组长统筹，配套「测试验证」「实现与修复」子智能体，发现缺陷可直接修复复测。",
       "lead": "engineering-lead",
-      "subagent": "tester"
+      "subagents": [
+        "tester",
+        "implementer"
+      ]
     },
     {
       "id": "ops-migration",
       "title": "运维迁移团队",
-      "description": "远程/部署/数据迁移与清理：运维与数据小组长统筹，配套「运维与数据执行」子智能体。",
+      "description": "远程/部署/数据迁移与清理：运维与数据小组长统筹，配套「运维与数据执行」「调研与取证」「文档编写」子智能体，覆盖盘点、执行与交接。",
       "lead": "operations-lead",
-      "subagent": "ops-steward"
+      "subagents": [
+        "ops-steward",
+        "researcher",
+        "doc-writer"
+      ]
     },
     {
       "id": "docs-report",
       "title": "文档报告团队",
-      "description": "项目文档、交接手册与调研/验收报告：文档报告小组长统筹，配套「文档编写」子智能体。",
+      "description": "项目文档、交接手册与调研/验收报告：文档报告小组长统筹，配套「文档编写」「调研与取证」子智能体，先取证再成文。",
       "lead": "docs-lead",
-      "subagent": "doc-writer"
+      "subagents": [
+        "doc-writer",
+        "researcher"
+      ]
     }
   ]
 });
@@ -205,7 +225,7 @@ window.__ModuleLoader__.load({
       roleSectionTitle: 'Task preset roles',
       roleSectionHint: 'A standalone lead (owns a task chain) or a standalone subagent (spawned by a lead). Each role can declare a different reasoning effort.',
       teamSectionTitle: 'Task preset teams',
-      teamSectionHint: 'Paired templates: one standalone lead + one matching subagent. Teams are adjustable starting points, not fixed headcount.',
+      teamSectionHint: 'Paired templates: one standalone lead + one or more matching subagents (at least one, pick as many as the task needs). Teams are adjustable starting points, not fixed headcount.',
       addRole: 'Add role',
       addRoleHint: 'Append an empty role and expand it.',
       addTeam: 'Add team',
@@ -220,7 +240,7 @@ window.__ModuleLoader__.load({
       emptyRolesTitle: 'No roles yet',
       emptyRoles: 'With no roles the catalogue is empty and the commander composes task briefs from scratch.',
       emptyTeamsTitle: 'No teams yet',
-      emptyTeams: 'You can use role presets alone, or add a paired "lead + subagent" team.',
+      emptyTeams: 'You can use role presets alone, or add a paired "lead + subagents" team.',
       save: 'Save',
       saving: 'Saving…',
       savingFailed: 'The deployment rejected these task presets; your edits were kept.',
@@ -237,7 +257,7 @@ window.__ModuleLoader__.load({
       fieldReasoningEffort: 'Reasoning effort (optional)',
       fieldMaxTokens: 'Max output tokens (optional)',
       fieldLead: 'Paired lead role',
-      fieldSubagent: 'Paired subagent role',
+      fieldSubagents: 'Paired subagent roles (multi-select)',
       kindLead: 'Standalone lead',
       kindSubagent: 'Standalone subagent',
       hintId: 'Lowercase letters, digits, "-" and "_", starting with a letter, max 48.',
@@ -250,7 +270,7 @@ window.__ModuleLoader__.load({
       hintReasoningEffort: 'Blank inherits the current level. To apply a template effort, pass provider + model + reasoning_effort together on `subagent`.',
       hintMaxTokens: 'Blank uses the model default.',
       hintLead: 'Must reference a role whose kind is "Standalone lead".',
-      hintSubagent: 'Must reference a role whose kind is "Standalone subagent".',
+      hintSubagents: 'Pick one or more roles whose kind is "Standalone subagent".',
       chooseRole: '— choose a role —',
       invalidId: '{section} row {row}: the id must match ^[a-z][a-z0-9_-]{0,47}$',
       duplicateId: '{section} row {row}: the id "{id}" is used twice',
@@ -259,7 +279,7 @@ window.__ModuleLoader__.load({
       partialRoute: '{section} row {row}: fill both provider and model, or leave both blank to inherit the current route',
       invalidMaxTokens: '{section} row {row}: max output tokens must be a positive integer',
       invalidTeamLead: '{section} row {row}: pick a standalone-lead role',
-      invalidTeamSubagent: '{section} row {row}: pick a standalone-subagent role',
+      invalidTeamSubagent: '{section} row {row}: pick at least one standalone-subagent role (no duplicates)',
       sectionRole: 'Role',
       sectionTeam: 'Team',
       rowLabelRole: 'Role {row}',
@@ -273,7 +293,7 @@ window.__ModuleLoader__.load({
       summaryOwnRouteHint: 'Template names an explicit route for the child.',
       effortInherited: 'inherits current effort',
       summaryNoDescription: '(no responsibility yet)',
-      teamMembership: '{lead} + {subagent}',
+      teamMembership: '{lead} + {subagents}',
       invalidTeamRefs: 'team references a missing role',
     };
 
@@ -293,7 +313,7 @@ window.__ModuleLoader__.load({
       roleSectionTitle: '任务预设角色',
       roleSectionHint: '单独的小组长（统筹并按需扇出）或单独的子智能体（由小组长派 L2）；每个角色可以设不同的推理等级。',
       teamSectionTitle: '任务预设团队',
-      teamSectionHint: '配套模板团队：一位单独小组长 + 一位配套子智能体。团队是可调整的组合，不是固定编制。',
+      teamSectionHint: '配套模板团队：一位单独小组长 + 一个或多个配套子智能体（至少选一个，可按任务需要多选）。团队是可调整的组合，不是固定编制。',
       addRole: '添加角色',
       addRoleHint: '追加一个空白角色并展开。',
       addTeam: '添加团队',
@@ -308,7 +328,7 @@ window.__ModuleLoader__.load({
       emptyRolesTitle: '还没有角色',
       emptyRoles: '没有角色时模板目录为空，指挥官会按目标自行编写任务书。',
       emptyTeamsTitle: '还没有团队',
-      emptyTeams: '可以只使用角色模板，或添加「小组长 + 子智能体」的配套团队。',
+      emptyTeams: '可以只使用角色模板，或添加「小组长 + 多个子智能体」的配套团队。',
       save: '保存',
       saving: '保存中…',
       savingFailed: '本部署未接受这份任务预设，已保留你的改动。',
@@ -325,7 +345,7 @@ window.__ModuleLoader__.load({
       fieldReasoningEffort: '推理等级（可选）',
       fieldMaxTokens: '最大输出 Token（可选）',
       fieldLead: '配套小组长角色',
-      fieldSubagent: '配套子智能体角色',
+      fieldSubagents: '配套子智能体角色（可多选）',
       kindLead: '单独的小组长',
       kindSubagent: '单独的子智能体',
       hintId: '小写字母、数字、"-"、"_"，字母开头，最长 48 字符。',
@@ -338,7 +358,7 @@ window.__ModuleLoader__.load({
       hintReasoningEffort: '留空继承当前等级。要让模板等级真正生效，调用 `subagent` 时同时传 provider + model + reasoning_effort。',
       hintMaxTokens: '留空用模型默认。',
       hintLead: '必须引用「单独的小组长」类型的角色。',
-      hintSubagent: '必须引用「单独的子智能体」类型的角色。',
+      hintSubagents: '至少选择一个「单独的子智能体」角色，可多选。',
       chooseRole: '— 选择角色 —',
       invalidId: '{section}第 {row} 行：id 必须匹配 ^[a-z][a-z0-9_-]{0,47}$',
       duplicateId: '{section}第 {row} 行：id "{id}" 重复了',
@@ -347,7 +367,7 @@ window.__ModuleLoader__.load({
       partialRoute: '{section}第 {row} 行：提供方与模型要么都填，要么都空（都空 = 继承当前模型）',
       invalidMaxTokens: '{section}第 {row} 行：最大输出 Token 必须是正整数',
       invalidTeamLead: '{section}第 {row} 行：上级小组长必须选择一个「单独的小组长」角色',
-      invalidTeamSubagent: '{section}第 {row} 行：子智能体必须选择一个「单独的子智能体」角色',
+      invalidTeamSubagent: '{section}第 {row} 行：子智能体至少要选择一个「单独的子智能体」角色（不能重复）',
       sectionRole: '角色',
       sectionTeam: '团队',
       rowLabelRole: '角色 {row}',
@@ -361,7 +381,7 @@ window.__ModuleLoader__.load({
       summaryOwnRouteHint: '模板为子代理指定了独立路由。',
       effortInherited: '继承当前等级',
       summaryNoDescription: '（还没写职责）',
-      teamMembership: '{lead} + {subagent}',
+      teamMembership: '{lead} + {subagents}',
       invalidTeamRefs: '团队引用的角色不存在',
     };
     // #endregion
@@ -428,12 +448,15 @@ window.__ModuleLoader__.load({
 
     function toTeamDraft(team) {
       const src = team !== null && typeof team === 'object' ? team : {};
+      const subagents = Array.isArray(src.subagents)
+        ? src.subagents.map((id) => String(id))
+        : (src.subagent !== undefined && src.subagent !== null && String(src.subagent) !== '' ? [String(src.subagent)] : []);
       return {
         renderKey: 't' + nextRenderKey(),
         id: src.id !== undefined ? String(src.id) : '',
         title: src.title !== undefined ? String(src.title) : '',
         lead: src.lead !== undefined ? String(src.lead) : '',
-        subagent: src.subagent !== undefined ? String(src.subagent) : '',
+        subagents,
         description: src.description !== undefined ? String(src.description) : '',
       };
     }
@@ -443,7 +466,7 @@ window.__ModuleLoader__.load({
     }
 
     function createEmptyTeam() {
-      return toTeamDraft({ id: '', title: '', lead: '', subagent: '', description: '' });
+      return toTeamDraft({ id: '', title: '', lead: '', subagents: [], description: '' });
     }
 
     function defaultPresetsDraft() {
@@ -482,7 +505,7 @@ window.__ModuleLoader__.load({
           const entry = {
             id: row.id.trim(),
             lead: row.lead,
-            subagent: row.subagent,
+            subagents: row.subagents.map((id) => String(id).trim()),
             description: row.description.trim(),
           };
           if (row.title.trim() !== '') entry.title = row.title.trim();
@@ -523,8 +546,19 @@ window.__ModuleLoader__.load({
         if (row.description.trim() === '') return format(t('missingDescription'), { section, row: rowNumber });
         const lead = draft.roles.find((role) => role.id.trim() === row.lead && role.kind === 'lead');
         if (lead === undefined) return format(t('invalidTeamLead'), { section, row: rowNumber });
-        const subagent = draft.roles.find((role) => role.id.trim() === row.subagent && role.kind === 'subagent');
-        if (subagent === undefined) return format(t('invalidTeamSubagent'), { section, row: rowNumber });
+        if (!Array.isArray(row.subagents) || row.subagents.length === 0) {
+          return format(t('invalidTeamSubagent'), { section, row: rowNumber });
+        }
+        const seenSubagents = new Set();
+        for (const rawSubagent of row.subagents) {
+          const subagentId = String(rawSubagent).trim();
+          if (seenSubagents.has(subagentId)) {
+            return format(t('invalidTeamSubagent'), { section, row: rowNumber });
+          }
+          seenSubagents.add(subagentId);
+          const subagent = draft.roles.find((role) => role.id.trim() === subagentId && role.kind === 'subagent');
+          if (subagent === undefined) return format(t('invalidTeamSubagent'), { section, row: rowNumber });
+        }
       }
       return undefined;
     }
@@ -855,6 +889,8 @@ window.__ModuleLoader__.load({
       wide: { gridColumn: '1 / -1' },
       label: { fontSize: '11px', fontWeight: 600, opacity: 0.8 },
       input: { width: '100%', boxSizing: 'border-box', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--border-color, #d8dce3)', background: 'transparent', color: 'inherit', fontSize: '12px', fontFamily: 'inherit' },
+      checkList: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', padding: '4px 0' },
+      checkItem: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' },
       hint: { margin: 0, fontSize: '10.5px', opacity: 0.55, lineHeight: 1.5 },
       count: { margin: 0, fontSize: '11.5px', opacity: 0.65, display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' },
       emptyBlock: { display: 'grid', gap: '6px', justifyItems: 'center', padding: '20px 16px', border: '1px dashed var(--border-color, #d8dce3)', borderRadius: '10px', textAlign: 'center' },
@@ -875,6 +911,29 @@ window.__ModuleLoader__.load({
           id, style: styles.input, value: props.value, disabled: props.disabled, onChange,
           children: spec.options.map((option) => h.jsx('option', { value: option.value, children: option.label }, option.value)),
         });
+      } else if (spec.kind === 'checks') {
+        const selected = Array.isArray(props.value) ? props.value : [];
+        control = h.jsx('div', {
+          id, style: styles.checkList, role: 'group', 'aria-labelledby': id + '-label',
+          children: spec.options.map((option) => {
+            const checked = selected.includes(option.value);
+            return h.jsx('label', {
+              style: styles.checkItem,
+              children: [
+                h.jsx('input', {
+                  type: 'checkbox', value: option.value, checked, disabled: props.disabled,
+                  onChange: (event) => {
+                    const next = event.target.checked
+                      ? selected.concat([option.value])
+                      : selected.filter((value) => value !== option.value);
+                    props.onChange(next);
+                  },
+                }),
+                h.jsx('span', { children: option.label }),
+              ],
+            }, option.value);
+          }),
+        });
       } else if (spec.kind === 'multiline') {
         control = h.jsx('textarea', {
           id, style: styles.input, rows: spec.rows || 3, value: props.value, disabled: props.disabled, onChange,
@@ -889,7 +948,9 @@ window.__ModuleLoader__.load({
       return h.jsxs('div', {
         style: spec.wide === true ? Object.assign({}, styles.field, styles.wide) : styles.field,
         children: [
-          h.jsx('label', { style: styles.label, htmlFor: id, children: props.label }),
+          spec.kind === 'checks'
+            ? h.jsx('span', { id: id + '-label', style: styles.label, children: props.label })
+            : h.jsx('label', { style: styles.label, htmlFor: id, children: props.label }),
           control,
           props.hint ? h.jsx('p', { style: styles.hint, children: props.hint }) : null,
         ],
@@ -912,7 +973,7 @@ window.__ModuleLoader__.load({
       { field: 'id', labelKey: 'fieldId', hintKey: 'hintId', required: true, maxLength: 48 },
       { field: 'title', labelKey: 'fieldTitle', hintKey: 'hintTitle' },
       { field: 'lead', labelKey: 'fieldLead', hintKey: 'hintLead', kind: 'select', optionsKey: 'leadOptions' },
-      { field: 'subagent', labelKey: 'fieldSubagent', hintKey: 'hintSubagent', kind: 'select', optionsKey: 'subagentOptions' },
+      { field: 'subagents', labelKey: 'fieldSubagents', hintKey: 'hintSubagents', kind: 'checks', optionsKey: 'subagentOptions', wide: true },
       { field: 'description', labelKey: 'fieldDescription', hintKey: 'hintDescription', kind: 'multiline', rows: 2, wide: true },
     ];
 
@@ -925,12 +986,12 @@ window.__ModuleLoader__.load({
      * 解析；缺 options 直接抛带字段名的错误（而不是渲染空下拉或难以定位的 TypeError）。
      */
     function resolveFieldSpec(spec, optionSets) {
-      if (spec === null || typeof spec !== 'object' || spec.kind !== 'select') return spec;
+      if (spec === null || typeof spec !== 'object' || (spec.kind !== 'select' && spec.kind !== 'checks')) return spec;
       const options = spec.optionsKey !== undefined && optionSets !== null && typeof optionSets === 'object'
         ? optionSets[spec.optionsKey]
         : undefined;
       if (!Array.isArray(options)) {
-        throw new Error('commander-mode: select field "' + String(spec.field) + '" has no options for ' + String(spec.optionsKey));
+        throw new Error('commander-mode: choice field "' + String(spec.field) + '" has no options for ' + String(spec.optionsKey));
       }
       return Object.assign({}, spec, { options });
     }
@@ -953,9 +1014,10 @@ window.__ModuleLoader__.load({
       const leadOptions = [{ value: '', label: t('chooseRole') }].concat(
         state.roles.filter((role) => role.kind === 'lead').map((role) => ({ value: role.id.trim(), label: (role.title.trim() || role.id.trim() || '?') + (role.id.trim() ? ' (' + role.id.trim() + ')' : '') })),
       );
-      const subagentOptions = [{ value: '', label: t('chooseRole') }].concat(
-        state.roles.filter((role) => role.kind === 'subagent').map((role) => ({ value: role.id.trim(), label: (role.title.trim() || role.id.trim() || '?') + (role.id.trim() ? ' (' + role.id.trim() + ')' : '') })),
-      );
+      const subagentOptions = state.roles.filter((role) => role.kind === 'subagent').map((role) => ({
+        value: role.id.trim(),
+        label: (role.title.trim() || role.id.trim() || '?') + (role.id.trim() ? ' (' + role.id.trim() + ')' : ''),
+      }));
       const optionSets = { kindOptions, leadOptions, subagentOptions };
       const roleFieldSpecs = resolveFields(ROLE_FIELDS, optionSets);
       const teamFieldSpecs = resolveFields(TEAM_FIELDS, optionSets);
@@ -1023,10 +1085,16 @@ window.__ModuleLoader__.load({
         const expanded = state.expandedTeams instanceof Set && state.expandedTeams.has(row.renderKey);
         const title = row.title.trim() !== '' ? row.title.trim() : (row.id.trim() !== '' ? row.id.trim() : format(t('rowLabelTeam'), { row: index + 1 }));
         const leadTitle = state.roles.find((role) => role.kind === 'lead' && role.id.trim() === row.lead);
-        const subTitle = state.roles.find((role) => role.kind === 'subagent' && role.id.trim() === row.subagent);
-        const membership = leadTitle === undefined || subTitle === undefined
+        const subagentIds = Array.isArray(row.subagents) ? row.subagents : [];
+        const subTitles = subagentIds
+          .map((id) => state.roles.find((role) => role.kind === 'subagent' && role.id.trim() === id))
+          .filter((role) => role !== undefined);
+        const membership = leadTitle === undefined || subagentIds.length === 0 || subTitles.length !== subagentIds.length
           ? t('invalidTeamRefs')
-          : format(t('teamMembership'), { lead: leadTitle.title.trim() || leadTitle.id.trim(), subagent: subTitle.title.trim() || subTitle.id.trim() });
+          : format(t('teamMembership'), {
+            lead: leadTitle.title.trim() || leadTitle.id.trim(),
+            subagents: subTitles.map((role) => role.title.trim() || role.id.trim()).join(' + '),
+          });
         const summary = row.description.trim() !== '' ? row.description.trim() : t('summaryNoDescription');
         const fields = teamFieldSpecs.map((spec) => {
           return h.jsx(Field, {
