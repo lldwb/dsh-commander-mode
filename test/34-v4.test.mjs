@@ -79,7 +79,7 @@ function treeOf(id, tasks, extra = {}) {
 
 test('4.0.0 allow-list：只保留安排/沟通类工具，执行与源码侦察全部拒绝', () => {
   for (const tool of COMMANDER_ALLOWED_TOOLS) assert.equal(isCommanderToolAllowed(tool), true);
-  for (const tool of ['read', 'grep', 'glob', 'read_image', 'write', 'edit', 'pwsh', 'bash', 'cua_run_code', 'commander_workflow', 'workflow', 'document_convert', 'git_commit', 'commander_task_report', 'todo_write']) {
+  for (const tool of ['read', 'grep', 'glob', 'read_image', 'write', 'edit', 'pwsh', 'bash', 'cua_run_code', 'cua', 'commander_workflow', 'workflow', 'document_convert', 'git_commit', 'commander_task_report', 'todo_write']) {
     assert.equal(isCommanderToolAllowed(tool), false, `${tool} 不应在指挥官 allow-list 中`);
     assert.equal(commanderAllowDenial(tool).kind, 'deny');
     assert.ok(commanderAllowDenial(tool).reason.includes(tool));
@@ -393,7 +393,7 @@ test('4.0.0 精简协议：常驻 ≤6000 字符，无旧协议残留；字段�
   }
   assert.ok(section.includes('commander_task_report'));
   assert.equal(COMMANDER_ALLOWED_TOOLS.includes('commander_task_report'), false, 'verifier 报告工具不对指挥官开放');
-  for (const tool of ['read', 'grep', 'glob', 'cua_run_code']) assert.equal(COMMANDER_ALLOWED_TOOLS.includes(tool), false);
+  for (const tool of ['read', 'grep', 'glob', 'cua_run_code', 'cua']) assert.equal(COMMANDER_ALLOWED_TOOLS.includes(tool), false);
   const fields = section.match(/官方字段（([^）]+)）/u);
   assert.ok(fields);
   assert.deepEqual(fields[1].split('/'), ['subject', 'description', 'blocked_by', 'write_scopes']);

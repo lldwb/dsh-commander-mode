@@ -3,10 +3,11 @@
  *
  * ## 为什么需要单独一行
  *
- * 专家的 preset（`commander-specialist-*`）是**独立组合**，不挂「指挥者模式」的模式行，
+ * 历史专家 preset（`commander-specialist-*`，5.0 起已移除）是**独立组合**，不挂「指挥者模式」的模式行，
  * 所以 `agent.js` 里的工具表屏蔽与 prompt 过滤都看不到它们。而它们同样会继承整套能力行
  * （读写/命令/Office/git/annex/情境工具包 + 大量与执行无关的工具），system prompt 里也有
- * 这些工具自己的 guidance。1.94.0 起，把「执行者保留清单」做成一个轻量行挂进专家 preset：
+ * 这些工具自己的 guidance。1.94.0 起，把「执行者保留清单」做成一个轻量行挂进专家 preset；
+ * 当前主模式不挂载本行，本文件保留导出供历史配置与测试使用：
  *
  * - **工具**：保留执行所需（见 `attention-surface.js` 的 `EXECUTOR_KEEP_TOOLS` 与前缀），
  *   只摘纯指挥向的（session/schedule/goal/ralph/preset_audit/orphan/wait_agent/
@@ -22,7 +23,13 @@
  * @module dsh-commander-mode/executor
  */
 
-import { applyAttentionRestriction, computeHiddenTools, installPromptSurface } from './lib/attention-surface.js';
+import {
+  applyAttentionRestriction,
+  computeHiddenTools,
+  EXECUTOR_KEEP_PREFIXES,
+  EXECUTOR_KEEP_TOOLS,
+  installPromptSurface,
+} from './lib/attention-surface.js';
 import { installHousekeeping } from './lib/housekeeping.js';
 import { resolveConfig } from './lib/config.js';
 import { isDelegatedAgent } from './lib/guard.js';
@@ -115,5 +122,5 @@ export function apply(ctx) {
  * @returns {string[]} 隐藏清单。
  */
 export function hiddenForExecutor(names) {
-  return computeHiddenTools(names, { keepPrefixes: ['subagent_'] });
+  return computeHiddenTools(names, { keep: EXECUTOR_KEEP_TOOLS, keepPrefixes: EXECUTOR_KEEP_PREFIXES });
 }

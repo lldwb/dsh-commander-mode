@@ -590,7 +590,7 @@ test('放行时必须走 next()，不能自己返回 allow', async () => {
 
 test('teammate 写文件必须放行（否则子代理干不了活）', async () => {
   const listener = preExecute(boot().record);
-  for (const name of ['write', 'edit', 'pwsh', 'bash']) {
+  for (const name of ['write', 'edit', 'pwsh', 'bash', 'cua_run_code', 'cua']) {
     const { next, calls } = spyNext();
     const decision = await listener({ name, agent: TEAMMATE }, next);
     assert.equal(decision.kind, 'allow');
@@ -600,7 +600,7 @@ test('teammate 写文件必须放行（否则子代理干不了活）', async ()
 
 test('4.0.0：blockedTools 清空也不能放开执行边界（allow-list 是硬门禁）', async () => {
   const off = preExecute(boot({ settings: makeSettings({ options: { blockedTools: [] } }) }).record);
-  for (const name of ['write', 'pwsh', 'read', 'grep', 'glob', 'cua_run_code']) {
+  for (const name of ['write', 'pwsh', 'read', 'grep', 'glob', 'cua_run_code', 'cua']) {
     const decision = await off({ name, agent: LEAD }, () => Promise.resolve({ kind: 'allow' }));
     assert.equal(decision?.kind, 'deny', `${name} 必须被 allow-list 拒绝`);
     assert.ok(decision.reason.includes('允许的工具') || decision.reason.includes('只负责安排任务'), decision.reason);

@@ -23,12 +23,13 @@
 # 里注入。所以下面的 preset 行只有 `id / name / description / order`。这样能力行只有
 # 一份，不会因为"改了一边没改另一边"而静默漂移（此前这里有两份 ~84 行的逐字副本，
 # 靠测试比对防漂移）。清单镜像了 `@deepseek-ai/dsh-preset-standard`，好让本模式
-# 的表现等于「标准模式 + 本插件 + 指挥者门禁」。已核对到 **DSH 0.3.0-rc.1**（对照
-# `packages/bundle/web-app/presets/standard.patch.yml`）：随附 `standard` 顶层声明 25 行，
-# 本包声明其中 20 行，除 `delegation` 组外每一行都逐字节相同 —— 差异是 `delegation`
-# 组的内部构成（见 `lib/capabilities.js`）。0.3.0 起 standard 新增 `tool-cordis`、
-# `tool-office` 改名为 `tool-document`（工具名 `document_*`）；两者都已补进能力块。
-# 排除的是 `persona` / `planning` / `tool-plugin-manager` / `tool-plugin-market`（见下）。
+# 的表现等于「标准模式 + 本插件 + 指挥者门禁」。已核对到 **DSH 0.3.0-rc.3**（对照
+# `packages/bundle/web-app/presets/standard.patch.yml`；rc.2→rc.3 该文件无改动）：
+# 随附 `standard` 顶层声明 24 行，本包声明 19 行。故意省略 `persona` / `planning` /
+# `tool-todo` / `tool-plugin-manager` / `tool-plugin-market`（前四项见下，`tool-todo`
+# 的移除理由见 `lib/capabilities.js`）；有意的配置差异是 `tool-fs` 的 `applyPatch: false`、
+# `tool-result-pruner` 的 12288 字符阈值、以及 `delegation` 组启用 `interrupt_agent` 并设
+# `maxDepth: 2`，其余行逐字段镜像 standard。
 #
 # 故意**不**从 preset-standard 镜像的东西：
 #

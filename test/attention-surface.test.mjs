@@ -5,8 +5,11 @@
  * 1. 保留清单覆盖「判断 / 调度 / 只读侦察」，不覆盖执行类工具；
  * 2. `computeHiddenTools` / `computeDenyTools` 的合并语义（保留清单、追加保留、强制隐藏）；
  * 3. `transformCommanderPresentation` 只收敛指挥者根会话：devkit 约定换成备忘、office 命名空间
- *    与「被隐藏工具的 guidance」被丢弃、上下文里的 office 提醒也丢弃；
- * 4. `installPromptSurface` 对子级（小组长 / 子智能体）原样放行 —— 它们的提示词必须完整。
+ *    与 CUA（`computer-use:*`）命名空间、以及「被隐藏工具的 guidance」被丢弃、上下文里的
+ *    office / computer-use 提醒也丢弃；
+ * 4. `installPromptSurface` 对子级（小组长 / 子智能体）保留 Office 与 CUA 指引 —— 它们的
+ *    提示词必须完整；
+ * 5. `cua_run_code` / `cua` 只保留给执行者，指挥者仍由 allow-list 拒绝（见 34-v4 与 plugin）。
  */
 
 import assert from 'node:assert/strict';
@@ -30,6 +33,7 @@ import {
   unknownRestrictionNames,
   visibleToolNames,
 } from '../lib/attention-surface.js';
+import { hiddenForExecutor } from '../executor.js';
 
 test('1.93.1：未知工具名不再让整次 restrict 失败（剔除后继续，其余照常屏蔽）', () => {
   const calls = [];
@@ -93,9 +97,10 @@ test('4.0.0：保留清单 = 指挥官 allow-list（只安排/沟通），不含
     'document_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
     'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
     'terminal_open', 'ssh_exec', 'git_commit', 'annex_add',
-    // 0.3.0-rc.1：本机桌面由运行时 cua 提供；`cua_run_code` 能操作鼠标/键盘，属执行类，
-    // 指挥者只调度不亲自操作（原来这里断言的是 `desktop_*`，已随 desktop-control 0.8.0 移除）。
+    // 本机桌面由运行时 cua 提供；`cua_run_code`（以及原始 `cua`）能操作鼠标/键盘，属执行类，
+    // 指挥者只调度不亲自操作（root 仍由 pre-execute allow-list 硬拒）。
     'cua_run_code',
+    'cua',
     'devkit_sandbox_run', 'devkit_ui_open',
     // 2.1.0：`tool-todo` 已从能力行移除，计划只写时间线——`todo_write` 连注册都没有，
     // 保留清单里也不该再出现它（出现 = 有人以为它还在）。
@@ -160,10 +165,12 @@ test('1.93.0：transformCommanderPresentation 收敛 section 与 context，且�
       { name: 'tool:write', text: '写文件指引' },
       { name: 'tool:read', text: '读文件指引' },
       { name: 'commander:mode', text: '指挥者协议' },
+      { name: 'computer-use:dsh-cua', text: 'CUA 操作指引' },
     ],
     contexts: [
       { name: 'office:reminder', text: 'Office 提醒' },
       { name: 'commander:tasks', text: '任务登记册' },
+      { name: 'computer-use:reminder', text: 'CUA 提醒' },
     ],
     variables: {},
   };
@@ -175,6 +182,14 @@ test('1.93.0：transformCommanderPresentation 收敛 section 与 context，且�
   assert.deepEqual(out.contexts.map((context) => context.name), ['commander:tasks']);
   assert.ok(!COMMANDER_CONVENTIONS_MEMO.includes('{{'), '备忘里不能出现 prompt 变量语法');
   assert.equal(out.variables, assembly.variables);
+  assert.ok(!out.sections.some((section) => section.name.startsWith('computer-use:')), 'root 默认丢弃 CUA 指引');
+  const delegated = transformCommanderPresentation(assembly, {
+    hidden: new Set(['write', 'docx_build']),
+    dropOffice: false,
+    dropCua: false,
+  });
+  assert.ok(delegated.sections.some((section) => section.name === 'computer-use:dsh-cua'), 'delegated 保留 CUA 指引');
+  assert.ok(delegated.contexts.some((context) => context.name === 'computer-use:reminder'), 'delegated 保留 CUA context');
 });
 
 test('1.93.0 / 1.94.0：normalizeAttentionOptions 默认开、可关、数组只收非空字符串', () => {
@@ -220,8 +235,12 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
       { name: 'tool:bash', text: '跑命令指引' },
       { name: 'tool:read', text: '读文件指引' },
       { name: 'tool:session_lookup', text: '会话查询指引' },
+      { name: 'computer-use:dsh-cua', text: 'CUA 操作指引' },
     ],
-    contexts: [{ name: 'office:reminder', text: 'Office 提醒' }],
+    contexts: [
+      { name: 'office:reminder', text: 'Office 提醒' },
+      { name: 'computer-use:reminder', text: 'CUA 提醒' },
+    ],
     variables: {},
   };
   const next = async () => assembly;
@@ -229,16 +248,16 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
   const rootOut = await listener(assembly, { agent: root }, next);
   assert.deepEqual(rootOut.sections.map((section) => section.name), [DEVKIT_SECTION_NAME]);
   assert.equal(rootOut.sections[0].text, COMMANDER_CONVENTIONS_MEMO);
-  assert.deepEqual(rootOut.contexts, [], '根会话丢弃 office context');
+  assert.deepEqual(rootOut.contexts, [], '根会话丢弃 office 与 CUA context');
 
   const leadOut = await listener(assembly, { agent: lead }, next);
   assert.deepEqual(
     leadOut.sections.map((section) => section.name),
-    [DEVKIT_SECTION_NAME, 'office:docx', 'tool:bash', 'tool:read'],
-    '执行者：约定换备忘、Office 规范保留、执行工具 guidance 保留、被隐藏的 session guidance 丢弃',
+    [DEVKIT_SECTION_NAME, 'office:docx', 'tool:bash', 'tool:read', 'computer-use:dsh-cua'],
+    '执行者：约定换备忘、Office 规范与 CUA 指引保留、执行工具 guidance 保留、被隐藏的 session guidance 丢弃',
   );
   assert.equal(leadOut.sections[0].text, COMMANDER_CONVENTIONS_MEMO);
-  assert.deepEqual(leadOut.contexts.map((context) => context.name), ['office:reminder']);
+  assert.deepEqual(leadOut.contexts.map((context) => context.name), ['office:reminder', 'computer-use:reminder']);
 
   const noAgent = await listener(assembly, {}, next);
   assert.equal(noAgent, assembly);
@@ -248,7 +267,7 @@ test('1.93.0：installPromptSurface 只过滤指挥者根会话，子级原样�
 test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工具（前缀保留动态名）', () => {
   const keep = new Set(EXECUTOR_KEEP_TOOLS);
   for (const tool of [
-    'read', 'write', 'edit', 'pwsh', 'bash', 'document_convert', 'team_task_create', 'subagent', 'present',
+    'read', 'write', 'edit', 'pwsh', 'bash', 'cua_run_code', 'cua', 'document_convert', 'team_task_create', 'subagent', 'present',
     // 3.0.0：执行者用官方团队任务板写进度（claim/complete 归它）。
     'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   ]) {
@@ -261,7 +280,14 @@ test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工�
   for (const tool of ['commander_ticket_create', 'commander_ticket_update', 'commander_tickets', 'commander_ticket_report']) {
     assert.ok(!keep.has(tool), `${tool} 是指挥者专属，不应保留给执行者`);
   }
-  const names = ['read', 'write', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal', 'team_task_update', 'commander_ticket_update'];
+  const names = ['read', 'write', 'cua_run_code', 'cua', 'subagent_architect', 'ssh_exec', 'docx_build', 'session_lookup', 'schedule_create', 'create_goal', 'team_task_update', 'commander_ticket_update'];
   const hidden = computeHiddenTools(names, { keep: EXECUTOR_KEEP_TOOLS, keepPrefixes: EXECUTOR_KEEP_PREFIXES });
   assert.deepEqual(hidden, ['commander_ticket_update', 'create_goal', 'schedule_create', 'session_lookup']);
+});
+
+test('rc.3：hiddenForExecutor 按执行者保留清单计算（含 cua_run_code / cua）', () => {
+  const names = ['read', 'write', 'edit', 'pwsh', 'bash', 'cua_run_code', 'cua', 'subagent_architect', 'ssh_exec', 'docx_build', 'team_task_update'];
+  assert.deepEqual(hiddenForExecutor(names), [], '执行者常用工具与 CUA 不得被 hiddenForExecutor 当成隐藏工具');
+  const mixed = [...names, 'session_lookup', 'schedule_create', 'ask_user_question', 'wait_agent'];
+  assert.deepEqual(hiddenForExecutor(mixed), ['ask_user_question', 'schedule_create', 'session_lookup', 'wait_agent']);
 });

@@ -45,7 +45,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | 派发与沟通 | `subagent` / `subagent_fork` / `send_message` / `list_agents` / `interrupt_agent` / `list_subagent_models` / `ask_user_question` / `skill` |
 | 本插件 | `commander_task_report`（L1 / verifier 结构化报告） |
 
-指挥官的可用工具由 `lib/commander-allowlist.js` 的 allow-list 固定：源码侦察（`read` / `grep` / `glob`）、写文件、shell、`cua_run_code`、文档/SSH/浏览器/终端执行工具、工作区级 workflow 工具都不在清单里，`tools/pre-execute` 每次调用都会拒绝（即使 skill 动态加载出新工具，或把 `blockedTools` 清空也无法放开）。`blockedTools` 只是额外加严的配置，基础清单唯一来源是 `lib/guard.js`。
+指挥官的可用工具由 `lib/commander-allowlist.js` 的 allow-list 固定：源码侦察（`read` / `grep` / `glob`）、写文件、shell、`cua` / `cua_run_code`、文档/SSH/浏览器/终端执行工具、工作区级 workflow 工具都不在清单里，`tools/pre-execute` 每次调用都会拒绝（即使 skill 动态加载出新工具，或把 `blockedTools` 清空也无法放开）。`blockedTools` 只是额外加严的配置（默认执行类清单在 `lib/guard.js`），allow-list 的唯一来源是 `lib/commander-allowlist.js`。
 
 ## 生命周期与确定性门禁
 
@@ -130,7 +130,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | `closedTreeRetentionMs` | `86400000` | 已关闭树保留期（24 小时），之后自动归档并移除 |
 | `autoRemoveClosedTrees` | `true` | 已关闭树到期自动物理删除（通过官方 timeline 服务 append remove） |
 
-`blockedTools` 仍可作为额外加严项配置，但**不能**清空 allow-list；基础清单唯一定义在 `lib/guard.js`。
+`blockedTools` 仍可作为额外加严项配置，但**不能**清空 allow-list；allow-list 唯一定义在 `lib/commander-allowlist.js`，默认执行类拦截清单在 `lib/guard.js`。
 
 ## 已知限制与边界
 
@@ -140,6 +140,8 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - 子代理仍是独立的内部会话（供小组长/子智能体执行与回传）；只有一个用户入口根会话。
 - 官方团队任务板的 `delete` 是 tombstone（记录保留在会话日志里）；归档摘要在插件状态目录的 JSONL 中，不跨机器同步。
 - Host 半代码变更后必须重启 DSH 才生效（会中断正在运行的子代理）；不是任务运行期的要求。
+- **电脑操作（CUA）与指挥者工具表**：运行时启用 `ui-cua`（当前 DSH 默认启用）时，会为每个非 `ptc` 预设的 Agent 直接注册 `cua_run_code`（若提供方 `agentPreset` 改指向本预设或设为 `false`，则是原始 `cua`）。该注册在 Agent 自身作用域层，`tools.restrict()` 只约束继承工具，无法把它从指挥者工具表 schema 中摘除；因此指挥者的请求里可能仍列出 `cua_run_code`，但调用一律被 pre-execute allow-list 拒绝。指挥者根会话的 `computer-use:*` 系统提示段会被过滤（不收到 CUA 操作指引）；小组长 / 子智能体保留该指引与 `cua_run_code` 并负责实际桌面操作。
+- **委派子代理不能发起 CUA 授权**：应用访问授权与系统输入授权只接受非委派根 Agent 发起；小组长 / 子智能体调用需要新授权的应用会得到 `APP_APPROVAL_UNAVAILABLE`（系统输入为 `SYSTEM_INPUT_UNAVAILABLE`）。在指挥者模式下，新应用需先在非委派会话（如标准模式）中授权并选中「Always allow」持久授权，或由用户在 profile 关闭 `ui-cua.enabled`；**不要**把 `cua` / `cua_run_code` 加入指挥官 allow-list 作为绕过。CUA 的 30 秒审批超时与首次使用提示只对能触发卡片的非委派根 Agent 生效。
 
 ## 安装
 
@@ -176,5 +178,6 @@ node bin/commander-event.mjs       # 外部事件 CLI
 ## 兼容性与依赖
 
 - 需要 Node.js ≥ 20，依赖 `@deepseek-ai/schemastery`。
+- 适用 DSH 0.3.0-rc.3（同一份代码也运行在 0.3.0-rc.2 的既有 API 上；没有旧版兼容分支）。
 - 使用当前 DSH 运行时的 `timeline` 服务（`stateOf` / `append` 等）与 `agentTeams` 服务接口；不 import 随附 `@deepseek-ai/*` 内部模块。
 - 本项目默认遵循 DSH 官方插件风格；`lib/hygiene.js` 对官方 timeline 记录的直接服务调用仅限官方 `append('plugin:timeline/tree' | 'plugin:timeline/remove')`，不直接写会话原始日志。

@@ -1,3 +1,19 @@
+## 5.0.4 — 2026-12-17
+
+**补丁**：适配 DSH 0.3.0-rc.3 默认开启 CUA（`ui-cua`）后的指挥者工具面 / 提示词面与授权限制。
+
+- **root 过滤 CUA 指引**：`lib/attention-surface.js` 的 `transformCommanderPresentation` 新增 `dropCua`（默认 `true`）与 `COMMANDER_DENIED_PROMPT_PREFIXES = ['computer-use:']`，按前缀摘掉 root 的 `computer-use:dsh-cua` section 与 `computer-use:*` context；`installPromptSurface` 传 `dropCua: !delegate`，小组长 / 子智能体保留。`COMMANDER_KEEP_TOOLS` / `COMMANDER_ALLOWED_TOOLS` 未变，root 调用 `cua` / `cua_run_code` 仍由 `tools/pre-execute` 的 allow-list 硬拒。
+- **执行者保留 CUA**：`EXECUTOR_KEEP_TOOLS` 加入 `cua_run_code` 与 `cua`（非 `ptc` 预设的工具及 `agentPreset` 改指向本预设或设为 `false` 时的原始工具）；未改保留前缀。
+- **修 `hiddenForExecutor`**：`executor.js` 改为显式传 `keep: EXECUTOR_KEEP_TOOLS, keepPrefixes: EXECUTOR_KEEP_PREFIXES`。原实现未传 `keep`，默认使用指挥官清单且只保留 `subagent_` 前缀，会把 `read` / `write` / `pwsh` / `cua_run_code` 等执行工具判成隐藏。该导出无调用点但保留导出契约，并补测试钉住正确行为。
+- **文档与注释**：README 补充 CUA 已知限制——`cua_run_code` 由运行时直接注册在 Agent 自身作用域层，`tools.restrict` 无法从 root 工具表摘掉其 schema（请求里可能仍列出，但 pre-execute 必拒）；root 的 `computer-use:*` 系统提示段已过滤。委派子代理不能发起 CUA 应用 / 系统输入授权（`APP_APPROVAL_UNAVAILABLE` / `SYSTEM_INPUT_UNAVAILABLE`），新应用需先在非委派会话中选「Always allow」持久授权，或由用户在 profile 关闭 `ui-cua.enabled`；不要把 root 加进 allow-list 作为绕过。CUA 的 30 秒审批超时与首次使用提示只对能触发卡片的非委派根 Agent 生效。同步把 `cordis.patch.yml`、`lib/capabilities.js`、`executor.js` 过期的 rc.1 / rc.2 核对注释更新到 DSH 0.3.0-rc.3。
+- **测试**：`test/attention-surface.test.mjs` 新增 root 丢弃 / delegated 保留 `computer-use:*`、执行者保留 `cua_run_code` / `cua`、`hiddenForExecutor` 正确性断言；`test/34-v4.test.mjs` 与 `test/plugin.test.mjs` 扩展 root 拒绝与 teammate 放行断言。全量 `node --test "test/**/*.test.mjs"`：**650 项通过 / 0 失败**；`devkit_lint` 通过（124 个源文件，0 问题）。
+
+### 经验教训
+
+- **现象**：rc.3 默认开启 CUA 后 root 工具表仍出现 `cua_run_code`，且 system prompt 仍收到 CUA 操作指引。**根因**：CUA 用 `createScope(agent.ctx, agent)` 把工具注册在 Agent 自身作用域层，`tools.restrict({ deny })` 只约束 inherited 工具，own-layer 的注册与 include 豁免；其 guidance section 名 `computer-use:dsh-cua` 不带 `tool:` 前缀，`shouldDropToolSection` 也识别不出来。**正确做法**：先读运行时源码确认工具归属层与 section 命名，再由 pre-execute allow-list 做执行期硬拒、在 prompt 层按 `computer-use:` 前缀过滤 root 指引，执行者清单显式保留 CUA。**反例**：以为把名字写进 deny 名单就能从工具表隐藏，或只在 mock ctx 单测里验证。
+- **现象**：`executor.js` 的 `hiddenForExecutor` 会把 `read` / `write` / `pwsh` / `cua` 等执行工具都判成隐藏。**根因**：`computeHiddenTools` 的 `keep` 默认是指挥者清单，调用未显式传 `keep`，只传了 `['subagent_']` 前缀。**正确做法**：每个角色显式传同一份 `EXECUTOR_KEEP_TOOLS` / `EXECUTOR_KEEP_PREFIXES` 单一来源，并加反证测试钉住。**反例**：导出无调用点的测试辅助函数后不测它，或只断言保留清单子集。
+- **现象**：委派子代理调用 CUA 新应用授权直接得到 `APP_APPROVAL_UNAVAILABLE`，而指挥官又被 allow-list 禁止调用 `cua_run_code`，形成授权死结。**根因**：CUA 只接受非委派根 Agent 发起应用 / 系统输入授权；子代理沿用根会话授权，但不能请求新授权。**正确做法**：在已知限制写清需先在非委派会话「Always allow」持久授权（或在 profile 关闭 `ui-cua.enabled`），不要把 root 加进 allow-list；**反例**：为了“让桌面能用”放开 root 调 `cua_run_code`，直接破坏“不执行”硬边界。
+
 ## 5.0.3 — 2026-12-16
 
 **补丁**：按 5.0 改造复盘收尾：移除已废弃的 specialist 预设生成器，并把真实 UI 崩溃与文案能力不符钉成回归测试。
