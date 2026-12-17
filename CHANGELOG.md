@@ -1,3 +1,19 @@
+## 5.2.3 — 2026-12-17
+
+**补丁**：默认成员岗位「文员（`clerk`）」替换为「实习生（打杂）」（`intern`），职责扩展为数据标注、文档处理与通用辅助；团队仍为 7 个，其余 8 个职位不变。
+
+- **职位替换（`lib/presets.js`）**：移除 `clerk` 文员，新增 `intern` 实习生（打杂），`kind: 'subagent'`，`provider`/`model` 留空，`reasoningEffort: 'low'`（打杂/标注/文档处理属辅助事务，建议低推理等级，用户可在设置页改）。职责为通用辅助岗位（打杂）：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务，按明确规范交付并自检。岗位提示要求：承接辅助任务以任务书规则与样例为准，先确认输入/输出格式与验收标准；数据标注/录入/整理严格按规范逐项处理，保留原始数据、不臆测、不擅自改规则，抽样自检并记录数量与异常；处理工作文档/单据（收款单、报价单、对账单、台账、报表、汇总表等）先读清原件、保留原有格式与业务事实，优先用 `docx_*`/`xlsx_*`/`pptx_*`/`pdf_*` 等工具完成提取、录入、排版、校对、汇总、格式转换与归档（xlsx 公式重算验证、docx/pptx 渲染检查，复杂版式再用脚本并验证）；金额/字段逐项核对、缺项标注待确认、改稿按硬约束并核对新增与删除项；修改既有文档先备份或另存；清理临时文件、只交付指定格式、不泄露敏感信息；不确定或超出能力/权限先报告，不擅自扩大范围；与文档工程师（`writer`，负责撰写/编辑文档报告）分工。其余职位（`project-lead`、`tech-lead`、`engineer`、`analyst`、`reviewer`、`tester`、`operator`、`writer`）保持不变，默认职位库仍为 **2 个负责人岗位 + 7 个成员岗位**（共 9 个职位）。
+- **团队编制**：`docs-report` 文档报告团队改为 `['writer','intern','analyst','reviewer']`（4 人，`description` 改为实习生（打杂）负责工作文档处理与归档等辅助工作）；`cross-functional` 综合项目组改为 `['engineer','analyst','reviewer','tester','operator','writer','intern']`（7 人，`description` 改为实习生（打杂）支持工作文档处理、数据整理等辅助工作）；其余 5 个团队（`engineering-delivery` / `investigation` / `quality-acceptance` / `testing` / `ops-migration`）不变。`intern` 跨 `docs-report` 与 `cross-functional` 复用，全部 7 个成员岗位均跨至少 2 个团队复用。
+- **兼容与迁移**：`lib/task-presets.js` 的旧 `specialists` 映射表不涉及 `clerk`，保持不变；**用户显式保存的旧 `taskPresets`（含旧 `clerk` 配置）保持原样、不会被重写**，需要切到新版默认时在设置页点「恢复预置任务预设」再保存。`TASK_PRESET_CATALOG_BUDGET` 保持 4000（默认指挥官目录实测 **3641 字符**，完整可见无截断）。
+- **客户端同源**：`client.js` 内嵌 `DEFAULT_TASK_PRESETS` 由脚本从新 `lib/presets.js` 重新注入（与 Host 逐项同值，防漂移测试与默认目录完整性门禁通过）；中英词典键不变（无需新增键）。
+- **文档与清单**：README 任务预设章节更新为 `intern` 实习生（打杂）/low 及职责（数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索、临时性支持），`docs-report` 与 `cross-functional` 成员清单同步为含 `intern`、不含 `clerk`，并移除「文员/clerk」描述；`package.json` version 5.2.2 → 5.2.3；package description/meta 与 `locale/*.json` meta 未提及 `clerk`，无需改动。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**655 项通过 / 0 失败**；`test/task-presets.test.mjs` 更新默认 9 职位（不含 `clerk`/文员、含 `intern`）、`intern` 的 title/kind/等级/provider-model/描述与 persona 关键词、`docs-report` 4 人与 `cross-functional` 7 人含 `intern`、全部 7 个成员岗位跨 ≥2 团队复用（`intern` 复用团队为 `docs-report`/`cross-functional`）、目录预算 4000 与默认目录完整可见门禁（3641 字符），其余规范/迁移/fork 回归保持通过。
+- `check-plugin-lint.mjs`、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过；`check-plugin-release.mjs --remote --github` 通过。
+- 真实 Loader + UI 回归（web 沙箱 `commander-intern-regress`，装本包 5.2.3）：进入「指挥官模式设置」显示「9 个职位（2 个负责人岗位 / 7 个成员岗位）」与「7 个团队编制」，职位行出现「实习生（打杂） 成员岗位 推理 low」且无「文员」职位；展开文档报告团队看到 7 个候选成员岗位复选框，默认勾选 `writer`/`intern`/`analyst`/`reviewer`（4 人）；展开综合项目组看到 7 个复选框且 7 个成员（含 `intern`）全部默认勾选；取消勾选 `operator` 并保存后读回沙箱 profile `cordis.patch.yml`，`docs-report` 与 `cross-functional` 的 `subagents:` 中含 `intern` 且不含 `clerk`。截图经 `read_image` 检查，沙箱随后关闭销毁。
+
 ## 5.2.2 — 2026-12-17
 
 **补丁**：固化任务预设默认目录完整性门禁与默认精简口径（无运行时代码行为变更）。

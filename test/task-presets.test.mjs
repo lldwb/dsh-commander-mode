@@ -36,12 +36,12 @@ test('出厂任务预设：通用职位库（2 负责人岗位 + 7 成员岗位�
   assert.deepEqual(leads.map((role) => role.id), ['project-lead', 'tech-lead'], '默认应有 2 个负责人岗位');
   assert.deepEqual(
     subagents.map((role) => role.id),
-    ['engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer', 'clerk'],
+    ['engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer', 'intern'],
     '默认应有 7 个通用成员岗位',
   );
   assert.deepEqual(
     defaultTaskRoleIds(),
-    ['project-lead', 'tech-lead', 'engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer', 'clerk'],
+    ['project-lead', 'tech-lead', 'engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer', 'intern'],
   );
   assert.equal(defaultTaskRoleIds().length, roles.length);
   assert.equal(new Set(defaultTaskRoleIds()).size, roles.length, '职位 id 不得重复');
@@ -51,8 +51,8 @@ test('出厂任务预设：通用职位库（2 负责人岗位 + 7 成员岗位�
     'quality-acceptance': { lead: 'project-lead', subagents: ['reviewer', 'tester'] },
     testing: { lead: 'tech-lead', subagents: ['tester', 'engineer'] },
     'ops-migration': { lead: 'project-lead', subagents: ['operator', 'analyst', 'writer'] },
-    'docs-report': { lead: 'project-lead', subagents: ['writer', 'clerk', 'analyst', 'reviewer'] },
-    'cross-functional': { lead: 'project-lead', subagents: ['engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer', 'clerk'] },
+    'docs-report': { lead: 'project-lead', subagents: ['writer', 'intern', 'analyst', 'reviewer'] },
+    'cross-functional': { lead: 'project-lead', subagents: ['engineer', 'analyst', 'reviewer', 'tester', 'operator', 'writer', 'intern'] },
   };
   assert.deepEqual(DEFAULT_TASK_TEAMS.map((team) => team.id), Object.keys(expectedTeams));
   assert.equal(DEFAULT_TASK_TEAMS.length, 7, '默认应有 7 个团队编制（含 cross-functional）');
@@ -79,8 +79,8 @@ test('出厂任务预设：通用职位库（2 负责人岗位 + 7 成员岗位�
   }
   assert.equal(DEFAULT_TASK_TEAMS.find((team) => team.id === 'cross-functional').subagents.length, 7, '综合项目组应含 7 个成员岗位');
   assert.equal(DEFAULT_TASK_TEAMS.find((team) => team.id === 'docs-report').subagents.length, 4, '文档报告团队应含 4 个成员岗位');
-  const clerkTeams = DEFAULT_TASK_TEAMS.filter((team) => team.subagents.includes('clerk')).map((team) => team.id);
-  assert.deepEqual(clerkTeams, ['docs-report', 'cross-functional'], '文员应被 docs-report 与 cross-functional 两个团队复用');
+  const internTeams = DEFAULT_TASK_TEAMS.filter((team) => team.subagents.includes('intern')).map((team) => team.id);
+  assert.deepEqual(internTeams, ['docs-report', 'cross-functional'], '实习生（打杂）应被 docs-report 与 cross-functional 两个团队复用');
   assert.deepEqual([...usedLeads].sort(), ['project-lead', 'tech-lead'], '两个负责人岗位都应被团队编制使用');
   for (const role of subagents) {
     assert.ok(reuse.get(role.id) >= 2, `${role.id} 应跨至少 2 个团队复用（当前 ${reuse.get(role.id)}）`);
@@ -94,7 +94,8 @@ test('出厂任务预设：通用职位库（2 负责人岗位 + 7 成员岗位�
   assert.equal(byId.get('tester').reasoningEffort, 'medium');
   assert.equal(byId.get('operator').reasoningEffort, 'medium');
   assert.equal(byId.get('writer').reasoningEffort, 'low');
-  assert.equal(byId.get('clerk').reasoningEffort, 'medium');
+  assert.equal(byId.get('intern').reasoningEffort, 'low');
+  assert.equal(roles.some((role) => role.id === 'clerk' || role.title.includes('文员')), false, '默认职位库不得再含 clerk/文员');
   for (const role of roles) {
     assert.ok(role.title && role.description && role.persona, `${role.id} 缺少模板内容`);
     assert.equal(role.provider, '', '出厂模板不得硬编码 provider');
@@ -103,23 +104,24 @@ test('出厂任务预设：通用职位库（2 负责人岗位 + 7 成员岗位�
   }
 });
 
-test('文员（clerk）成员岗位：title/等级/职责关键词与 writer 分工', () => {
-  const clerk = DEFAULT_TASK_ROLES.find((role) => role.id === 'clerk');
-  assert.ok(clerk, '默认职位库应包含 clerk');
-  assert.equal(clerk.title, '文员');
-  assert.equal(clerk.kind, 'subagent');
-  assert.equal(clerk.provider, '');
-  assert.equal(clerk.model, '');
-  assert.equal(clerk.reasoningEffort, 'medium');
-  for (const keyword of ['工作文档', '单据', '整理', '录入', '排版', '校对', '汇总', '归档', 'Word', 'Excel', 'PPT', 'PDF', '金额', '收款单', '报价单', '对账单', '台账', '报表', '可编辑', '打印']) {
-    assert.ok(clerk.description.includes(keyword), `clerk 描述缺少关键词：${keyword}`);
+test('实习生（打杂）（intern）成员岗位：title/等级/职责关键词与 writer 分工', () => {
+  const intern = DEFAULT_TASK_ROLES.find((role) => role.id === 'intern');
+  assert.ok(intern, '默认职位库应包含 intern');
+  assert.equal(intern.title, '实习生（打杂）');
+  assert.equal(intern.kind, 'subagent');
+  assert.equal(intern.provider, '');
+  assert.equal(intern.model, '');
+  assert.equal(intern.reasoningEffort, 'low');
+  for (const keyword of ['通用辅助岗位', '打杂', '数据标注', '数据整理', '录入', '工作文档', '表格', '汇总', '文件归档', '资料检索', '临时性', '规范', '自检']) {
+    assert.ok(intern.description.includes(keyword), `intern 描述缺少关键词：${keyword}`);
   }
-  for (const keyword of ['docx_', 'xlsx_', 'pptx_', 'pdf_', '重算', '渲染', '备份', '另存', '敏感信息', 'writer', '文档工程师', '口语化', '复算金额', '人民币大小写', '签章栏', '固定版式', '改稿指令', '删除项', '反向缺项检查', '临时文件', '只交付用户指定格式']) {
-    assert.ok(clerk.persona.includes(keyword), `clerk persona 缺少关键词：${keyword}`);
+  for (const keyword of ['任务书', '样例', '输入/输出格式', '验收标准', '数据标注', '保留原始数据', '不臆测', '抽样自检', '记录数量与异常', '收款单', '报价单', '对账单', '台账', '报表', '汇总表', 'docx_', 'xlsx_', 'pptx_', 'pdf_', '重算', '渲染', '复杂版式', '金额', '缺项', '新增与删除项', '备份', '另存', '临时文件', '只交付指定格式', '敏感信息', '权限', 'writer', '文档工程师']) {
+    assert.ok(intern.persona.includes(keyword), `intern persona 缺少关键词：${keyword}`);
   }
   const writer = DEFAULT_TASK_ROLES.find((role) => role.id === 'writer');
-  assert.equal(writer.reasoningEffort, 'low', 'writer 保持 low，clerk 为 medium');
-  assert.ok(writer.description.includes('README') && clerk.description.includes('日常工作文档与单据处理'));
+  assert.equal(writer.reasoningEffort, 'low', 'writer 保持 low');
+  assert.ok(writer.description.includes('README') && intern.description.includes('通用辅助岗位'));
+  assert.equal(DEFAULT_TASK_ROLES.some((role) => role.id === 'clerk'), false, '默认职位库不得保留 clerk');
 });
 
 test('resolveTaskPresets：无 taskPresets 时用出厂预置；显式 taskPresets 时用显式值（含空）', () => {
@@ -275,8 +277,10 @@ test('renderTaskPresetCatalog：指挥官看职位库+团队编制，L1 看成�
   assert.ok(commanderText.includes('project-lead'));
   assert.ok(commanderText.includes('tech-lead'));
   assert.ok(commanderText.includes('engineer'));
-  assert.ok(commanderText.includes('clerk'));
-  assert.ok(commanderText.includes('文员'));
+  assert.ok(commanderText.includes('intern'));
+  assert.ok(commanderText.includes('实习生（打杂）'));
+  assert.equal(commanderText.includes('clerk'), false, '默认目录不得再出现 clerk');
+  assert.equal(commanderText.includes('文员'), false, '默认目录不得再出现文员');
   assert.ok(commanderText.includes('cross-functional'));
   assert.equal(commanderText.includes('engineering-lead'), false, '不得再出现旧出厂负责人 id');
   assert.equal(commanderText.includes('implementer'), false, '不得再出现旧出厂成员 id');
@@ -291,14 +295,14 @@ test('renderTaskPresetCatalog：指挥官看职位库+团队编制，L1 看成�
   const docsLine = commanderText.split('\n').find((line) => line.includes('`docs-report`'));
   assert.ok(docsLine, '应渲染 docs-report 团队');
   assert.ok(
-    docsLine.includes('负责人=`project-lead` + 成员=`writer`、`clerk`、`analyst`、`reviewer`'),
-    `文档报告团队应包含文员：${docsLine}`,
+    docsLine.includes('负责人=`project-lead` + 成员=`writer`、`intern`、`analyst`、`reviewer`'),
+    `文档报告团队应包含实习生（打杂）：${docsLine}`,
   );
   const crossLine = commanderText.split('\n').find((line) => line.includes('`cross-functional`'));
   assert.ok(crossLine, '应渲染 cross-functional 团队');
   assert.ok(
-    crossLine.includes('负责人=`project-lead` + 成员=`engineer`、`analyst`、`reviewer`、`tester`、`operator`、`writer`、`clerk`'),
-    `综合项目组应包含 7 个成员（含文员）：${crossLine}`,
+    crossLine.includes('负责人=`project-lead` + 成员=`engineer`、`analyst`、`reviewer`、`tester`、`operator`、`writer`、`intern`'),
+    `综合项目组应包含 7 个成员（含实习生（打杂））：${crossLine}`,
   );
   assert.ok(commanderText.includes('没有合适的职位或编制时，自己'));
   assert.ok(commanderText.includes('provider') && commanderText.includes('reasoning_effort'));

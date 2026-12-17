@@ -86,15 +86,15 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **推理等级怎样生效**：模板里的 `reasoningEffort` 是建议值。调用 `subagent` 时，把 `provider`、`model`、`reasoning_effort` 三个参数一起传（模板路由为空时复用当前模型路由；不传 effort 则继承父会话当前等级）；`subagent_fork` 没有模型/推理覆盖参数，始终继承父会话等级，需要覆盖时改用 `subagent`。只有 `reasoning_effort` 单独传会被运行时拒绝；子代理模型路由还需宿主 `subagentModelSelection` 策略允许。
 - 默认职位库（2 个负责人岗位 + 7 个成员岗位，`provider`/`model` 留空 = 继承当前路由）：
   - 负责人岗位：`project-lead` 项目负责人（xhigh）、`tech-lead` 技术负责人（high）。
-  - 成员岗位：`engineer` 研发工程师（high）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high）、`tester` 测试工程师（medium）、`operator` 运维工程师（medium）、`writer` 文档工程师（low）、`clerk` 文员（medium，负责处理既有工作文档、单据与表格——如收款单、报价单、对账单、台账、汇总表、报告排版归档——按规范填表、核对金额与字段、排版校对与归档；与撰写 README/手册/报告的 `writer` 分工）。
+  - 成员岗位：`engineer` 研发工程师（high）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high）、`tester` 测试工程师（medium）、`operator` 运维工程师（medium）、`writer` 文档工程师（low）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
 - 默认团队编制（7 个，成员岗位跨团队复用）：
   - `engineering-delivery` 工程交付团队：`tech-lead` + `engineer`、`tester`、`reviewer`
   - `investigation` 调研诊断团队：`project-lead` + `analyst`、`reviewer`、`writer`
   - `quality-acceptance` 质量验收团队：`project-lead` + `reviewer`、`tester`
   - `testing` 测试验证团队：`tech-lead` + `tester`、`engineer`
   - `ops-migration` 运维迁移团队：`project-lead` + `operator`、`analyst`、`writer`
-  - `docs-report` 文档报告团队：`project-lead` + `writer`、`clerk`、`analyst`、`reviewer`
-  - `cross-functional` 综合项目组：`project-lead` + `engineer`、`analyst`、`reviewer`、`tester`、`operator`、`writer`、`clerk`
+  - `docs-report` 文档报告团队：`project-lead` + `writer`、`intern`、`analyst`、`reviewer`
+  - `cross-functional` 综合项目组：`project-lead` + `engineer`、`analyst`、`reviewer`、`tester`、`operator`、`writer`、`intern`
 - 设置页「任务预设职位 / 任务预设团队编制」可增删改职位与团队编制，保存到 `taskPresets`（`{ roles, teams }`）；负责人岗位用下拉单选，成员岗位用 `subagents` 数组引用一个或多个职位（至少一个、不重复），设置页以复选框多选。旧版单数 `subagent` 字段会自动迁移为单元素 `subagents` 数组。
 - 旧版 `specialists` 配置在未提供 `taskPresets` 时迁移为成员岗位：旧出厂 id 映射为 `implementer`→`engineer`、`researcher`→`analyst`、`reviewer`→`reviewer`、`tester`→`tester`、`ops-steward`→`operator`、`doc-writer`→`writer`；保留原 `provider`/`model`/职责/岗位提示词，`title` 为空时回落到新职位默认名称；随后按可用成员岗位收窄团队编制（至少保留一员的团队）。**已保存的旧版 `taskPresets` 保持原样、不会被重写**；需要切到新版职位库与团队编制时，在设置页点「恢复预置任务预设」再保存。旧的一次性专家工具与独立专家 preset 已移除。
 
