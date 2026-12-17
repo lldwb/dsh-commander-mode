@@ -1,3 +1,16 @@
+## 5.2.2 — 2026-12-17
+
+**补丁**：固化任务预设默认目录完整性门禁与默认精简口径（无运行时代码行为变更）。
+
+- **测试（`test/task-presets.test.mjs`）**：新增「默认指挥官目录完整可见」回归——`renderTaskPresetCatalog(cloneDefaultTaskPresets(), { audience: 'commander' })` 必须包含全部 `DEFAULT_TASK_ROLES` 职位 id 与全部 `DEFAULT_TASK_TEAMS` 团队 id，不含「另有」/「未列出」截断提示，且长度 ≤ `TASK_PRESET_CATALOG_BUDGET`（4000；实测 3735 字符）。防止后续新增默认岗位/团队接近预算时被 `fitLines` 静默截断。
+- **文档（`README.md`）**：任务预设章节补充当前设计口径——默认预置保持精简，面向常见软件交付与工作文档处理（2 个负责人岗位 + 7 个成员岗位 + 7 个团队编制）；不预置企业全职能岗位体系，不需要的职位/团队可在设置页增删。
+- **版本**：`package.json` 5.2.1 → 5.2.2；无 schema、默认预置数据或运行时代码变化。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**655 项通过 / 0 失败**。
+- `check-plugin-lint.mjs`、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过；`check-plugin-release.mjs --remote --github` 通过。
+
 ## 5.2.1 — 2026-12-17
 
 **补丁**：默认职位库新增成员岗位「文员」（`clerk`），并加入文档报告团队与综合项目组。

@@ -328,6 +328,20 @@ test('renderTaskPresetCatalog：兼容旧单数 subagent 字段的团队数据�
   assert.ok(text.includes('`legacy-team` 旧团队：负责人=`lead-a` + 成员=`sub-a`'), `旧单数团队应可渲染：${text}`);
 });
 
+test('默认指挥官目录完整可见：所有默认职位/团队都出现且不被预算截断（5.2.2）', () => {
+  const text = renderTaskPresetCatalog(cloneDefaultTaskPresets(), { audience: 'commander' });
+  assert.ok(text.length <= TASK_PRESET_CATALOG_BUDGET, `默认目录 ${text.length} 超出预算 ${TASK_PRESET_CATALOG_BUDGET}`);
+  assert.ok(text.length > 0, '默认目录不能为空');
+  for (const role of DEFAULT_TASK_ROLES) {
+    assert.ok(text.includes(`\`${role.id}\``), `默认目录缺少职位 ${role.id}（可能被 fitLines 截断）`);
+  }
+  for (const team of DEFAULT_TASK_TEAMS) {
+    assert.ok(text.includes(`\`${team.id}\``), `默认目录缺少团队 ${team.id}（可能被 fitLines 截断）`);
+  }
+  assert.equal(text.includes('另有'), false, '默认目录不应含「另有 N 项未列出」截断提示');
+  assert.equal(text.includes('未列出'), false, '默认目录不应含「未列出」截断提示');
+});
+
 test('renderTaskPresetCatalog：超预算时安全截断且保留省略提示', () => {
   const roles = Array.from({ length: 30 }, (_, index) => ({
     id: 'lead-' + index, title: '角色' + index, kind: 'lead', description: '很长的职责'.repeat(10), reasoningEffort: 'high',
