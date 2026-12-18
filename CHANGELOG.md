@@ -1,3 +1,17 @@
+## 5.4.1 — 2026-12-18
+
+**补丁**：5.4.0 复盘沉淀与文档收口——README 补充根索引登记时点限制，新增复盘文档与 README 防漂移测试；无运行时代码变更。
+
+- **README**：`已知限制与边界` 新增「重启恢复根索引的登记时点」——根索引在指挥者根会话每次 `turn/start` 时登记；安装后尚未产生过根回合的旧会话不会被启动扫描主动恢复（产生一次根回合后进入索引；官方续跑或用户打开触发的首回合恢复仍在该回合生效）。
+- **复盘文档**：新增 `docs/retrospective-5.4.0.md`，记录现象 → 根因 → 正确做法 → 反例 → 验收证据与「关于本约定自身」，并整理「跨进程 / 重启恢复类能力」可复用清单（先读官方标记过滤、启动入口不能只挂在下一事件、空读确认与退避、`aborted/parent` 与关停时间窗、目录 `mode` 过滤、合成会话夹具补齐 `subagent/descriptor` + `model/selection`、调试插桩收尾清理、CHANGELOG 占位文本门禁）。
+- **测试（`test/startup-recovery.test.mjs`）**：新增 README 与当前恢复行为一致性断言（必须写清 `mode: 'continuable'`、`restart-recovery-shutdown.json`、`aborted + parent` 关停窗口、`restart-recovery-roots.json` 以及根索引登记时点限制）。
+- **版本**：`package.json` 5.4.0 → 5.4.1；无 schema、默认预置数据或运行时代码变更。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**686 项通过 / 0 失败**（5.4.0 的 685 + README 防漂移 1）。
+- `check-plugin-lint` / `check-plugin-locale` / `check-tool-names` / `check-client-bundle` 全部通过；`check-plugin-release --remote --github` 通过。
+
 ## 5.4.0 — 2026-12-18
 
 **功能改造**：重启恢复升级为「宿主启动主动扫描 + 首回合空读确认重试」，并修复重启后首回合离线目录为空就消耗恢复名额、指挥官一个下级都没唤醒的问题。

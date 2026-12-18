@@ -703,3 +703,19 @@ test('5.4.0 index 接线：apply 安排启动扫描，并按根索引唤醒被�
   assert.equal(Number.isFinite(marker.at) && marker.at > 0, true);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('5.4.1 README 防漂移：当前恢复语义与根索引登记时点限制必须写明', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  for (const phrase of [
+    "mode: 'continuable'",
+    'restart-recovery-shutdown.json',
+    'aborted + parent',
+    'restart-recovery-roots.json',
+    '重启恢复根索引的登记时点',
+    '根索引在指挥者根会话每次 `turn/start` 时登记',
+    '尚未产生过根回合的旧会话不会被启动扫描主动恢复',
+    '官方续跑或用户打开触发的首回合恢复仍在该回合生效',
+  ]) {
+    assert.ok(readme.includes(phrase), `README 缺少当前恢复语义或边界：${phrase}`);
+  }
+});
