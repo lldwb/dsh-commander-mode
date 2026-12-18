@@ -1,3 +1,20 @@
+## 5.4.0 — 2026-12-18
+
+**功能改造**：重启恢复升级为「宿主启动主动扫描 + 首回合空读确认重试」，并修复重启后首回合离线目录为空就消耗恢复名额、指挥官一个下级都没唤醒的问题。
+
+- **启动主动恢复（`lib/startup-recovery.js` / `index.js`）**：宿主启动约 6 秒后读取 `<stateDir>/restart-recovery-roots.json` 中登记的近期指挥者根会话，对每个根会话观察一次 `subagentCatalog`；启动扫描不要求主会话先产生回合，也不要求官方 `session-auto-resume` 有运行标记（官方只标记主会话自己的回合，`origin: subagent` 下级按设计不标记）。根会话不在线时先探测被打断的下级，只有存在被打断候选才经 `sessionController.resolveAgent` 冷恢复根会话（包在 `agents.withoutInitiator` 内，避免仅为已完成下级冷启动根 Agent）；归档会话（`workspaceRegistry.archivedSessionIds`）跳过；同一状态目录同一进程用进程级锁保证只调度一个扫描控制器，定时器 `unref()` 并在卸载时清理。
+- **首回合恢复修复（`agent.js`）**：`runRestartAutoResume` 不再在读到空目录/快照或服务未就绪时直接结束；空目录先等 1.5 秒二次确认，读取/通道未就绪按 900ms 起翻倍退避（上限 5 秒、共 5 次尝试），只有真正读到目录并处理完（或连续两次确认空）才结束本会话尝试；`autoResumeOnRestart=false` 时不占用每进程一次的名额。重试定时器在插件卸载时清理并归还共享 pending。
+- **恢复判定口径**：只恢复 `mode: 'continuable'` 的可续做离线直属下级（`one-shot` / `external` / `unknown` 目录行过滤，避免 `NOT_RESUMABLE` 浪费探测与名额）；在保留 4.0「离线且持有 `pending`/`in_progress` 团队任务 owner」的基础上，新增「离线直属下级最近回合被重启打断」判据（`turn/start` 未闭合、`turn/end {kind:'interrupted'}`、`{kind:'aborted', reason:{kind:'disposed'}}`；`completed` 与用户主动 `aborted` 不算；`aborted/parent` 仅当 `turn/end.time` 在进程优雅卸载时写入的 `<stateDir>/restart-recovery-shutdown.json` 时间 ±5 分钟窗口内才算，以区分宿主关停取消与 `interrupt_agent` 主动中断）；最多探测 12 个最新子会话（每个 4 秒超时，失败按未打断）；任务板 owner 仍按 4.0 口径豁免探测。仍按 `subagents.capacityOf()` 剩余名额截断，经 `subagents.sendMessage` 投递续做正文。
+- **共享状态与报告（`lib/restart-recovery.js` / `lib/startup-recovery.js`）**：把「已调度/进行中/已唤醒/在途/尝试次数/结果报告/上次优雅关停时间」统一到进程级 `globalThis[Symbol.for('dsh-commander-mode.restart-auto-resume.v1')]`，跨 `apply()` 实例与 HMR 共享；报告改为按根会话 id 存最近 64 条，启动扫描唤醒的结果可在根会话下一次运行时上下文（「重启自动恢复」段）看到。
+- **测试**：新增 `test/startup-recovery.test.mjs`（18 项：根索引读写/裁剪/损坏降级、目录归一化、中断判定含 `aborted/parent` 窗口、优雅关停标记读写与损坏降级、可续做 mode 过滤、离线下级过滤、任务板 owner、中断探测上限与超时、恢复投递/报告/去重、退避、启动扫描定时器/空目录确认/失败轮次上限/开关关闭/停止清理/状态目录锁、`index.js` apply 接线与卸载写关停标记）；扩展 `test/restart-recovery-wiring.test.mjs`（首回合空目录后确认重试成功、连续两次空目录结束、只唤醒被打断的离线下级、`completed` 且无任务不唤醒、任务板 owner 兼容、`turn/start` 写入根索引）。
+- **文档/版本**：README 更新「重启恢复」当前行为、`autoResumeOnRestart` / `stateDir` 说明与模块表；`package.json` 5.3.1 → 5.4.0。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**685 项通过 / 0 失败**（新增 23 项）。
+- `check-plugin-lint.mjs`、`check-plugin-locale.mjs`、`check-tool-names.mjs`、`check-client-bundle.mjs` 全部通过；`check-plugin-release.mjs --remote --github` 见发版记录。
+- 真实 Loader（web 沙箱，安装本工作区 5.4.0）：沙箱 DSH_HOME 预置一个指挥官根会话（最近回合 `completed`，无官方续跑标记）、一个 `origin: subagent` 的被中断子会话（含 `subagent/descriptor` 与 `model/selection`）及根索引；宿主启动后 6 秒启动扫描解析根会话、识别被打断子会话并调用 `subagents.sendMessage`，子会话日志出现 `turn/start`（turn 2）与 `user/message`（`source.kind: 'agent-message'`，正文含「（宿主重启后自动恢复）宿主重启把你这一轮打断了…」），全程无用户输入。另用临时探针插件的 `sessionController.prompt` 触发根会话 `turn/start`，真实 Loader 写出 `restart-recovery-roots.json`（含该根会话）。部署缺口：web 沙箱模板未装 sub2api provider 适配器，子会话随后模型调用以 `no adapter registered for provider "sub2api"` 结束——属沙箱部署缺口，唤醒消息与回合已真实产生。
+
 ## 5.3.1 — 2026-12-17
 
 **补丁**：修复 README 职责描述用词以消除 release 过程叙述警告，并补充推理模板/覆盖/授权语义防回退测试（无运行时代码行为变化）。

@@ -37,6 +37,11 @@ import { COMMANDER_COMPACTION_SERVICE, createCompactionPolicyService } from './l
 import { provideSettings } from './lib/settings-service.js';
 import { installForcedTeamMode } from './lib/team-mode.js';
 import { installTimelineMode } from './lib/timeline-mode.js';
+import {
+  createStartupRecovery,
+  rememberGracefulShutdown,
+  writeGracefulShutdownMarker,
+} from './lib/startup-recovery.js';
 
 /** Cordis 插件名。**必须与 Loader 行 id、设置命名空间、客户端 `SETTINGS_NS` 一致**。 */
 export const name = 'commander-mode';
@@ -153,6 +158,42 @@ export function apply(ctx, config) {
   //      3. 缺失 → error（给可执行修复）；被禁用 → 重开并 info；已启用 → 静默。
   //    细节与运行时依据见 lib/timeline-mode.js。
   installTimelineMode(ctx);
+
+  // ⑤ 5.4.0：宿主启动后的主动恢复（不依赖根会话先有回合、也不依赖官方续跑）。
+  //
+  //   官方 `session-auto-resume` 只给主会话自己的回合写标记；subagent 会话按设计永不标记。
+  //   指挥官把活派给下级后主会话通常已 completed，真正在跑的下级不会把根会话叫醒。
+  //   所以本行在启动后延迟扫描 `<stateDir>/restart-recovery-roots.json` 里登记的根会话，
+  //   对“被打断 / 仍持有未完成任务”的离线下级直接走 `subagents.sendMessage` 冷恢复；
+  //   空目录/服务未就绪会按轮确认重试，不会一次空读就吞掉恢复机会。
+  try {
+    const startupOptions = resolveConfig(config).options;
+    rememberGracefulShutdown(startupOptions.stateDir);
+    const recovery = createStartupRecovery({
+      getOptions: () => resolveConfig(config).options,
+      getService: (serviceName) => (typeof ctx.get === 'function' ? ctx.get(serviceName) : undefined),
+      logger: ctx.logger,
+    });
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => {
+        const stop = recovery.start();
+        return () => {
+          stop();
+          // 5.4.0：记下优雅关停时间，供下次启动判断子级 `aborted/parent` 是关停取消还是主动中断。
+          try {
+            const current = resolveConfig(config).options;
+            if (typeof current?.stateDir === 'string') writeGracefulShutdownMarker(current.stateDir);
+          } catch {
+            // 关停标记写入失败不影响卸载。
+          }
+        };
+      }, 'commander-mode: startup restart recovery');
+    } else {
+      recovery.start();
+    }
+  } catch (error) {
+    ctx.logger?.warn?.('commander-mode: 启动恢复初始化失败（忽略）：%o', error);
+  }
 
   ctx.logger?.info?.('commander-mode: 配置行就绪（设置命名空间 commander-mode）');
 }

@@ -56,7 +56,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **任务书映射与字段预算**：团队任务的 `Timeline: …; tasks=…` 只写它实际执行/验收的叶子；验收任务只映射被验收的那个叶子，不要写 `accept` 或无关叶子，新增时间线叶子时同步建对应团队任务（否则门禁查不到报告，或把只验收子阶段的 verdict 误算成总括任务/最终交付通过）。`timeline_tasks` 的 `description` ≤320 字符、`note` ≤400 字符，字段只写状态、下一步与证据路径，长报告写到文件或回复正文。
 - **禁止等待**：`wait_agent` 全链硬拒绝；同一回合连续查询状态的门禁与派活前建树提醒已接线生效。
 - **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；小组长可再派 L2；小组长不能加载 `commander-mode` 技能。
-- **重启恢复**：只唤醒仍持有未完成团队任务/未结算任务的下级；已完成或无任务的离线下级不再被自动唤醒；唤醒前按剩余并发名额截断。
+- **重启恢复**：宿主启动后与根会话首个回合都会恢复**可续做的**离线直属下级（`mode: 'continuable'`；`one-shot` / `external` / 未知不进入自动恢复）：命中「最近回合被重启打断（未闭合 / `interrupted` / `aborted + disposed`；优雅关停时被取消的 `aborted + parent` 仅在上次关停时间戳窗口内计入，避免误唤醒 `interrupt_agent` 主动中断的子级）」或「仍持有未完成团队任务（`pending` / `in_progress`）」的下级，按剩余并发名额用 `send_message` 冷恢复（附带续做提示：核对进度、没做完接着做、做完回报并停下）；`completed` 且无未完成任务的离线下级不唤醒。启动时目录/投影尚未就绪时，空结果会二次确认并按轮或退避重试，不因一次空读消耗机会；启动扫描按 `<stateDir>/restart-recovery-roots.json` 中登记的近期指挥者根会话进行（归档会话跳过，同一状态目录同一进程只跑一个扫描控制器；没有被打断候选时不会为恢复而冷启动根 Agent）。`autoResumeOnRestart=false` 关闭主动恢复，仅保留离线提示。
 - **门禁状态持久化**：计划确认签名与独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重新确认或重交。文件损坏/不可读时 warn 并退回空状态（需要重新确认/提交，偏安全）。
 
 ## 自动清理、归档与过期
@@ -118,9 +118,9 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | `maxOpenBoardTasks` | `20` | 打开团队任务上限，0=不限 |
 | `runtimeContextBudget` | `1500` | 每轮运行时上下文字符预算，0=不限 |
 | `delegateMaxOutputTokens` | `0` | 子代理每响应输出 maxTokens，0=不设（加载期配置） |
-| `autoResumeOnRestart` | `true` | 重启后只唤醒仍持有未完成任务的离线下级 |
+| `autoResumeOnRestart` | `true` | 重启后自动恢复离线直属下级（被打断或持有未完成任务；启动扫描 + 首回合重试；`false` 只提示） |
 | `registerSkill` | `true` | 是否注册按需的 `commander-mode` skill |
-| `stateDir` | `''` | 插件状态目录（空 = `<DSH_HOME>/commander`；分支额度、清理状态、归档与 `gate-state` 都按根会话隔离） |
+| `stateDir` | `''` | 插件状态目录（空 = `<DSH_HOME>/commander`；分支额度、清理状态、归档、`gate-state`、重启恢复根索引与关停标记都按此目录解析） |
 | `eventInbox` / `eventPollMs` | `true` / `15000` | 外部事件队列（CI/告警等 steer 会话） |
 | `attention` | 默认开 | `leanTools` / `leanPrompt` / `keepTools` / `hideTools` 等提示与工具面精简 |
 | `hygiene` | 见下表 | 自动清理/归档/过期策略 |
@@ -179,7 +179,8 @@ node bin/commander-event.mjs       # 外部事件 CLI
 | `lib/timeline-source.js` | 时间线计划事实源、计划快照与建树提醒 |
 | `lib/lead-role.js` | L1 小组长角色块 |
 | `lib/presets.js` / `lib/task-presets.js` | 出厂职位库/团队编制、规范化/迁移与目录渲染 |
-| `lib/restart-recovery.js` | 重启后按未完成任务定向恢复离线下级 |
+| `lib/startup-recovery.js` | 重启恢复：根会话索引（`<stateDir>/restart-recovery-roots.json`）、优雅关停标记（`<stateDir>/restart-recovery-shutdown.json`）、被打断/未完成任务判定、启动扫描与重试、冷恢复投递 |
+| `lib/restart-recovery.js` | 重启恢复名额规划、恢复投递与报告渲染、跨实例共享状态 |
 | `lib/branch-ledger.js` | 分支累计额度持久化账本 |
 
 `workflow` 组件仅保留按需的六段开发方法 skill（`project-dev-workflow`），不包含工作区级节点引擎。

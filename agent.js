@@ -175,11 +175,19 @@ import { renderRebootResumeNotice, renderRebootResumeSummary, snapshotChildren }
 // 3.2.0 重启自动恢复：首回合直接冷恢复离线的直属下级，不再只靠一句提示。
 import {
   excludeWoken,
-  planAutoResume,
+  getAutoResumeReport,
+  getRestartAutoResumeState,
   renderAutoResumeNotice,
   renderAutoResumeSummary,
-  resumeOfflineChildren,
 } from './lib/restart-recovery.js';
+import {
+  EMPTY_CATALOG_CONFIRM_MS,
+  MAX_TURN_RECOVERY_ATTEMPTS,
+  recordActiveRoot,
+  recoverOfflineDescendants,
+  restartRootIndexFile,
+  turnRecoveryRetryDelay,
+} from './lib/startup-recovery.js';
 // 谷峰暂停后续做：识别「被高峰暂停打断」的下级，提示它们会自己恢复、别当失败重派。
 import {
   collectOffpeakPaused,
@@ -318,11 +326,14 @@ export function apply(ctx) {
         .filter((row) => row !== null && typeof row === 'object')
         .map((row) => ({
           id: typeof row.sessionId === 'string' ? row.sessionId : row.id,
+          name: typeof row.name === 'string' ? row.name : (typeof row.path === 'string' ? row.path : undefined),
           kind: 'child',
           parentId: sessionId,
           depth: 1,
-          path: typeof row.name === 'string' ? row.name : undefined,
-          activity: row.status === 'running' ? 'running' : 'inactive',
+          path: typeof row.name === 'string' ? row.name : (typeof row.path === 'string' ? row.path : undefined),
+          mode: typeof row.mode === 'string' ? row.mode : undefined,
+          createdAt: Number.isFinite(row.createdAt) ? row.createdAt : undefined,
+          activity: row.status === 'running' || row.activity === 'running' ? 'running' : 'inactive',
         }));
     } finally {
       try {
@@ -488,7 +499,7 @@ export function apply(ctx) {
     }
   }
 
-  // ------------------------------------------------ 重启自动恢复（3.2.0） ---
+  // ------------------------------------------------ 重启自动恢复（3.2.0 / 5.4.0） ---
   //
   // 现场（2026-12-13，`session-226682a2`）：宿主 17:20 重启后，指挥者的运行时上下文每轮都
   // 列着 10–13 个「离线但仍在册」的下级，但它 25 分钟里只唤醒了 3 个，把其余当成「已完成，
@@ -501,146 +512,205 @@ export function apply(ctx) {
   //
   // 标记放 `globalThis`：`apply()` 可能被同一进程调用两次，HMR 也会换模块实例；放在闭包里
   // 会在换模块后重复唤醒。真正的宿主重启会清空 globalThis，所以「重启后」语义仍然成立。
-
-  /** 进程级标记：已尝试自动恢复的指挥者会话 / 已成功唤醒的下级。 */
-  const AUTO_RESUME_STATE_KEY = Symbol.for('dsh-commander-mode.restart-auto-resume.v1');
-  const autoResumeState = (() => {
-    const existing = globalThis[AUTO_RESUME_STATE_KEY];
-    if (existing !== null && typeof existing === 'object' && existing.sessions instanceof Set && existing.woken instanceof Set) {
-      return existing;
+  //
+  // 5.4.0（2026-12-18，`session-3d5d5fac`）：
+  // - 官方 `session-auto-resume` 只标记主会话自己的回合，`origin: subagent` 按设计不标记；
+  //   主会话通常已 `completed` 在等通知，真正在跑的是下级 → 重启没有可恢复标记；
+  // - 即使根会话被官方续跑带起，首回合的直属目录/快照可能还是空（投影冷启动未热），
+  //   旧实现先把一次性名额用掉再 `return`，下一回合不再尝试 → 一个下级都没唤醒。
+  // 所以本版：
+  // 1. 空目录至少二次确认（`EMPTY_CATALOG_CONFIRM_MS` 后重试），目录读不到/服务未就绪按退避
+  //    重试；只有真正读过目录并处理完（或连续两次确认空）才结束本会话的尝试；
+  // 2. 目标不再只靠任务板 owner：被重启打断（turn 未闭合 / `interrupted` / `disposed`）的
+  //    离线直属下级同样恢复；任务板 owner 条件保留以兼容 4.0 行为；
+  // 3. 根会话在 `turn/start` 登记到 `<stateDir>/restart-recovery-roots.json`，供
+  //    `lib/startup-recovery.js` 在宿主启动后主动扫描（由 `index.js` 调度）。
+  const autoResumeState = getRestartAutoResumeState();
+  /** 本 apply 实例拥有的重试定时器（sessionId → timer）；卸载时清理并归还 pending。 */
+  const autoResumeTimers = new Map();
+  let autoResumeDisposed = false;
+  try {
+    if (typeof ctx.effect === 'function') {
+      ctx.effect(() => () => {
+        autoResumeDisposed = true;
+        for (const timer of autoResumeTimers.values()) clearTimeout(timer);
+        for (const sessionId of autoResumeTimers.keys()) autoResumeState.pending.delete(sessionId);
+        autoResumeTimers.clear();
+      }, 'commander-mode: restart recovery retry timers');
     }
-    const created = { sessions: new Set(), woken: new Set() };
-    globalThis[AUTO_RESUME_STATE_KEY] = created;
-    return created;
-  })();
-
-  /** 每个指挥者 agent 最近一次自动恢复报告（运行时上下文渲染用）。 */
-  const autoResumeReports = new WeakMap();
+  } catch (error) {
+    ctx.logger?.debug?.('commander-mode: 注册重启恢复清理失败（忽略）：%o', error);
+  }
 
   /**
-   * 执行一次自动恢复（只由 {@link scheduleRestartAutoResume} 调度）。
+   * 结束某会话的首回合恢复尝试（清除重试计数；之后同一进程不再调度）。
    *
-   * 失败一律不抛：自动恢复失败不能让回合挂掉；结果写进报告，下一轮提示里可见。
+   * @param {string} sessionId - 根会话 id。
+   * @returns {void}
+   */
+  const finishRestartAutoResume = (sessionId) => {
+    autoResumeState.attempts.delete(sessionId);
+    autoResumeState.emptyChecks.delete(sessionId);
+    if (autoResumeDisposed) return;
+    autoResumeState.sessions.add(sessionId);
+  };
+
+  /**
+   * 调度下一次首回合恢复（同一会话同时只有一个 pending 定时器，跨 apply 实例共享）。
    *
    * @param {object} agent - 指挥者 agent。
-   * @param {string} sessionId - 指挥者会话 id。
+   * @param {string} sessionId - 根会话 id。
+   * @param {number} delayMs - 延迟毫秒。
+   * @returns {boolean} 是否已安排；实例已卸载时 false。
+   */
+  const scheduleAutoResumeRun = (agent, sessionId, delayMs) => {
+    if (autoResumeDisposed) return false;
+    if (autoResumeState.pending.has(sessionId)) return true;
+    autoResumeState.pending.add(sessionId);
+    const timer = setTimeout(() => {
+      autoResumeTimers.delete(sessionId);
+      autoResumeState.pending.delete(sessionId);
+      if (autoResumeDisposed) return;
+      autoResumeState.running.add(sessionId);
+      void Promise.resolve(runRestartAutoResume(agent, sessionId)).finally(() => {
+        autoResumeState.running.delete(sessionId);
+      });
+    }, Math.max(0, Number.isFinite(delayMs) ? delayMs : 0));
+    if (timer !== null && typeof timer === 'object' && typeof timer.unref === 'function') timer.unref();
+    autoResumeTimers.set(sessionId, timer);
+    return true;
+  };
+
+  /**
+   * 执行一次首回合恢复：读目录 →（空读时二次确认/退避重试）→ 筛离线下级中被重启打断或
+   * 仍持有未完成团队任务的 → 用 `subagents.sendMessage` 冷恢复。
+   *
+   * @param {object} agent - 指挥者 agent。
+   * @param {string} sessionId - 根会话 id。
    * @returns {Promise<void>} 完成。
    */
   const runRestartAutoResume = async (agent, sessionId) => {
+    if (autoResumeState.sessions.has(sessionId)) return;
     try {
+      if (readOptions()?.autoResumeOnRestart === false) {
+        // 关掉自动恢复时不占用“每会话一次”名额：用户之后重新打开开关，后续回合仍可恢复。
+        autoResumeState.attempts.delete(sessionId);
+        autoResumeState.emptyChecks.delete(sessionId);
+        return;
+      }
+      const attempt = (autoResumeState.attempts.get(sessionId) ?? 0) + 1;
+      autoResumeState.attempts.set(sessionId, attempt);
+      const retryOrGiveUp = (delayMs, reason) => {
+        if (attempt >= MAX_TURN_RECOVERY_ATTEMPTS) {
+          ctx.logger?.debug?.('commander-mode: 首回合恢复未就绪，放弃本次机会（%s）：%s', sessionId, reason);
+          finishRestartAutoResume(sessionId);
+          return;
+        }
+        if (!scheduleAutoResumeRun(agent, sessionId, delayMs)) finishRestartAutoResume(sessionId);
+      };
       const subagents = getService('subagents');
-      if (subagents === undefined || typeof subagents.sendMessage !== 'function') return;
-      const agentsService = getService('agents');
-      let offline = [];
+      if (subagents === undefined || subagents === null || typeof subagents.sendMessage !== 'function') {
+        retryOrGiveUp(turnRecoveryRetryDelay(attempt), 'subagents-unavailable');
+        return;
+      }
       // 优先读直属目录（一次 observeSession，不递归）；读不到再退回 15s 快照。
-      let rows;
-      try {
-        rows = await readDirectChildrenCatalog(sessionId);
-      } catch {
-        rows = undefined;
+      let rows = await readDirectChildrenCatalog(sessionId);
+      let fromSnapshot = false;
+      if (!Array.isArray(rows)) {
+        const snapshot = readChildSnapshot(agent);
+        if (snapshot.offline.length > 0) {
+          // splitChildren / isContinuableChild 已过滤出可续做的离线下级；快照行不带 mode，这里显式标 continuable。
+          rows = snapshot.offline.map((row) => ({ id: row.id, name: row.name, path: row.name, mode: 'continuable', activity: 'inactive' }));
+          fromSnapshot = true;
+        }
       }
-      if (Array.isArray(rows)) {
-        offline = rows
-          .filter((row) => row !== null && typeof row === 'object' && typeof row.id === 'string' && row.id !== '')
-          .filter((row) => row.activity !== 'running')
-          .filter((row) => {
-            try {
-              return agentsService?.get?.(row.id) === undefined;
-            } catch {
-              return true;
-            }
-          })
-          .map((row) => ({ id: row.id, name: typeof row.path === 'string' && row.path !== '' ? row.path : row.id }));
-      } else {
-        offline = readChildSnapshot(agent).offline;
+      if (!Array.isArray(rows)) {
+        retryOrGiveUp(turnRecoveryRetryDelay(attempt), 'catalog-unavailable');
+        return;
       }
-      offline = excludeWoken(offline, [...autoResumeState.woken]);
-      if (offline.length === 0) return;
-      // 4.0.0：只唤醒仍持有未完成团队任务的下级；已完成/无任务的离线下级不再被叫醒。
-      try {
-        const board = getService('agentTeams');
-        if (board !== undefined && typeof board.listTasks === 'function') {
-          const tasks = await Promise.resolve(board.listTasks(agent));
-          if (Array.isArray(tasks)) {
-            const openOwners = new Set(tasks
-              .filter((task) => ['pending', 'in_progress'].includes(task?.status))
-              .map((task) => task?.ownerId)
-              .filter((owner) => typeof owner === 'string' && owner !== ''));
-            offline = offline.filter((row) => openOwners.has(row.id));
+      if (rows.length === 0 && !fromSnapshot) {
+        // 重启后冷启动时目录投影可能还没热：空数组不能直接当“没有下级”。
+        const seenEmpty = autoResumeState.emptyChecks.get(sessionId) ?? 0;
+        if (seenEmpty < 1) {
+          autoResumeState.emptyChecks.set(sessionId, seenEmpty + 1);
+          if (attempt < MAX_TURN_RECOVERY_ATTEMPTS) {
+            if (!scheduleAutoResumeRun(agent, sessionId, EMPTY_CATALOG_CONFIRM_MS)) finishRestartAutoResume(sessionId);
+          } else {
+            finishRestartAutoResume(sessionId);
           }
+          return;
         }
-      } catch (error) {
-        ctx.logger?.debug?.('commander-mode: 重启恢复读取未完成任务失败（忽略）：%o', error);
+        finishRestartAutoResume(sessionId);
+        return;
       }
-      if (offline.length === 0) return;
-
-      let capacity = { running: 0, limit: 0 };
-      try {
-        const observed = typeof subagents.capacityOf === 'function' ? subagents.capacityOf(agent) : undefined;
-        if (observed !== undefined && observed !== null) {
-          capacity = {
-            running: Number.isFinite(observed.running) ? observed.running : 0,
-            limit: Number.isFinite(observed.limit) ? observed.limit : 0,
-          };
-        }
-      } catch (error) {
-        ctx.logger?.debug?.('commander-mode: 读取子代理容量失败（按不限处理）：%o', error);
-      }
-
-      const plan = planAutoResume({
-        offline,
-        running: capacity.running,
-        limit: capacity.limit,
-        alreadyWoken: autoResumeState.woken,
-      });
-      if (plan.targets.length === 0 && plan.waiting.length === 0) return;
-      const result = await resumeOfflineChildren({
+      autoResumeState.emptyChecks.delete(sessionId);
+      const outcome = await recoverOfflineDescendants({
         sender: agent,
-        targets: plan.targets,
-        sendMessage: (sender, targetId, content, options) => subagents.sendMessage(sender, targetId, content, options),
-        woken: autoResumeState.woken,
+        sessionId,
+        rows,
+        getService,
+        logger: ctx.logger,
+        state: autoResumeState,
       });
-      const report = { ...result, waiting: plan.waiting, capacity };
-      autoResumeReports.set(agent, report);
-      // 快照有 15s TTL；立刻刷一次，避免同一批人既出现在「已唤醒」又出现在「离线」清单里。
-      void refreshTeamMembers(agent);
-      if (result.woken.length > 0) {
-        ctx.logger?.info?.(
-          'commander-mode: 重启后自动唤醒 %d 个离线下级（容量 %d/%d，剩余 %d）',
-          result.woken.length, capacity.running, capacity.limit, plan.waiting.length,
-        );
+      if (outcome.status === 'retry') {
+        retryOrGiveUp(turnRecoveryRetryDelay(attempt), outcome.reason ?? 'retry');
+        return;
       }
-      if (result.failed.length > 0) {
-        ctx.logger?.warn?.(
-          'commander-mode: 重启后自动唤醒失败 %d 个：%s',
-          result.failed.length,
-          result.failed.map((row) => `${row.name}(${row.reason})`).join('; '),
-        );
+      finishRestartAutoResume(sessionId);
+      if (outcome.report?.woken?.length > 0) {
+        // 快照有 15s TTL；立刻刷一次，避免同一批人既出现在「已唤醒」又出现在「离线」清单里。
+        void refreshTeamMembers(agent);
       }
     } catch (error) {
       ctx.logger?.warn?.('commander-mode: 重启自动恢复失败（忽略）：%o', error);
+      const attempt = autoResumeState.attempts.get(sessionId) ?? 1;
+      if (attempt < MAX_TURN_RECOVERY_ATTEMPTS) {
+        if (!scheduleAutoResumeRun(agent, sessionId, turnRecoveryRetryDelay(attempt))) finishRestartAutoResume(sessionId);
+      } else {
+        finishRestartAutoResume(sessionId);
+      }
     }
   };
 
   /**
-   * 首回合调度一次自动恢复（每个会话在每个进程里只调度一次）。
+   * 首回合调度恢复（每会话每进程最终只做一次；空读/未就绪会先内部重试）。
    *
    * @param {object} agent - 当前回合的 agent。
    * @returns {void}
    */
   const scheduleRestartAutoResume = (agent) => {
     try {
+      if (autoResumeDisposed) return;
       if (readOptions()?.autoResumeOnRestart === false) return;
       // 只给指挥者：小组长/子智能体的上下文由它自己的父级恢复（避免整棵树每层各唤醒一遍）。
       if (isDelegatedAgent(agent)) return;
       const sessionId = sessionIdOf(agent);
       if (sessionId === undefined) return;
       if (autoResumeState.sessions.has(sessionId)) return;
-      autoResumeState.sessions.add(sessionId);
-      // 放到下一个宏任务：不要在 turn/start 的同步派发栈里做投递。
-      setTimeout(() => { void runRestartAutoResume(agent, sessionId); }, 0);
+      if (autoResumeState.pending.has(sessionId)) return;
+      if (autoResumeState.running.has(sessionId)) return;
+      scheduleAutoResumeRun(agent, sessionId, 0);
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 调度重启自动恢复失败（忽略）：%o', error);
+    }
+  };
+
+  /**
+   * 登记最近活跃的指挥者根会话，供宿主启动恢复扫描（5.4.0）。
+   *
+   * @param {string} sessionId - 根会话 id。
+   * @returns {void}
+   */
+  const recordRestartRoot = (sessionId) => {
+    try {
+      const options = readOptions();
+      // 真配置的 resolveConfig 永远产出 stateDir 字符串；测试替身缺这个键时不碰真实 HOME。
+      if (typeof options?.stateDir !== 'string') return;
+      const file = restartRootIndexFile(options.stateDir);
+      if (file === '') return;
+      recordActiveRoot({ file, rootId: sessionId, now: Date.now(), logger: ctx.logger });
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 登记重启恢复根会话失败（忽略）：%o', error);
     }
   };
 
@@ -1161,7 +1231,7 @@ export function apply(ctx) {
           // 3.2.0：重启自动恢复的**结果**先摆出来（已唤醒谁 / 谁没唤醒 / 失败），
           // 再把「仍离线」的名单作为续做提示。两者都只认 `send_message` 冷恢复通道。
           {
-            const report = autoResumeReports.get(agent);
+            const report = getAutoResumeReport(sessionIdOf(agent));
             if (report !== undefined && report !== null) {
               const autoText = renderAutoResumeNotice({ report });
               if (autoText !== '') {
@@ -2228,6 +2298,7 @@ export function apply(ctx) {
       // 3.2.0：宿主重启后，指挥者的**第一次回合**自动冷恢复离线下级（每会话每进程一次）。
       // 只调度不阻塞：投递放到下一个宏任务，失败也不影响本回合。
       if (event?.type === 'turn/start') {
+        if (!isDelegatedAgent(agent)) recordRestartRoot(sessionId);
         scheduleRestartAutoResume(agent);
       }
       if (event?.type === 'user/message') {
