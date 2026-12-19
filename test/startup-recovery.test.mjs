@@ -38,6 +38,7 @@ import {
   restartRootIndexFile,
   restartShutdownMarkerFile,
   saveRootIndex,
+  snapshotLiveCommanderRoots,
   turnRecoveryRetryDelay,
   writeGracefulShutdownMarker,
 } from '../lib/startup-recovery.js';
@@ -121,6 +122,59 @@ test('5.4.0 根索引：recordActiveRoot 原子写盘、读回、损坏文件按
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('5.5.0 在线根快照：只记录指挥官根，跳过 subagent/委派/其它预设；缺 preset 服务时保守记录', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'commander-root-snapshot-'));
+  const file = restartRootIndexFile(dir);
+  const makeAgent = (id, header = {}) => ({ session: { id, header: { id, ...header } } });
+  const commanderRoot = makeAgent('root-cmd');
+  const standardRoot = makeAgent('root-std');
+  const subagent = makeAgent('sub-1', { origin: 'subagent' });
+  const delegated = makeAgent('child-1', { parentSession: 'root-cmd', delegationDepth: 1 });
+  try {
+    const services = {
+      agents: { list: () => [commanderRoot, standardRoot, subagent, delegated] },
+      agentPresets: { presetForSession: (session) => (session.id === 'root-cmd' ? 'commander' : 'standard') },
+    };
+    const result = snapshotLiveCommanderRoots({
+      getService: (name) => services[name],
+      stateDir: dir,
+      now: () => 4242,
+    });
+    assert.deepEqual(result.recorded, ['root-cmd']);
+    const index = loadRootIndex(file);
+    assert.equal(index.roots['root-cmd'].updatedAt, 4242);
+    assert.equal('root-std' in index.roots, false);
+    assert.equal('sub-1' in index.roots, false);
+    assert.equal('child-1' in index.roots, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 缺 agentPresets 服务 / 投影读取抛错：无法判断实际 preset 时按候选记录（宁可多扫，不漏）。
+  const dir2 = mkdtempSync(join(tmpdir(), 'commander-root-snapshot-fallback-'));
+  try {
+    const services = {
+      agents: { list: () => [commanderRoot, subagent, delegated] },
+      agentPresets: { presetForSession: () => { throw new Error('projection unavailable'); } },
+    };
+    const result = snapshotLiveCommanderRoots({
+      getService: (name) => services[name],
+      stateDir: dir2,
+      now: () => 7,
+    });
+    assert.deepEqual(result.recorded, ['root-cmd']);
+  } finally {
+    rmSync(dir2, { recursive: true, force: true });
+  }
+
+  // 非字符串 stateDir / 缺 agents.list：no-op，不抛。
+  assert.deepEqual(snapshotLiveCommanderRoots({ getService: () => undefined, stateDir: undefined }), { recorded: [] });
+  assert.deepEqual(
+    snapshotLiveCommanderRoots({ getService: () => ({ agents: {} }), stateDir: dir }),
+    { recorded: [] },
+  );
 });
 
 // ------------------------------------------------------ 目录与中断判定 ---
@@ -626,7 +680,7 @@ test('5.4.0 index 接线：apply 安排启动扫描，并按根索引唤醒被�
   const sent = [];
   const rootAgent = { id: rootId, session: { id: rootId, header: { id: rootId } } };
   const services = {
-    agents: { get: () => undefined, list: () => [] },
+    agents: { get: () => undefined, list: () => [rootAgent] },
     sessionController: { resolveAgent: async () => ({ agent: rootAgent }) },
     sessionQuery: {
       observeSession: async () => ({
@@ -691,7 +745,8 @@ test('5.4.0 index 接线：apply 安排启动扫描，并按根索引唤醒被�
   assert.equal(sent.length, 1, `应唤醒被打断的下级，实际 ${JSON.stringify(sent)}`);
   assert.equal(sent[0].targetId, childId);
   assert.equal(sent[0].sender, rootAgent);
-  // 卸载清理：调用 apply 注册的 effect disposer，应写出优雅关停标记供下次启动区分 aborted/parent。
+  // 卸载清理：调用 apply 注册的 effect disposer，应重新快照在线根并写出优雅关停标记。
+  rmSync(restartRootIndexFile(dir), { force: true });
   for (const dispose of disposers) {
     try {
       dispose();
@@ -699,12 +754,14 @@ test('5.4.0 index 接线：apply 安排启动扫描，并按根索引唤醒被�
       // 其他效果的清理不影响本断言。
     }
   }
+  const index = loadRootIndex(restartRootIndexFile(dir));
+  assert.ok(index.roots[rootId], '关停快照必须把在线根会话写入根索引');
   const marker = JSON.parse(readFileSync(join(dir, RESTART_SHUTDOWN_MARKER_FILE), 'utf8'));
   assert.equal(Number.isFinite(marker.at) && marker.at > 0, true);
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('5.4.1 README 防漂移：当前恢复语义与根索引登记时点限制必须写明', () => {
+test('5.5.0 README 防漂移：当前恢复语义与根索引登记时点限制必须写明', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   for (const phrase of [
     "mode: 'continuable'",
@@ -712,8 +769,8 @@ test('5.4.1 README 防漂移：当前恢复语义与根索引登记时点限制�
     'aborted + parent',
     'restart-recovery-roots.json',
     '重启恢复根索引的登记时点',
-    '根索引在指挥者根会话每次 `turn/start` 时登记',
-    '尚未产生过根回合的旧会话不会被启动扫描主动恢复',
+    '根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记',
+    '从未产生过根回合且未被 apply/关停快照覆盖到的旧冷会话不会被启动扫描主动恢复',
     '官方续跑或用户打开触发的首回合恢复仍在该回合生效',
   ]) {
     assert.ok(readme.includes(phrase), `README 缺少当前恢复语义或边界：${phrase}`);

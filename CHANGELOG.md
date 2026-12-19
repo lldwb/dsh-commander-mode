@@ -1,3 +1,20 @@
+## 5.5.0 — 2026-12-19
+
+**功能改造**：根索引增加 apply / 优雅关停快照兜底，修复「preset 子行 `agent.js` 未重载时，重启后的启动扫描读不到根会话、无法自动唤醒下级」的漏恢复边界。
+
+- **根索引快照（`lib/startup-recovery.js` / `index.js`）**：新增 `snapshotLiveCommanderRoots`——在顶层插件 apply（含热载）与优雅卸载清理时，通过 `agents.list()` 枚举当前在线根会话并登记到 `<stateDir>/restart-recovery-roots.json`，不再只依赖 preset 子行 `agent.js` 的 `turn/start` 监听。卸载时先快照根索引，再写 `restart-recovery-shutdown.json` 关停标记。
+- **过滤规则**：跳过 `origin === 'subagent'`、带 `parentSession`、`delegationDepth > 0` 的委派会话；优先用 `agentPresets.presetForSession(session)` 的投影判断实际 preset（明确不是 `commander` 才跳过），投影服务缺失或抛错时按候选保守记录（宁可多扫，不漏）。
+- **事故背景**：2026-12-19 重启后 `session-63e55a6e` 未自动恢复——它关停前最后一个根回合已 `completed`，官方 `session-auto-resume` 按 `wasInterrupted` 正确跳过（`session_auto_resume.json` 里的 `running` 标记是 stale marker）；5 个直属下级在 15:59:03 被中断，但旧宿主只热载了顶层 `index.js`，preset 子行 `agent.js` 仍是旧代码，根索引在关停前没有写入记录，新宿主启动扫描读不到该根会话。改为快照兜底后，即使子行监听未重载，只要顶层 `index.js` 在运行，apply/关停都能登记在线指挥官根；下次重启启动扫描即可恢复。详见 `docs/retrospective-5.5.0.md`。
+- **测试（`test/startup-recovery.test.mjs`）**：新增在线根快照单测（只记录指挥官根、跳过 subagent/委派/其它预设、投影抛错保守记录、缺服务/非法 stateDir no-op）；index 接线用例补「卸载前删除根索引 → disposer 重新快照写入」断言；README 防漂移短语同步。
+- **README**：更新重启恢复说明与「重启恢复根索引的登记时点」限制（`turn/start`、apply、优雅关停快照；从未产生根回合且未被快照覆盖的旧冷会话仍不在扫描范围）。
+- **版本**：`package.json` 5.4.1 → 5.5.0（新增快照兜底行为，功能改造档）。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**687 项通过 / 0 失败**（5.4.1 的 686 + 1）。
+- `check-plugin-lint` / `check-plugin-locale` / `check-tool-names` / `check-client-bundle` 全部通过；`check-plugin-release --remote --github` 通过。
+- 复盘：`docs/retrospective-5.5.0.md`（含 63e55a6e 时间线证据、快重启覆盖边界、反例与关于约定自身）；配套 `dsh-plugin-devkit` 1.28.0 的 `devkit_fast_restart` 可达性预检拒绝 preset 子行动态模块并给出完整重启提示。
+
 ## 5.4.1 — 2026-12-18
 
 **补丁**：5.4.0 复盘沉淀与文档收口——README 补充根索引登记时点限制，新增复盘文档与 README 防漂移测试；无运行时代码变更。

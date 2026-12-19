@@ -40,6 +40,7 @@ import { installTimelineMode } from './lib/timeline-mode.js';
 import {
   createStartupRecovery,
   rememberGracefulShutdown,
+  snapshotLiveCommanderRoots,
   writeGracefulShutdownMarker,
 } from './lib/startup-recovery.js';
 
@@ -168,10 +169,21 @@ export function apply(ctx, config) {
   //   空目录/服务未就绪会按轮确认重试，不会一次空读就吞掉恢复机会。
   try {
     const startupOptions = resolveConfig(config).options;
+    const startupService = (serviceName) => (typeof ctx.get === 'function' ? ctx.get(serviceName) : undefined);
     rememberGracefulShutdown(startupOptions.stateDir);
+    // 5.5.0：apply（含热载）时把当前在线的指挥官根快照进索引，不依赖 preset 子行是否已重载。
+    try {
+      snapshotLiveCommanderRoots({
+        getService: startupService,
+        stateDir: startupOptions.stateDir,
+        logger: ctx.logger,
+      });
+    } catch (error) {
+      ctx.logger?.debug?.('commander-mode: 启动时快照根会话失败（忽略）：%o', error);
+    }
     const recovery = createStartupRecovery({
       getOptions: () => resolveConfig(config).options,
-      getService: (serviceName) => (typeof ctx.get === 'function' ? ctx.get(serviceName) : undefined),
+      getService: startupService,
       logger: ctx.logger,
     });
     if (typeof ctx.effect === 'function') {
@@ -179,12 +191,26 @@ export function apply(ctx, config) {
         const stop = recovery.start();
         return () => {
           stop();
-          // 5.4.0：记下优雅关停时间，供下次启动判断子级 `aborted/parent` 是关停取消还是主动中断。
+          // 5.5.0：优雅卸载时先快照在线指挥官根，再写关停时间标记。
+          // 事故背景：preset 子行 agent.js 若未重载（只热载了顶层 index.js），turn/start 不会写根索引，
+          // 启动扫描就找不到本应恢复的根会话；顶层清理里的快照可以补上这一层。
           try {
             const current = resolveConfig(config).options;
-            if (typeof current?.stateDir === 'string') writeGracefulShutdownMarker(current.stateDir);
+            if (typeof current?.stateDir === 'string') {
+              try {
+                snapshotLiveCommanderRoots({
+                  getService: startupService,
+                  stateDir: current.stateDir,
+                  logger: ctx.logger,
+                });
+              } catch (error) {
+                ctx.logger?.debug?.('commander-mode: 关停前快照根会话失败（忽略）：%o', error);
+              }
+              // 5.4.0：记下优雅关停时间，供下次启动判断子级 `aborted/parent` 是关停取消还是主动中断。
+              writeGracefulShutdownMarker(current.stateDir);
+            }
           } catch {
-            // 关停标记写入失败不影响卸载。
+            // 关停标记/快照失败不影响卸载。
           }
         };
       }, 'commander-mode: startup restart recovery');
