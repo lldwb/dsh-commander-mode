@@ -2631,6 +2631,27 @@ export function apply(ctx) {
         return channelDecision;
       }
 
+      // `session_resume_subagents` 不在指挥者 allow-list，但它的专属指引（冷恢复通道 +
+      // 启动扫描/首回合恢复 + 空闲根自动恢复提示）必须先于通用 allow-list 拒绝返回，
+      // 否则模型只能看到笼统的「只能安排任务」，永远读不到可执行出路。
+      if (toolName === 'session_resume_subagents' && !isDelegatedAgent(exec?.agent)) {
+        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 session_resume_subagents（遍历子会话树，实测最长 21 分钟）');
+        return {
+          kind: 'deny',
+          reason: [
+            '**不要用 `session_resume_subagents`**：它要遍历整棵子会话树（`observeSession`），',
+            '大会话上一次 **530 秒中位、最长 1279 秒**——跑的时候你的回合发不出任何东西。',
+            '',
+            '改用这条：',
+            '1）离线下级：**直接用 `send_message` 发一条**——运行时会把它**冷恢复**，下一步接着做；',
+            '2）重启后：启动扫描/首回合会自动唤醒被打断或持有未完成任务的离线下级（见「重启自动恢复」段）；',
+            '   若没有可唤醒的下级但任务板仍有未完成任务，启动扫描会直接给你一条「宿主重启后自动恢复」提示，按提示继续即可；',
+            '   仍没被唤醒的用 `send_message` 补；',
+            '3）确实没有可复用的，才用 `subagent` 新建，任务书里写清上一棒、产物路径与验收。',
+          ].join('\n'),
+        };
+      }
+
       // 4.0.0：指挥官工具 allow-list。不依赖启动时一次 restrict 快照，
       // skill 动态带出的执行工具（cua_run_code / document_* / ssh_* …）同样在这里被拒。
       {
@@ -2778,39 +2799,6 @@ export function apply(ctx) {
             ].join('\n'),
           };
         }
-      }
-
-      // 1.73.0：**禁止指挥者用 `session_resume_subagents`**（与 1.72.0 的 reassign 同一个病根）。
-      //
-      // 实测（2026-12-02，两个会话最近 4 小时窗口）：
-      // - 8ec2b056：`team_task_update`（reassign）p50 **408 秒**、max 698 秒；
-      // - 6b630cba：`session_resume_subagents` p50 **530 秒**、max **1279 秒**（21 分钟），
-      //   `list_agents` p50 518 秒。
-      //
-      // 这几个工具的共同点：都要**遍历子会话目录 / 观察父会话**（`observeSession`）。
-      // 父会话 4.7 万事件、100+ 子会话时就是分钟级，而它跑的时候用户什么都发不进来。
-      //
-      // 指挥者不需要它：冷掉的小组长用 `send_message` **冷恢复**即可（运行时的续做通道），
-      // 这也是 `lib/restart-recovery.js` 首回合自动唤醒用的通道。
-      //
-      // 3.2.0 纠正：旧文案写着「重启后的恢复本来就走新建 + 复用仍在的，不需要把旧会话捞回来」，
-      // 被模型理解成「离线的旧小组长不用恢复」。现场 `session-226682a2` 重启后 10 个离线下级
-      // 一个都没恢复，用户看到并行度 3/16。所以这里必须把正确通道说清楚。
-      if (toolName === 'session_resume_subagents' && !isDelegatedAgent(exec?.agent)) {
-        ctx.logger?.info?.('commander-mode: 拒绝指挥者的 session_resume_subagents（遍历子会话树，实测最长 21 分钟）');
-        return {
-          kind: 'deny',
-          reason: [
-            '**不要用 `session_resume_subagents`**：它要遍历整棵子会话树（`observeSession`），',
-            '大会话上一次 **530 秒中位、最长 1279 秒**——跑的时候你的回合发不出任何东西。',
-            '',
-            '改用这条：',
-            '1）离线下级：**直接用 `send_message` 发一条**——运行时会把它**冷恢复**，下一步接着做；',
-            '2）重启后：插件已在首回合自动唤醒被中断的直属下级（见「重启自动恢复」段），',
-            '   你只需要按它们的回报继续；没唤醒的用 `send_message` 补；',
-            '3）确实没有可复用的，才用 `subagent` 新建，任务书里写清上一棒、产物路径与验收。',
-          ].join('\n'),
-        };
       }
 
       // 1.80.0：**同样禁止指挥者用 `list_agents`**（1.73.0 的注释里已经量到它 p50 518 秒，

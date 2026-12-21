@@ -1,3 +1,16 @@
+## 5.6.1 — 2026-12-21
+
+**补丁**：模型可见的 `session_resume_subagents` 拒因与 5.6.0 重启恢复语义对齐，并把该拒因移到通用 allow-list 之前——接线测试发现它原本永远不可达。
+
+- **`agent.js` 拒因前置**：`session_resume_subagents` 不在指挥者 allow-list，旧顺序先被通用「指挥官只能安排任务」拦下；现在在 allow-list 判定前返回专属拒因，模型才能真正看到可执行出路。
+- **拒因文案**：写清「启动扫描/首回合会自动唤醒被打断或持有未完成任务的离线下级；若没有可唤醒的下级但任务板仍有未完成任务，启动扫描会直接给你一条「宿主重启后自动恢复」提示，按提示继续即可；仍没被唤醒的用 `send_message` 补」。
+- **测试（`test/32-user-facing-rules.test.mjs`）**：用真实 `apply()` + `tools/pre-execute` 监听器验证拒因返回（不是纯函数复刻），断言新语义与 `send_message` 通道存在、旧单通道措辞不再出现。
+- **版本**：5.6.0 → 5.6.1（补丁档）。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**697 项通过 / 0 失败**（5.6.0 的 696 + 新增拒因接线 1）；`check-plugin-lint` / locale / tool-names / client-bundle / `check-plugin-release --remote --github` 通过。
+
 ## 5.6.0 — 2026-12-21
 
 **功能改造**：启动扫描补齐「空闲指挥官根会话仍有未完成任务」场景，并修复仅存在任务 owner 候选时离线根被提前跳过的缺陷。

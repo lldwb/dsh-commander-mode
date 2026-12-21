@@ -182,6 +182,18 @@ test('1.99.17：args 是 JSON 字符串时同样解析（两种形态都要处�
   assert.deepEqual(broken.decision, { kind: 'allow' });
 });
 
+test('5.6.1：session_resume_subagents 拒因写清启动扫描/首回合与空闲根自动恢复，不保留旧单通道措辞', async () => {
+  const { listener } = boot();
+  const { decision, nextCalls } = await decide(listener, 'session_resume_subagents', LEAD, {});
+  assert.equal(decision.kind, 'deny');
+  assert.equal(nextCalls, 0, '拒绝时不得调用 next');
+  assert.ok(decision.reason.includes('启动扫描/首回合'), decision.reason);
+  assert.ok(decision.reason.includes('被打断或持有未完成任务的离线下级'), decision.reason);
+  assert.ok(decision.reason.includes('宿主重启后自动恢复'), '必须说明无下级可恢复时启动扫描会通知根');
+  assert.ok(decision.reason.includes('send_message'), '仍要给出可执行的补唤醒通道');
+  assert.equal(decision.reason.includes('首回合自动唤醒被中断的直属下级'), false, '旧的单通道措辞已过时');
+});
+
 // ---------------------------------------------------------------- 配置可达 ---
 
 test('1.99.17：配置三处同步——schema 默认 / resolveConfig / makeSettings 都能读到 true', () => {
