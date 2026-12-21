@@ -1,3 +1,23 @@
+## 5.6.0 — 2026-12-21
+
+**功能改造**：启动扫描补齐「空闲指挥官根会话仍有未完成任务」场景，并修复仅存在任务 owner 候选时离线根被提前跳过的缺陷。
+
+- **问题（12-21 09:09 重启）**：目标指挥官根会话的上一回合（turn 171）已于前一晚 `completed`，7 个直属下级全部 `completed`/离线；团队任务板仍有 `task-12`、`task-22` 两个 `pending` 且无 owner 的任务。官方 `session-auto-resume` 不恢复已 `completed` 的根回合；启动扫描只找「被打断」或「持有未完成任务 owner」的离线直属下级，没有发现可恢复对象就直接结束，根会话因此一直空闲到用户手动发「dsh重启，继续任务」。
+- **历史证据**：12-19 16:00 → 12-21 04:43 期间实测 21 次下级自动唤醒均发生在根会话进入回合（官方续跑或用户手动消息）之后；没有一次由启动扫描先叫醒空闲根。另有多次重启是宿主 JS heap out of memory 崩溃，优雅关停快照未执行，根索引依靠 `turn/start` 登记。
+- **启动投影读取（`lib/startup-recovery.js`）**：新增 `readDirectChildProjection`，一次 `observeSession` 同时读取 `subagentCatalog` 与 `agentTeam` 投影任务；`readDirectChildRows` 保持原返回值兼容。`readOpenBoardTasks` / `filterOpenBoardTasks` / `openOwnerIdsOf` 提供统一未完成任务筛选。
+- **仅 owner 候选修复**：离线根没有被打断下级、但任务板仍有 `pending` / `in_progress` 任务 owner 时，不再在 `collectInterruptedChildIds` 为空时提前 `settled`；会解析根并通过 `agentTeams` 投影唤醒离线的 owner 下级。
+- **空闲根自动恢复**：没有可恢复的离线下级（或候选下级投递失败）、任务板仍有未完成任务、且根最近回合为 `completed` 时，启动扫描用 `rootAgent.followup()` 注入一条 `source.kind = 'dsh-commander-mode'`、摘要「宿主重启后自动恢复」的提示（`buildRootAutoResumeText`，最多列出 5 项未完成任务并区分 owner/无 owner）。消息明确要求能继续就继续，只剩用户操作（UAC、登录、确认）就说明等待，不重复已完成工作。每个根每进程只注入一次（共享状态 `rootWoken`）；根 `running`、回合开放/被打断、`aborted` 或无法判断边界时不注入；`autoResumeOnRestart=false` 仍完全关闭。已成功唤醒下级时优先由下级回报触发根回合，不额外注入根提示；候选下级只是在排队等并发名额时也不抢在子级前唤醒根。
+- **测试**：`test/startup-recovery.test.mjs` 新增投影读取、任务板/文本、回合边界、`wakeIdleRootAgent` 各分支、仅 owner 离线根恢复、空闲根 followup、根被打断不注入、无任务不冷启动根等用例；README 防漂移短语同步。
+- **README**：更新重启恢复、`autoResumeOnRestart`、根索引登记时点（崩溃/强杀不执行优雅关停快照）说明；新增 `docs/retrospective-5.6.0.md` 记录取证、根因、修复与边界。
+- **版本**：`package.json` 5.5.0 → 5.6.0（功能改造档）。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**696 项通过 / 0 失败**；`check-plugin-lint` / `check-plugin-locale` / `check-tool-names` / `check-client-bundle` 通过；`check-plugin-release --remote --github` 通过。
+- 真实 Loader web 沙箱（`dsh-commander-mode@5.6.0` + 真实根日志 + 根索引）：
+  - 空闲根场景：启动扫描在无根回合时向根写入 `user/message {source:{kind:'dsh-commander-mode',form:'notice',summary:'宿主重启后自动恢复'}}`，列出 task-12/task-22 未完成任务并进入 turn 189；模型调用因沙箱未装 `sub2api` provider 适配器以 `NO_ADAPTER` 结束（部署缺口，不是插件失败）。
+  - 仅 owner 场景：复制真实离线下级日志后，owner 下级收到 `agent-message` 正文「宿主重启后自动恢复」并进入 turn 24；根随后收到 `subagent-settled` 通知进入 turn 190；同样止于沙箱 `NO_ADAPTER`。
+
 ## 5.5.0 — 2026-12-19
 
 **功能改造**：根索引增加 apply / 优雅关停快照兜底，修复「preset 子行 `agent.js` 未重载时，重启后的启动扫描读不到根会话、无法自动唤醒下级」的漏恢复边界。

@@ -19,18 +19,26 @@ import { apply as applyHost, Config } from '../index.js';
 import {
   GRACEFUL_PARENT_ABORT_WINDOW_MS,
   MAX_TRACKED_ROOTS,
+  ROOT_AUTO_RESUME_MAX_TASKS,
+  ROOT_AUTO_RESUME_SOURCE_KIND,
   ROOT_INDEX_TTL_MS,
   RESTART_SHUTDOWN_MARKER_FILE,
+  buildRootAutoResumeText,
   collectInterruptedChildIds,
   createStartupRecovery,
+  filterOpenBoardTasks,
   isSessionTurnInterrupted,
+  lastTurnOutcome,
   loadRootIndex,
   markRootActive,
   normalizeCatalogRows,
   normalizeRootIndex,
   offlineRecoveryRows,
+  openOwnerIdsOf,
   pruneRootIndex,
+  readDirectChildProjection,
   readDirectChildRows,
+  readOpenBoardTasks,
   readOpenBoardOwnerIds,
   recordActiveRoot,
   recoverOfflineDescendants,
@@ -40,6 +48,7 @@ import {
   saveRootIndex,
   snapshotLiveCommanderRoots,
   turnRecoveryRetryDelay,
+  wakeIdleRootAgent,
   writeGracefulShutdownMarker,
 } from '../lib/startup-recovery.js';
 import {
@@ -218,6 +227,31 @@ test('5.4.0 目录：readDirectChildRows 观察一次即释放，缺服务/抛�
   }), undefined);
 });
 
+test('5.6.0 目录：readDirectChildProjection 同时取 subagentCatalog 与 agentTeam 任务，仍只释放一次', async () => {
+  let disposed = 0;
+  const projection = await readDirectChildProjection({
+    sessionId: 'root-projection',
+    getService: makeServices({
+      sessionQuery: {
+        observeSession: async () => ({
+          projections: {
+            values: {
+              subagentCatalog: [{ id: 'c-proj', name: 'lead-proj', mode: 'continuable' }],
+              agentTeam: { enabled: true, tasks: [{ id: 'task-1', status: 'pending', subject: '待办' }] },
+            },
+          },
+          [Symbol.dispose]: () => { disposed += 1; },
+        }),
+      },
+    }),
+  });
+  assert.equal(projection.rows.length, 1);
+  assert.equal(projection.rows[0].mode, 'continuable');
+  assert.deepEqual(projection.tasks.map((task) => task.id), ['task-1']);
+  assert.equal(disposed, 1);
+  assert.equal(await readDirectChildProjection({ sessionId: 'root-missing', getService: makeServices({}) }), undefined);
+});
+
 test('5.4.0 中断判定：open / interrupted / disposed 算；completed / user abort 不算', () => {
   assert.equal(isSessionTurnInterrupted(eventsInterrupted()), true);
   assert.equal(isSessionTurnInterrupted([
@@ -307,6 +341,56 @@ test('5.4.0 任务板 owner：只认 pending/in_progress 且 ownerId 非空；�
   assert.deepEqual([...owners].sort(), ['lead-1', 'lead-2']);
   assert.equal((await readOpenBoardOwnerIds(undefined, {})).size, 0);
   assert.equal((await readOpenBoardOwnerIds({ listTasks: async () => { throw new Error('x'); } }, {})).size, 0);
+});
+
+test('5.6.0 任务板：过滤 pending/in_progress、owner 去重；读不到返回 undefined，文本列出未完成任务', async () => {
+  const tasks = [
+    { id: 't-1', status: 'pending', subject: '等用户确认升级', ownerName: 'deploy' },
+    { id: 't-2', status: 'in_progress', subject: '实现根恢复', ownerId: 'lead-1', ownerName: 'lead-1' },
+    { id: 't-3', status: 'completed', subject: '已完成' },
+    { id: 't-4', status: 'deleted', subject: '已删除' },
+    null,
+  ];
+  assert.deepEqual(filterOpenBoardTasks(tasks).map((task) => task.id), ['t-1', 't-2']);
+  assert.deepEqual([...openOwnerIdsOf(tasks)], ['lead-1']);
+  const read = await readOpenBoardTasks({ listTasks: async () => tasks }, {});
+  assert.deepEqual(read.map((task) => task.id), ['t-1', 't-2']);
+  assert.equal(await readOpenBoardTasks(undefined, {}), undefined);
+  assert.equal(await readOpenBoardTasks({ listTasks: async () => { throw new Error('x'); } }, {}), undefined);
+  assert.equal(await readOpenBoardTasks({ listTasks: async () => 'bad' }, {}), undefined);
+
+  const text = buildRootAutoResumeText(tasks);
+  assert.ok(text.includes('t-1 [pending] 等用户确认升级（无 owner）'));
+  assert.ok(text.includes('t-2 [in_progress] 实现根恢复（owner=lead-1）'));
+  assert.ok(text.includes('用户'));
+  assert.ok(!text.includes('t-3') && !text.includes('t-4'));
+  assert.ok(!text.includes('t-3 [completed]'), '提示不能把 completed 当作未完成');
+
+  const many = Array.from({ length: ROOT_AUTO_RESUME_MAX_TASKS + 2 }, (_, index) => ({
+    id: `task-${index + 1}`,
+    status: 'pending',
+    subject: `主题-${index + 1}`,
+  }));
+  const longText = buildRootAutoResumeText(many);
+  assert.ok(longText.includes('task-1') && longText.includes(`task-${ROOT_AUTO_RESUME_MAX_TASKS}`));
+  assert.ok(!longText.includes(`task-${ROOT_AUTO_RESUME_MAX_TASKS + 1}`), '超出的任务不逐条列出');
+  assert.ok(longText.includes('另有 2 项未列出'));
+  assert.ok(longText.length < 1600);
+});
+
+test('5.6.0 回合边界：lastTurnOutcome 区分 completed / aborted / interrupted / unknown', () => {
+  assert.equal(lastTurnOutcome(eventsCompleted()), 'completed');
+  assert.equal(lastTurnOutcome(eventsInterrupted()), 'interrupted');
+  assert.equal(lastTurnOutcome([
+    { type: 'turn/start', seq: 1 },
+    { type: 'turn/end', seq: 2, data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } },
+  ]), 'aborted');
+  assert.equal(lastTurnOutcome([
+    { type: 'turn/start', seq: 1 },
+    { type: 'turn/end', seq: 2, data: { reason: { kind: 'interrupted' } } },
+  ]), 'interrupted');
+  assert.equal(lastTurnOutcome([]), 'unknown');
+  assert.equal(lastTurnOutcome(undefined), 'unknown');
 });
 
 test('5.4.0 中断探测：跳过 owner、最多探测 maxProbes 个、异常按未中断', async () => {
@@ -439,6 +523,98 @@ test('5.4.0 重试退避：按尝试序号翻倍并封顶 5 秒', () => {
   assert.equal(turnRecoveryRetryDelay(0), 900);
 });
 
+test('5.6.0 空闲根自唤醒：只对 completed 且未完成任务的根投递一次 followup；running/interrupted/aborted 不投', async () => {
+  const state = getRestartAutoResumeState();
+  const rootId = uid('wake-idle-root');
+  const openTasks = [
+    { id: 'task-12', status: 'pending', subject: '独立验收安装器', ownerName: 'verifier' },
+    { id: 'task-22', status: 'in_progress', subject: '只读验证升级', ownerId: 'lead-2', ownerName: 'lead-2' },
+    { id: 'task-done', status: 'completed', subject: '已完成' },
+  ];
+  const followups = [];
+  const rootAgentFor = (events, status = 'idle') => ({
+    status,
+    session: { id: rootId, header: { id: rootId }, snapshotEvents: () => events },
+    followup: (message) => { followups.push(message); },
+  });
+
+  const running = await wakeIdleRootAgent({
+    rootId,
+    rootAgent: rootAgentFor(eventsCompleted(), 'running'),
+    openTasks,
+    state,
+  });
+  assert.equal(running.woken, false);
+  assert.equal(running.reason, 'root-running');
+  assert.equal(followups.length, 0);
+
+  const interrupted = await wakeIdleRootAgent({
+    rootId,
+    rootAgent: rootAgentFor(eventsInterrupted()),
+    openTasks,
+    state,
+  });
+  assert.equal(interrupted.woken, false);
+  assert.equal(interrupted.reason, 'root-turn-interrupted');
+
+  const aborted = await wakeIdleRootAgent({
+    rootId,
+    rootAgent: rootAgentFor([
+      { type: 'turn/start', seq: 1 },
+      { type: 'turn/end', seq: 2, time: 3, data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } },
+    ]),
+    openTasks,
+    state,
+  });
+  assert.equal(aborted.woken, false);
+  assert.equal(aborted.reason, 'root-turn-aborted');
+  assert.equal(followups.length, 0);
+  assert.equal((await wakeIdleRootAgent({
+    rootId,
+    rootAgent: { session: { snapshotEvents: () => eventsCompleted() } },
+    openTasks,
+    state,
+  })).reason, 'followup-unavailable');
+  assert.equal((await wakeIdleRootAgent({
+    rootId: uid('wake-idle-none'),
+    rootAgent: rootAgentFor(eventsCompleted()),
+    openTasks: [{ id: 'done', status: 'completed' }],
+    state,
+  })).reason, 'no-open-tasks');
+
+  const ok = await wakeIdleRootAgent({
+    rootId,
+    rootAgent: rootAgentFor(eventsCompleted()),
+    openTasks,
+    state,
+    now: 777,
+  });
+  assert.equal(ok.woken, true);
+  assert.equal(ok.at, 777);
+  assert.equal(followups.length, 1);
+  const message = followups[0];
+  assert.equal(message.role, 'user');
+  assert.equal(typeof message.id, 'string');
+  assert.ok(message.id.length >= 16);
+  assert.equal(message.source.kind, ROOT_AUTO_RESUME_SOURCE_KIND);
+  assert.equal(message.source.summary, '宿主重启后自动恢复');
+  const text = message.content[0].text;
+  assert.ok(text.includes('task-12 [pending] 独立验收安装器（无 owner）'));
+  assert.ok(text.includes('task-22 [in_progress] 只读验证升级（owner=lead-2）'));
+  assert.ok(text.includes('宿主重启后自动恢复'));
+  assert.ok(!text.includes('task-done'));
+
+  const again = await wakeIdleRootAgent({
+    rootId,
+    rootAgent: rootAgentFor(eventsCompleted()),
+    openTasks,
+    state,
+  });
+  assert.equal(again.woken, false);
+  assert.equal(again.reason, 'already-woken');
+  assert.equal(followups.length, 1, '同一进程同一根只投一次');
+});
+
 // ------------------------------------------------------ 启动恢复控制器 ---
 
 /**
@@ -448,9 +624,21 @@ test('5.4.0 重试退避：按尝试序号翻倍并封顶 5 秒', () => {
  * @param {Function | object[]} [options.rowsByCall] - `(call, childId) => rows`；缺省返回一个离线下级。
  * @param {boolean} [options.resolveFails] - `resolveAgent` 是否失败。
  * @param {boolean} [options.autoResume] - 开关。
+ * @param {Function | object[]} [options.tasksByCall] - `(call) => tasks` 或固定任务数组（投影到 `agentTeam`）。
+ * @param {Function | object[]} [options.childEvents] - 下级日志事件（默认被打断）。
+ * @param {object[]} [options.rootEvents] - 根会话事件（默认已完成回合）。
+ * @param {boolean} [options.sendFails] - 下级投递通道是否抛错。
  * @returns {object} 夹具。
  */
-function makeStartupFixture({ rowsByCall, resolveFails = false, autoResume = true } = {}) {
+function makeStartupFixture({
+  rowsByCall,
+  resolveFails = false,
+  autoResume = true,
+  tasksByCall,
+  childEvents,
+  rootEvents = eventsCompleted(),
+  sendFails = false,
+} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'commander-startup-recovery-'));
   const rootId = uid('startup-root');
   const childId = uid('startup-child');
@@ -458,8 +646,22 @@ function makeStartupFixture({ rowsByCall, resolveFails = false, autoResume = tru
   const timers = [];
   const calls = { resolve: 0, send: 0, readSession: 0, observe: 0 };
   const sent = [];
-  const rootAgent = { id: rootId, session: { id: rootId, header: { id: rootId } } };
+  const followups = [];
+  const rootAgent = {
+    id: rootId,
+    status: 'idle',
+    session: {
+      id: rootId,
+      header: { id: rootId },
+      snapshotEvents: () => rootEvents,
+    },
+    followup: (message) => {
+      followups.push(message);
+      return undefined;
+    },
+  };
   let observeCall = 0;
+  const tasksForCall = (call) => (typeof tasksByCall === 'function' ? tasksByCall(call, childId) : tasksByCall);
   const services = {
     agents: { get: () => undefined },
     sessionController: {
@@ -474,20 +676,27 @@ function makeStartupFixture({ rowsByCall, resolveFails = false, autoResume = tru
         observeCall += 1;
         const specs = typeof rowsByCall === 'function' ? rowsByCall(observeCall, childId) : rowsByCall;
         const rows = Array.isArray(specs) ? specs : [{ id: childId, name: 'lead-startup', mode: 'continuable' }];
+        const tasks = tasksForCall(observeCall);
         return {
-          projections: { values: { subagentCatalog: rows } },
+          projections: {
+            values: {
+              subagentCatalog: rows,
+              ...(Array.isArray(tasks) ? { agentTeam: { enabled: true, tasks } } : {}),
+            },
+          },
           [Symbol.dispose]: () => {},
         };
       },
       readSession: async () => {
         calls.readSession += 1;
-        return { events: eventsInterrupted() };
+        return { events: typeof childEvents === 'function' ? childEvents() : (childEvents ?? eventsInterrupted()) };
       },
     },
-    agentTeams: { listTasks: async () => [] },
+    agentTeams: { listTasks: async () => tasksForCall(observeCall) ?? [] },
     subagents: {
       capacityOf: () => ({ running: 0, limit: 5 }),
       sendMessage: async (sender, targetId, content) => {
+        if (sendFails) throw new Error('child unavailable');
         calls.send += 1;
         sent.push({ sender, targetId, content });
         return `msg-${targetId}`;
@@ -514,7 +723,7 @@ function makeStartupFixture({ rowsByCall, resolveFails = false, autoResume = tru
     now: () => 1000,
   });
   return {
-    dir, rootId, childId, sent, calls, timers, controller,
+    dir, rootId, childId, sent, calls, timers, controller, followups, rootAgent,
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -670,6 +879,136 @@ test('5.4.0 启动恢复：同一 stateDir 同时只有一个控制器持锁调�
   }
 });
 
+test('5.6.0 启动恢复：离线根无被打断下级、仅任务 owner 离线时仍解析根并冷唤醒 owner', async () => {
+  const fx = makeStartupFixture({
+    rowsByCall: (_, childId) => [{ id: childId, name: 'lead-owner-only', mode: 'continuable' }],
+    childEvents: eventsCompleted(),
+    rootEvents: eventsCompleted(),
+    tasksByCall: (_, childId) => [
+      { id: 'task-owner-only', status: 'in_progress', subject: '交给离线下级', ownerId: childId },
+      { id: 'task-done', status: 'completed', subject: '已完成' },
+    ],
+  });
+  try {
+    fx.controller.start();
+    fx.timers[0].fn();
+    await flush(12);
+    assert.equal(fx.calls.observe, 1);
+    assert.equal(fx.calls.resolve, 1, '仅 owner 候选也必须解析根，不能提前 settled');
+    assert.equal(fx.calls.readSession, 0, 'owner 候选无需探测被打断状态');
+    assert.equal(fx.calls.send, 1, '必须冷唤醒仍持有未完成任务的 owner 下级');
+    assert.equal(fx.sent[0].targetId, fx.childId);
+    assert.equal(fx.followups.length, 0, '已唤醒下级时不再额外唤醒根');
+    assert.equal(fx.timers.length, 1);
+    fx.controller.stop();
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('5.6.0 启动恢复：下级都无需恢复但任务板仍有未完成任务时，followup 唤醒空闲指挥官根', async () => {
+  const fx = makeStartupFixture({
+    rowsByCall: (_, childId) => [
+      { id: childId, name: 'lead-finished', mode: 'continuable' },
+      { id: uid('startup-lead-2'), name: 'lead-idle', mode: 'continuable' },
+    ],
+    childEvents: eventsCompleted(),
+    rootEvents: eventsCompleted(),
+    tasksByCall: () => [
+      { id: 'task-12', status: 'pending', subject: '独立验收安装器、桌面入口与发布' },
+      { id: 'task-22', status: 'pending', subject: '受控升级后只读验证与启动 QQ' },
+    ],
+  });
+  try {
+    fx.controller.start();
+    fx.timers[0].fn();
+    await flush(12);
+    assert.equal(fx.calls.observe, 1);
+    assert.equal(fx.calls.resolve, 1);
+    assert.equal(fx.calls.send, 0);
+    assert.equal(fx.followups.length, 1, '应唤醒空闲根一次');
+    const message = fx.followups[0];
+    assert.equal(message.role, 'user');
+    assert.equal(message.source.kind, ROOT_AUTO_RESUME_SOURCE_KIND);
+    assert.ok(message.content[0].text.includes('task-12 [pending]'));
+    assert.ok(message.content[0].text.includes('task-22 [pending]'));
+    assert.ok(message.content[0].text.includes('无 owner'));
+    assert.equal(fx.timers.length, 1, '唤醒根后本轮 settled，不再安排重试');
+
+    await fx.controller.runRound();
+    assert.equal(fx.followups.length, 1, '同一进程同一根不重复注入');
+    fx.controller.stop();
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('5.6.0 启动恢复：根回合仍开放/被打断时留给官方续跑，不 followup 根', async () => {
+  const fx = makeStartupFixture({
+    rowsByCall: (_, childId) => [{ id: childId, name: 'lead-completed', mode: 'continuable' }],
+    childEvents: eventsCompleted(),
+    rootEvents: eventsInterrupted(),
+    tasksByCall: () => [{ id: 'task-open-root', status: 'pending', subject: '等待继续' }],
+  });
+  try {
+    fx.controller.start();
+    fx.timers[0].fn();
+    await flush(12);
+    assert.equal(fx.calls.resolve, 1);
+    assert.equal(fx.followups.length, 0, '根部回合被打断时由 session-auto-resume 负责');
+    assert.equal(fx.calls.send, 0);
+    fx.controller.stop();
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('5.6.0 启动恢复：任务 owner 下级投递失败时退回到唤醒空闲根', async () => {
+  const fx = makeStartupFixture({
+    rowsByCall: (_, childId) => [{ id: childId, name: 'lead-gone', mode: 'continuable' }],
+    childEvents: eventsCompleted(),
+    rootEvents: eventsCompleted(),
+    sendFails: true,
+    tasksByCall: (_, childId) => [
+      { id: 'task-owner-gone', status: 'in_progress', subject: '已经无法恢复的下级', ownerId: childId },
+    ],
+  });
+  try {
+    fx.controller.start();
+    fx.timers[0].fn();
+    await flush(12);
+    assert.equal(fx.calls.resolve, 1);
+    assert.equal(fx.calls.send, 0, '投递抛错不计数为成功');
+    assert.equal(fx.followups.length, 1, '下级无法投递时必须叫醒根自行处理');
+    assert.ok(fx.followups[0].content[0].text.includes('task-owner-gone [in_progress]'));
+    fx.controller.stop();
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('5.6.0 启动恢复：任务板投影明确为空时，completed 下级不解析根、不唤醒根', async () => {
+  const fx = makeStartupFixture({
+    rowsByCall: (_, childId) => [{ id: childId, name: 'lead-completed', mode: 'continuable' }],
+    childEvents: eventsCompleted(),
+    rootEvents: eventsCompleted(),
+    tasksByCall: () => [],
+  });
+  try {
+    fx.controller.start();
+    fx.timers[0].fn();
+    await flush(12);
+    assert.equal(fx.calls.observe, 1);
+    assert.equal(fx.calls.resolve, 0, '没有被打断候选也没有未完成任务时不冷启动根');
+    assert.equal(fx.calls.send, 0);
+    assert.equal(fx.followups.length, 0);
+    assert.equal(fx.timers.length, 1);
+    fx.controller.stop();
+  } finally {
+    fx.cleanup();
+  }
+});
+
 // ------------------------------------------------------------ index 接线 ---
 
 test('5.4.0 index 接线：apply 安排启动扫描，并按根索引唤醒被打断的下级', async () => {
@@ -772,6 +1111,10 @@ test('5.5.0 README 防漂移：当前恢复语义与根索引登记时点限制�
     '根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记',
     '从未产生过根回合且未被 apply/关停快照覆盖到的旧冷会话不会被启动扫描主动恢复',
     '官方续跑或用户打开触发的首回合恢复仍在该回合生效',
+    '任务板仍有 `pending` / `in_progress` 任务且根会话上一回合已 `completed`',
+    '宿主重启后自动恢复',
+    '没有被打断候选且任务板没有未完成任务时不会为恢复而冷启动根会话',
+    '宿主崩溃或被强杀时不会执行优雅关停快照',
   ]) {
     assert.ok(readme.includes(phrase), `README 缺少当前恢复语义或边界：${phrase}`);
   }

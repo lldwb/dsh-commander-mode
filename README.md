@@ -56,7 +56,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **任务书映射与字段预算**：团队任务的 `Timeline: …; tasks=…` 只写它实际执行/验收的叶子；验收任务只映射被验收的那个叶子，不要写 `accept` 或无关叶子，新增时间线叶子时同步建对应团队任务（否则门禁查不到报告，或把只验收子阶段的 verdict 误算成总括任务/最终交付通过）。`timeline_tasks` 的 `description` ≤320 字符、`note` ≤400 字符，字段只写状态、下一步与证据路径，长报告写到文件或回复正文。
 - **禁止等待**：`wait_agent` 全链硬拒绝；同一回合连续查询状态的门禁与派活前建树提醒已接线生效。
 - **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；小组长可再派 L2；小组长不能加载 `commander-mode` 技能。
-- **重启恢复**：宿主启动后与根会话首个回合都会恢复**可续做的**离线直属下级（`mode: 'continuable'`；`one-shot` / `external` / 未知不进入自动恢复）：命中「最近回合被重启打断（未闭合 / `interrupted` / `aborted + disposed`；优雅关停时被取消的 `aborted + parent` 仅在上次关停时间戳窗口内计入，避免误唤醒 `interrupt_agent` 主动中断的子级）」或「仍持有未完成团队任务（`pending` / `in_progress`）」的下级，按剩余并发名额用 `send_message` 冷恢复（附带续做提示：核对进度、没做完接着做、做完回报并停下）；`completed` 且无未完成任务的离线下级不唤醒。启动时目录/投影尚未就绪时，空结果会二次确认并按轮或退避重试，不因一次空读消耗机会；启动扫描按 `<stateDir>/restart-recovery-roots.json` 中登记的近期指挥者根会话进行（根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；归档会话跳过，同一状态目录同一进程只跑一个扫描控制器；没有被打断候选时不会为恢复而冷启动根 Agent）。`autoResumeOnRestart=false` 关闭主动恢复，仅保留离线提示。
+- **重启恢复**：宿主启动后与根会话首个回合都会恢复**可续做的**离线直属下级（`mode: 'continuable'`；`one-shot` / `external` / 未知不进入自动恢复）：命中「最近回合被重启打断（未闭合 / `interrupted` / `aborted + disposed`；优雅关停时被取消的 `aborted + parent` 仅在上次关停时间戳窗口内计入，避免误唤醒 `interrupt_agent` 主动中断的子级）」或「仍持有未完成团队任务（`pending` / `in_progress`）」的下级，按剩余并发名额用 `send_message` 冷恢复（附带续做提示：核对进度、没做完接着做、做完回报并停下）；`completed` 且无未完成任务的离线下级不唤醒。启动时目录/投影尚未就绪时，空结果会二次确认并按轮或退避重试，不因一次空读消耗机会；启动扫描按 `<stateDir>/restart-recovery-roots.json` 中登记的近期指挥者根会话进行（根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；归档会话跳过，同一状态目录同一进程只跑一个扫描控制器）。扫描先从根会话的 `subagentCatalog` 与 `agentTeam` 投影判断：有被打断下级或未完成任务 owner 时冷恢复这些下级；没有可恢复的下级、但任务板仍有 `pending` / `in_progress` 任务且根会话上一回合已 `completed` 时，向该空闲指挥官根会话注入一条「宿主重启后自动恢复」提示（列出未完成任务，每个根每进程最多一次；根回合仍开放/被打断时留给官方 `session-auto-resume`，`aborted` 不猜原因、不主动唤醒）。没有被打断候选且任务板没有未完成任务时不会为恢复而冷启动根会话。`autoResumeOnRestart=false` 关闭主动恢复，仅保留离线提示。
 - **门禁状态持久化**：计划确认签名与独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重新确认或重交。文件损坏/不可读时 warn 并退回空状态（需要重新确认/提交，偏安全）。
 
 ## 自动清理、归档与过期
@@ -118,7 +118,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | `maxOpenBoardTasks` | `20` | 打开团队任务上限，0=不限 |
 | `runtimeContextBudget` | `1500` | 每轮运行时上下文字符预算，0=不限 |
 | `delegateMaxOutputTokens` | `0` | 子代理每响应输出 maxTokens，0=不设（加载期配置） |
-| `autoResumeOnRestart` | `true` | 重启后自动恢复离线直属下级（被打断或持有未完成任务；启动扫描 + 首回合重试；`false` 只提示） |
+| `autoResumeOnRestart` | `true` | 重启后自动恢复离线直属下级与仍有未完成任务的空闲指挥官根（被打断或持有未完成任务；启动扫描 + 首回合重试；`false` 只提示） |
 | `registerSkill` | `true` | 是否注册按需的 `commander-mode` skill |
 | `stateDir` | `''` | 插件状态目录（空 = `<DSH_HOME>/commander`；分支额度、清理状态、归档、`gate-state`、重启恢复根索引与关停标记都按此目录解析） |
 | `eventInbox` / `eventPollMs` | `true` / `15000` | 外部事件队列（CI/告警等 steer 会话） |
@@ -145,7 +145,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 - 官方时间线硬上限：单树 500 个任务、每会话 30 棵树（默认配置）；已关闭树会被自动归档移除，但**单棵仍然活跃的超大树不会自动滚动拆树**——接近上限前应关闭当前阶段并开启新树。
 - 计划确认与独立验收报告持久化在 `<stateDir>/gate-state/<rootSessionId>.json`（Host 重启不丢；若文件损坏/不可读会 warn 并退回空状态，需要重新确认/提交）。任务板与时间线本身持久化在会话日志中。
-- **重启恢复根索引的登记时点**：根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；从未产生过根回合且未被 apply/关停快照覆盖到的旧冷会话不会被启动扫描主动恢复（产生一次根回合后会进入索引；官方续跑或用户打开触发的首回合恢复仍在该回合生效）。
+- **重启恢复根索引的登记时点**：根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；从未产生过根回合且未被 apply/关停快照覆盖到的旧冷会话不会被启动扫描主动恢复（产生一次根回合后会进入索引；官方续跑或用户打开触发的首回合恢复仍在该回合生效）。宿主崩溃或被强杀时不会执行优雅关停快照，根索引仍由每次根回合 `turn/start`（及插件加载时的在线快照）维护。
 - 根会话长期运行依赖部署里启用压缩栈（官方 `compaction-basic` 或 `dsh-session-enhance`）；本插件只提供压缩策略提示与子代理侧收尾触发，不替代压缩器。
 - 子代理仍是独立的内部会话（供小组长/子智能体执行与回传）；只有一个用户入口根会话。
 - 官方团队任务板的 `delete` 是 tombstone（记录保留在会话日志里）；归档摘要在插件状态目录的 JSONL 中，不跨机器同步。
