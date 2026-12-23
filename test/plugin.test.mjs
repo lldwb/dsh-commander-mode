@@ -24,12 +24,9 @@ import { apply, FALLBACK_OPTIONS, SECTION_NAME, SECTION_ORDER } from '../agent.j
 import { DEGENERATION_FIRE_LIMIT } from '../lib/degeneration-guard.js';
 import { DEFAULT_BLOCKED_TOOLS } from '../lib/guard.js';
 
-// 3.0.0：自建任务登记册/工单已删除。这里保留运行时上下文的 section 名与排序、
-// 计划确认的两个文案常量，供「上下文注册」与「协议文本」相关断言使用。
+// 3.0.0：自建任务登记册/工单已删除。这里保留运行时上下文的 section 名与排序。
 const TASK_CONTEXT_NAME = 'devkit:commander-task-context';
 const TASK_CONTEXT_ORDER = 640;
-const PLAN_QUESTION_ID = 'commander-plan';
-const PLAN_CONFIRM_LABEL = '确认，开始执行';
 /** 3.0.0：自建账本已删除，保留一个空替身给旧夹具传参（不再模拟账本行为）。 */
 const emptyLedger = () => ({});
 
@@ -49,7 +46,6 @@ const ROSTER = [
 /** `commanderSettings` 服务的替身（配置行提供）。 */
 function makeSettings(initial = {}) {
   let options = {
-    confirmPlan: true,
     escalateOnConflict: true,
     registerSkill: true,
     maxTeammates: 4,
@@ -343,11 +339,12 @@ test('section 文本每次求值都是完整的指挥者协议', () => {
 });
 
 test('配置服务的选项真的影响协议文本', () => {
-  const settings = makeSettings({ options: { confirmPlan: false, maxTeammates: 9 } });
+  const settings = makeSettings({ options: { maxTeammates: 9 } });
   const { record } = boot({ settings });
   const text = record.sections[0].text({ agent: LEAD });
-  assert.ok(!text.includes('规划或拆分完成'), 'confirmPlan=false 时不该出现规划确认');
   assert.ok(text.includes('9'), 'maxTeammates 应写进协议');
+  assert.equal(text.includes('计划尚未获得用户确认'), false, '计划确认门禁已取消');
+  assert.equal(text.includes('一次确认'), false, '旧的「一次确认」口径已删除');
 });
 
 test('没有配置服务时用默认值降级（模式仍然成立）', () => {
@@ -360,7 +357,9 @@ test('没有配置服务时用默认值降级（模式仍然成立）', () => {
   assert.ok(text.includes('ask_user_question'));
   preExecute(made.record);
   // 默认值来自 resolveConfig(undefined)，与 schema 默认一致。
-  assert.equal(FALLBACK_OPTIONS.confirmPlan, true);
+  assert.equal('confirmPlan' in FALLBACK_OPTIONS, false, 'confirmPlan 已废弃，不再进入运行时选项');
+  assert.equal(FALLBACK_OPTIONS.maxActiveLeads, 6);
+  assert.equal(FALLBACK_OPTIONS.maxOpenBoardTasks, 30);
   // 3.1.0：默认 16 / 6（用户 2026-12-13 选 A）；上下文预算 1500。
   assert.equal(FALLBACK_OPTIONS.maxTeammates, 16);
   assert.equal(FALLBACK_OPTIONS.maxFanoutPerLead, 6);
@@ -993,7 +992,7 @@ const V4_TREE = {
   }],
 };
 
-test('4.0.0 接线：没有计划树不能派发；有计划未确认被拒；用户确认后放行计划门禁', async () => {
+test('5.7.0 接线：没有计划树不能派发；有计划树后直接派发（新增任务/重启都不需用户确认）；旧 commander-plan 请求被拒', async () => {
   const empty = boot({ extraServices: { timeline: timelineService([]) } });
   const lead = { ...LEAD, inject: (message) => empty.record.injected.push(message) };
   const first = await preExecute(empty.record)(
@@ -1007,41 +1006,59 @@ test('4.0.0 接线：没有计划树不能派发；有计划未确认被拒；�
   const gateSettings = makeSettings({ options: { stateDir: gateDir } });
   const withTree = boot({ settings: gateSettings, extraServices: { timeline: timelineService([V4_TREE]) } });
   const lead2 = { ...LEAD, inject: (message) => withTree.record.injected.push(message) };
-  const unconfirmed = await preExecute(withTree.record)(
+  const direct = await preExecute(withTree.record)(
     { name: 'subagent', agent: lead2, arguments: { name: 'lead-a', prompt: '做事' } },
     spyNext().next,
   );
-  assert.equal(unconfirmed?.kind, 'deny');
-  assert.ok(unconfirmed.reason.includes('尚未获得用户确认'), unconfirmed.reason);
-
-  const post = listenerOf(withTree.record, 'tools/post-execute');
-  await post(
-    { name: 'ask_user_question', agent: lead2, arguments: { questions: [{ id: 'commander-plan', options: [{ label: '确认，开始执行' }] }] } },
-    { content: [{ type: 'text', text: '用户选择了：确认，开始执行' }] },
-    async () => ({ kind: 'allow' }),
+  assert.notEqual(
+    direct?.kind,
+    'deny',
+    `有计划树后应直接派发，不能再要求用户确认计划：${JSON.stringify(direct)}`,
   );
-  const afterConfirm = await preExecute(withTree.record)(
-    { name: 'subagent', agent: lead2, arguments: { name: 'lead-a', prompt: '做事' } },
+
+  // 新增并行叶子（计划结构变化）后仍然直接放行 send_message / subagent（旧签名门禁已删除）。
+  const expandedTree = {
+    ...V4_TREE,
+    tasks: [
+      ...V4_TREE.tasks,
+      { id: 't-2', parent: null, title: '并行线', status: 'pending', done: [0, 1], timeShare: 1, remaining: null, mode: 'serial', description: '验收', note: '', details: '', priority: null, createdAt: 1, updatedAt: 2 },
+    ],
+  };
+  const expanded = boot({ settings: gateSettings, extraServices: { timeline: timelineService([expandedTree]) } });
+  const lead3 = { ...LEAD, inject: (message) => expanded.record.injected.push(message) };
+  for (const [name, args] of [
+    ['subagent', { name: 'lead-b', prompt: '做事' }],
+    ['send_message', { agent: 'resume-lead', message: '继续' }],
+  ]) {
+    const decision = await preExecute(expanded.record)({ name, agent: lead3, arguments: args }, spyNext().next);
+    assert.notEqual(
+      decision?.kind,
+      'deny',
+      `${name} 在新增计划叶子后应直接放行（不再因签名变化要求重新确认）：${JSON.stringify(decision)}`,
+    );
+  }
+
+  // 旧习惯的 commander-plan 计划确认请求会被门禁拒绝并指引直接派发。
+  const planAsk = await preExecute(withTree.record)(
+    { name: 'ask_user_question', agent: lead2, arguments: { questions: [{ id: 'commander-plan', header: '确认计划', question: '按计划开始？', options: [{ label: '确认，开始执行' }] }] } },
     spyNext().next,
   );
-  assert.equal(
-    afterConfirm?.kind === 'deny' && /尚未获得用户确认|还没有计划树/.test(afterConfirm.reason),
-    false,
-    `确认后不应再被计划门禁拒绝：${JSON.stringify(afterConfirm)}`,
-  );
-  assert.ok(fs.existsSync(path.join(gateDir, 'gate-state', 'session-lead.json')), '确认签名要落盘');
+  assert.equal(planAsk?.kind, 'deny');
+  assert.ok(planAsk.reason.includes('计划确认已取消') || planAsk.reason.includes('不要再请用户确认计划'), planAsk.reason);
+  assert.ok(planAsk.reason.includes('直接'), planAsk.reason);
 
-  // 4.0.1：新 apply（模拟 Host 重启）从同一 stateDir 读回确认签名，不再要求重新确认。
+  // 新 apply（模拟 Host 重启）同样不需要计划确认。
   const restarted = boot({ settings: gateSettings, extraServices: { timeline: timelineService([V4_TREE]) } });
   const afterRestart = await preExecute(restarted.record)(
     { name: 'subagent', agent: { ...LEAD, inject: (message) => restarted.record.injected.push(message) }, arguments: { name: 'lead-a', prompt: '做事' } },
     spyNext().next,
   );
-  assert.equal(
-    afterRestart?.kind === 'deny' && /尚未获得用户确认|还没有计划树/.test(afterRestart.reason),
-    false,
-    `重启后不应丢失计划确认：${JSON.stringify(afterRestart)}`,
+  assert.notEqual(
+    afterRestart?.kind,
+    'deny',
+    `重启后也不应要求计划确认：${JSON.stringify(afterRestart)}`,
   );
+  assert.equal(fs.existsSync(path.join(gateDir, 'gate-state', 'session-lead.json')), false, '不再写入计划确认签名文件');
   fs.rmSync(gateDir, { recursive: true, force: true });
 });
 
@@ -1053,6 +1070,41 @@ test('4.0.0 接线：存在未完成活动树时不能新建第二棵树', async
   );
   assert.equal(decision?.kind, 'deny');
   assert.ok(decision.reason.includes('不能新建第二棵活动树'), decision.reason);
+});
+
+test('5.7.0 接线：活跃小组长预算只统计 running 的直属下级；idle/退出的历史小组长不占名额', async () => {
+  const child = (id, status) => ({
+    id,
+    status,
+    session: { id, header: { id, parentSession: 'session-lead', origin: 'subagent', delegationDepth: 1 } },
+  });
+  const settings = makeSettings({ options: { maxActiveLeads: 2 } });
+  const lead = { ...LEAD, inject: () => {} };
+  // 6 个历史直属下级全部 idle（模拟长会话里早已结束/退出的组长）：不应占活跃名额。
+  const idleAgents = Array.from({ length: 6 }, (_, index) => child(`old-lead-${index}`, 'idle'));
+  const withIdle = boot({ settings, extraServices: { timeline: timelineService([V4_TREE]), agents: { list: () => idleAgents } } });
+  const allowed = await preExecute(withIdle.record)(
+    { name: 'subagent', agent: lead, arguments: { name: 'fresh-lead', prompt: '做事' } },
+    spyNext().next,
+  );
+  assert.notEqual(allowed?.kind, 'deny', `idle 的历史小组长不应占活跃名额：${JSON.stringify(allowed)}`);
+
+  // 2 位 running 达到上限 2 → 新建被拒，拒因说明「正在运行」。
+  const runningAgents = [child('run-a', 'running'), child('run-b', 'running')];
+  const full = boot({ settings, extraServices: { timeline: timelineService([V4_TREE]), agents: { list: () => runningAgents } } });
+  const denied = await preExecute(full.record)(
+    { name: 'subagent', agent: lead, arguments: { name: 'third-lead', prompt: '做事' } },
+    spyNext().next,
+  );
+  assert.equal(denied?.kind, 'deny');
+  assert.ok(denied.reason.includes('正在运行 2 位'), denied.reason);
+  assert.ok(denied.reason.includes('上限 2'), denied.reason);
+  // 只拦 subagent/subagent_fork；给已有组长发消息（复用）不受此预算限制。
+  const reuse = await preExecute(full.record)(
+    { name: 'send_message', agent: lead, arguments: { agent: 'run-a', message: '继续' } },
+    spyNext().next,
+  );
+  assert.notEqual(reuse?.kind, 'deny', `send_message 复用不应被活跃预算拒绝：${JSON.stringify(reuse)}`);
 });
 
 test('4.0.0 接线：L1 收到专属角色块；小组长不能加载 commander-mode 技能', async () => {

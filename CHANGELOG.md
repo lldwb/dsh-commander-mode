@@ -1,3 +1,28 @@
+## 5.7.0 — 2026-12-23
+
+**功能改造**：取消「计划确认」派发门禁与字面确认循环；协议改为「自己安排好的直接派发」并强化主动并行拆线；修复活跃小组长预算把已空闲/退出组长长期计为活跃、任务板/消息预算压低并行度的机械瓶颈。
+
+### 取证（真实指挥官会话）
+
+- **频繁确认**：`session-b0c2f3fd` 共 120 次 `ask_user_question`，其中 78 次为 `commander-plan` 计划确认；`session-033b8a96` 11 次 ask 中 10 次计划确认；`session-3d5d5fac` 17/40、`session-63e55a6e` 17/40、`session-18cc82ce` 4/4。典型现场：`b0c2f3fd` 2026-12-18 03:05 用户自定义选择「诊断后直接把可行优化落地到LabelMe」不被字面识别，模型自述「仅为满足门禁字面要求」被迫再问一次；`033b8a96` 2026-12-22 15:38 用户说「你自己做一下验证……你自己安排，我睡觉去了」，15:40 仍因 `send_message` 被「计划尚未获得用户确认」拒绝而弹出「确认验证并合并」；`033b8a96` 多次新增计划叶子/清理/重建/重启后签名失效导致重新确认。
+- **不主动并发**：`session-3d5d5fac` 2026-12-16 08:36 用户「可以并发干的啊」→ commander 新增 `rules-fix`、`gui-dir-fix` 两个并行叶子后，08:37 自述「新增 task 后 spawn 会被计划门禁拦下需你确认」，仍须再问「确认并行计划」；`session-b0c2f3fd` 2026-12-23 01:55 用户「多开小组长啊」后才补并行线，且又弹一次「多开小组长：并行派发」确认；同会话 2026-12-18 03:05 新线 `sam3-perf` 被「活跃小组长预算已满：当前活跃 4 位」拒绝，活跃名单里的 `doc-publisher` 早已退出——旧口径把 `agents.list()` 里所有历史直属下级（含 idle）都算活跃；`session-63e55a6e` 2026-12-19 06:17–06:26 连续 5 次被「本回合派发消息已达上限：已发 12 条 send_message」拦住多组长协调。
+
+### 变更
+
+- **移除计划确认门禁（`agent.js`）**：`evaluatePlanConfirmGate` / `planSignatureOf` / 后置确认记录删除，改为 `evaluatePlanTreeGate`——只保留「派发前必须已有计划树」这一条确定性约束（先 `timeline_tree` 建树、`timeline_tasks` 写清目标/验收/子任务）；建好树后直接派发，不再要求用户确认、不绑定计划结构签名，新增并行叶子/清理/重建/重启都不需重新确认。`gate-state.js` 不再持久化 `planApproval`（旧文件字段忽略），独立验收报告门禁不变。
+- **旧确认请求门禁（`lib/guard.js`）**：新增 `evaluatePlanConfirmationAsk`——拦截模型仍用 `id: "commander-plan"` 发起的计划确认提问，直接返回可执行出路（建齐任务 → 直接 `subagent` / `send_message` 派发；真正决策问题 id 用具体主题）；在 `tools/pre-execute` 中先于「先排查再问用户」执行。`buildDenialReason` 第 1 步改为「计划写清后直接派发，不要请用户确认计划」。
+- **配置（`lib/config.js` / `cordis.patch.yml`）**：`confirmPlan` 移入 `DEPRECATED_CONFIG_KEYS` 并从 schema/已知键/运行时 options 移除——旧 profile 里残留的 `confirmPlan: true` 仍被接受（只产生一条废弃告警）且不再阻塞派发；包内 patch 不再写该键。默认 `maxActiveLeads` 4 → 6，`maxOpenBoardTasks` 20 → 30，`MAX_DISPATCH_MESSAGES_PER_TURN` 12 → 24。
+- **会话预算口径（`lib/session-budget.js`）**：`collectActiveLeadIds` 只统计 `status === 'running'`（或 `activity === 'running'`）的直属下级；已 idle/退出的组长不占活跃名额（仍可用 `send_message` 复用），拒因改为「当前正在运行 N 位」并说明空闲不占名额。`agent.js` 不再为活跃预算拉取任务板。
+- **协议文本（`lib/protocol.js`）**：常驻 section 的「一次确认」改为「**直接派发（不要请用户确认计划）**」，并强化「**并行拆线**」——收到用户新问题/新需求或侦察结果后，只要有 ≥2 条互不依赖的独立工作流就立刻每条线单独建任务并派一位小组长并行（活跃上限内），独立 QA 可提前启动；开场章节删除「用 `ask_user_question` 让用户确认计划」「用户确认前不要 spawn/建板/派活」，改为「直接建小组长/派发」「用户已说清或说你自己安排/你决定/继续即视为已授权」；手册 `COMMANDER_PROTOCOL` 同步为「并行拆分与立即派发」「接单与规划（直接派发）」，并删除计划签名/重新确认口径；`ESCALATION_TRIGGERS`/`FLOW_STEPS` 同步。`lib/commander-allowlist.js` 拒因、`lib/presets.js` 项目负责人 persona（及 `client.js` 内置默认任务预设副本）同步为「计划/范围变化先报告指挥官」「明确目标与验收后直接派发」。常驻 section 仍 ≤6000 字符。
+- **文档/元信息**：`README.md` 更新免确认派发、主动并行、活跃预算口径与配置表（`confirmPlan` 标为已废弃键）；`locale/zh.json`、`locale/en.json`、`package.json` description 同步；版本 5.6.1 → 5.7.0（功能改造档）。
+- **测试**：更新 `test/config.test.mjs`、`test/protocol.test.mjs`、`test/plugin.test.mjs`、`test/34-v4.test.mjs`、`test/host.test.mjs`、`test/patch.test.mjs`、`test/guard-ask.test.mjs`；新增接线级断言「有计划树直接派发 / 新增叶子与重启不重确认 / 旧 commander-plan 拒绝 / 活跃预算只计 running、idle 不占名额、send_message 复用不受限」。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**701 项通过 / 0 失败**；静态门禁（locale / tool-names / client-bundle / release / lint）通过。
+- 真实 Loader 回归（devkit web 沙箱 `commander-regress`，安装本工作区 5.7.0）：`e2e-preset-ui.mjs` 切到「指挥者模式」真实发提示词并收到模型回复（`ok: true`、`failures: []`）；读回 `request/header` 工具表 12 个（`ask_user_question` / `subagent` / `subagent_fork` / `send_message` / `team_task_create` / `team_task_get` / `team_task_list` / `team_task_update` / `list_agents` / `interrupt_agent` / `list_subagent_models` / `skill`），系统提示包含新协议「直接派发（不要请用户确认计划）」「只要有 ≥2 条就立刻每条线单独建任务并派一位小组长并行推进」「计划确认不再作为门禁」，不含旧口径「一次确认」「用户确认前不要」「尚未获得用户确认」。部署缺口：web 沙箱模板未装时间线 bundle，工具表无 `timeline_*`；真实 desktop profile 的 `timeline-experimental` 已启用且会话日志中存在 `timeline_*` 调用。
+- 旧配置兼容真实 Loader 验证（devkit headless 沙箱 `commander-compat`，额外 patch 给 `commander-mode` 行写 `confirmPlan: true`）：启动并完成「只回复 COMPAT_OK」任务（stdout `COMPAT_OK`），配置被接受且不阻塞；`resolveConfig({ confirmPlan: true })` 单测确认只返回废弃告警并忽略该键。
+
 ## 5.6.1 — 2026-12-21
 
 **补丁**：模型可见的 `session_resume_subagents` 拒因与 5.6.0 重启恢复语义对齐，并把该拒因移到通用 allow-list 之前——接线测试发现它原本永远不可达。

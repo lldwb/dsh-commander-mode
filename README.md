@@ -4,7 +4,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 - 根会话可以长期运行；同一个用户入口内完成计划、派发、执行、验收与归档。
 - 计划与进度**只写官方时间线**（单一账本）；官方团队任务板用于派发/owner 协作，不再让模型手工维护两套互相矛盾的状态。
-- 边界、计划确认、独立验收、自动清理和预算都是确定性门禁，不是只靠提示词。
+- 边界、独立验收、自动清理和预算都是确定性门禁，不是只靠提示词；计划写进时间线后直接派发，不因「确认计划」频繁打断用户。
 - 仓库：<https://github.com/lldwb/dsh-commander-mode>（公开）
 - 许可：[MIT](./LICENSE)；变更历史见 [`CHANGELOG.md`](./CHANGELOG.md)
 
@@ -16,16 +16,15 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 - **Host 半**（`index.js` / `agent.js` / `lib/**` / `cordis.patch.yml` / 工具注册）：需要让新代码生效时重启 DSH 应用或重载 profile 对应进程。重启会 dispose 正在跑的小组长与子智能体（该轮 interrupted/disposed、不产生完成通知），先等它们收尾或接受中断。
 - **浏览器半**（`client.js`、界面文案）：桌面版按 **F12** 打开 DevTools → Console 执行 `location.reload()`（或焦点在 DevTools 按 Ctrl+R）；只重载渲染进程，不中断会话与子代理。`dsh web` 刷新页面即可；装/卸插件的 client 清单需要重启 server。
-- **任务运行期间**：根会话不需要因为普通任务而关闭或重启；计划的确认与自动清理都在当前根会话内完成。
+- **任务运行期间**：根会话不需要因为普通任务而关闭或重启；计划更新、直接派发与自动清理都在当前根会话内完成。
 
 ## 它做什么
 
 1. **接单与规划**：指挥官与用户澄清必要信息，用 `timeline_tree` 建活动计划树，用 `timeline_tasks` 写清目标、验收判据与可验收子任务。
-2. **计划确认**：用 `ask_user_question`（问题 id `commander-plan`，推荐选项「确认，开始执行」）让用户确认；未确认前派发会被拒绝；计划结构变化后需要重新确认。
-3. **派发**：用 `subagent` / `subagent_fork` 建小组长，用 `send_message` 派活或续做；任务书带 `[task:task-N]` 与 `Timeline: tree=<id>; tasks=<ids>`，插件在派发成功后自动绑定 owner（派发即认主）。
-4. **执行**：小组长自己读代码、做方案、实现、跑测试，也可以继续派 L2 子智能体；派发前参考任务预设目录调整职责与任务书。
-5. **独立验收**：执行者用 `commander_task_report` 提交 `kind=ready` + `evidence`；另一位 verifier 小组长提交 `kind=verdict, verdict=pass` + `evidence`；缺任一项，任务完成调用会被拒绝。`task_id` 可填团队任务 id（`task-N`）或时间线叶子 id，插件按任务书的 `Timeline: tree=…; tasks=…` 映射互认。指挥官只接收/退回，不替执行者盖章。
-6. **收尾与归档**：所有必需叶子 `done` 或 `retired` 后，树进入关闭状态，插件写归档并在保留期后自动移除；过期任务、失联 owner 与陈旧任务板条目自动回收。
+2. **直接派发**：计划写好后**直接**用 `subagent` / `subagent_fork` 建小组长、用 `send_message` 派活或续做；不再要求用户确认计划、也不因新增/调整任务而重新确认。用户已说清要做的事或说「你自己安排/你决定/继续」即视为已授权；只有真正的需求歧义、方案取舍、高风险授权或小组长报回 BLOCKER 才用 `ask_user_question` 问用户。任务书带 `[task:task-N]` 与 `Timeline: tree=<id>; tasks=<ids>`，插件在派发成功后自动绑定 owner（派发即认主）。
+3. **执行**：小组长自己读代码、做方案、实现、跑测试，也可以继续派 L2 子智能体；派发前参考任务预设目录调整职责与任务书。
+4. **独立验收**：执行者用 `commander_task_report` 提交 `kind=ready` + `evidence`；另一位 verifier 小组长提交 `kind=verdict, verdict=pass` + `evidence`；缺任一项，任务完成调用会被拒绝。`task_id` 可填团队任务 id（`task-N`）或时间线叶子 id，插件按任务书的 `Timeline: tree=…; tasks=…` 映射互认。指挥官只接收/退回，不替执行者盖章。
+5. **收尾与归档**：所有必需叶子 `done` 或 `retired` 后，树进入关闭状态，插件写归档并在保留期后自动移除；过期任务、失联 owner 与陈旧任务板条目自动回收。
 
 ## 角色分工
 
@@ -50,14 +49,14 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 ## 生命周期与确定性门禁
 
 - **单活动树**：同一会话同时只允许一棵还有未完成/未归档叶子的计划树；新建第二棵会被拒绝。旧树关闭并归档移除后才开始新项目/阶段。
-- **计划确认真实门禁**：`confirmPlan` 默认开；确认状态绑定计划结构签名；未确认、没有计划树时 `subagent` / `subagent_fork` / `send_message` 会被拒绝；修改任务结构后签名变化，需要重新确认。
-- **并行拆线与一次确认**：侦察/读回结果后先列出全部独立工作流（不同问题/交付物、不共享前置、写作用域不重叠），每条线单独叶子并派一位小组长并行推进；同一交付物的阶段/切片仍归一位统筹小组长。新增并行任务时本回合一次建齐并只用一次 `ask_user_question` 确认，确认后立即派发，不等用户催促；不要让一条忙线遮住空闲小组长额度。常驻协议显式包含这两条规则，手册 `commander-mode` 有展开说明。
+- **计划树门槛与免确认派发**：派发前必须已有计划树（先建树写清目标、验收判据与子任务），否则 `subagent` / `subagent_fork` / `send_message` 会被拒绝；建好树后直接派发，**不再要求用户确认计划**、不绑定计划结构签名，新增并行叶子/清理/重启后也不需重新确认。`confirmPlan` 配置键已废弃并被忽略（旧 profile 写入只产生废弃告警）；旧习惯的 `commander-plan` 计划确认提问会被门禁拒绝并指引直接派发。
+- **主动并行拆线**：侦察/读回结果或收到用户新问题/新需求后，先列出全部独立工作流（不同问题/交付物、不共享前置、写作用域不重叠）；只要有 ≥2 条就立刻每条线单独建任务并派一位小组长并行推进（活跃上限内），同一交付物的阶段/切片仍归一位统筹小组长。不要等用户提醒「可以并发/多开小组长」才拆，不要把多条独立线塞进一个笼统任务或现有小组长的串行队列；独立验收/QA 可在被验收对象部分就绪时提前启动。常驻协议与手册都显式包含这些规则。
 - **独立验收完成门禁**：`team_task_update complete` 与 `timeline_tasks` 把任务标 `done` 前，必须已有带证据的 `ready` 报告和另一位 agent 的 `verdict=pass` 报告；ready 与 verdict 必须来自不同会话（同一报告者连交两条只是自查），verdict 报告者也不能等于执行完成的调用者。团队任务 id（`task-N`）与时间线叶子 id（如 `recon`）按任务板描述的 `Timeline: tree=…; tasks=…` 互认并合并判定。`timeline_tasks` 校验是整批原子的：任一 `done` 未过门禁会整批拒绝，需把 `done` 更新与其它状态更新拆成两次调用重试。
 - **任务书映射与字段预算**：团队任务的 `Timeline: …; tasks=…` 只写它实际执行/验收的叶子；验收任务只映射被验收的那个叶子，不要写 `accept` 或无关叶子，新增时间线叶子时同步建对应团队任务（否则门禁查不到报告，或把只验收子阶段的 verdict 误算成总括任务/最终交付通过）。`timeline_tasks` 的 `description` ≤320 字符、`note` ≤400 字符，字段只写状态、下一步与证据路径，长报告写到文件或回复正文。
 - **禁止等待**：`wait_agent` 全链硬拒绝；同一回合连续查询状态的门禁与派活前建树提醒已接线生效。
 - **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；小组长可再派 L2；小组长不能加载 `commander-mode` 技能。
 - **重启恢复**：宿主启动后与根会话首个回合都会恢复**可续做的**离线直属下级（`mode: 'continuable'`；`one-shot` / `external` / 未知不进入自动恢复）：命中「最近回合被重启打断（未闭合 / `interrupted` / `aborted + disposed`；优雅关停时被取消的 `aborted + parent` 仅在上次关停时间戳窗口内计入，避免误唤醒 `interrupt_agent` 主动中断的子级）」或「仍持有未完成团队任务（`pending` / `in_progress`）」的下级，按剩余并发名额用 `send_message` 冷恢复（附带续做提示：核对进度、没做完接着做、做完回报并停下）；`completed` 且无未完成任务的离线下级不唤醒。启动时目录/投影尚未就绪时，空结果会二次确认并按轮或退避重试，不因一次空读消耗机会；启动扫描按 `<stateDir>/restart-recovery-roots.json` 中登记的近期指挥者根会话进行（根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；归档会话跳过，同一状态目录同一进程只跑一个扫描控制器）。扫描先从根会话的 `subagentCatalog` 与 `agentTeam` 投影判断：有被打断下级或未完成任务 owner 时冷恢复这些下级；没有可恢复的下级、但任务板仍有 `pending` / `in_progress` 任务且根会话上一回合已 `completed` 时，向该空闲指挥官根会话注入一条「宿主重启后自动恢复」提示（列出未完成任务，每个根每进程最多一次；根回合仍开放/被打断时留给官方 `session-auto-resume`，`aborted` 不猜原因、不主动唤醒）。没有被打断候选且任务板没有未完成任务时不会为恢复而冷启动根会话。`autoResumeOnRestart=false` 关闭主动恢复，仅保留离线提示。
-- **门禁状态持久化**：计划确认签名与独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重新确认或重交。文件损坏/不可读时 warn 并退回空状态（需要重新确认/提交，偏安全）。
+- **门禁状态持久化**：独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重交。文件损坏/不可读时 warn 并退回空状态（需要重新提交，偏安全）。
 
 ## 自动清理、归档与过期
 
@@ -98,9 +97,9 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 ## 预算与上下文
 
 - **累计兜底**：`maxTeammates`（默认 16）与 `maxFanoutPerLead`（默认 6）按会话累计创建数计，只增不减；`maxTeammates=0` 表示不限。
-- **活跃预算**：`maxActiveLeads`（默认 4，活跃 = 活着的直属小组长或持有未完成任务板条目）、`maxOpenTasks`（默认 30，未完成时间线叶子）、`maxOpenBoardTasks`（默认 20，`pending` + `in_progress` 团队任务）。达到上限时拒绝新增对应对象并给出复用/收尾/调大配置的出路。
+- **活跃预算**：`maxActiveLeads`（默认 6，活跃 = **正在运行**的直属小组长；已空闲/退出的不计，随时可用 `send_message` 复用）、`maxOpenTasks`（默认 30，未完成时间线叶子）、`maxOpenBoardTasks`（默认 30，`pending` + `in_progress` 团队任务）。达到上限时拒绝新增对应对象并给出复用/收尾/调大配置的出路。
 - **上下文预算**：`runtimeContextBudget`（默认 1500 字符）限制每轮注入的时间线计划快照、额度、重启与清理摘要；超出时压缩为摘要并保留计数与指针。常驻协议 section 保持在 6000 字符以内，完整手册按需加载为 `commander-mode` skill。
-- **派发消息预算**：指挥官单回合最多 12 条 `send_message`；超限先等下级结算或合并派发，禁止用重复催办填满回合。
+- **派发消息预算**：指挥官单回合最多 24 条 `send_message`；超限先等下级结算或合并派发，禁止用重复催办填满回合。
 - **回传预算**：子代理每轮看到最终答复预算提示（≤1500 字符摘要 + 证据路径）；`delegateMaxOutputTokens` 是可选的每响应输出硬上限（默认 0 不设）。官方结算通知仍可能携带最终答复原文，这是当前运行时的限制；降低回传体量主要靠角色提示与任务书模板。
 
 ## 配置
@@ -109,13 +108,12 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `confirmPlan` | `true` | 派发前是否需要用户通过 `ask_user_question` 确认计划（真实门禁） |
 | `oneQuestionAtATime` | `true` | `ask_user_question` 一次只允许一个问题 |
 | `maxTeammates` | `16` | 本会话累计创建小组长上限，0=不限 |
 | `maxFanoutPerLead` | `6` | 每位小组长累计创建下级上限，0=不限 |
-| `maxActiveLeads` | `4` | 活跃小组长上限，0=不限 |
+| `maxActiveLeads` | `6` | 正在运行的活跃小组长上限，0=不限 |
 | `maxOpenTasks` | `30` | 未完成时间线叶子上限，0=不限 |
-| `maxOpenBoardTasks` | `20` | 打开团队任务上限，0=不限 |
+| `maxOpenBoardTasks` | `30` | 打开团队任务上限，0=不限 |
 | `runtimeContextBudget` | `1500` | 每轮运行时上下文字符预算，0=不限 |
 | `delegateMaxOutputTokens` | `0` | 子代理每响应输出 maxTokens，0=不设（加载期配置） |
 | `autoResumeOnRestart` | `true` | 重启后自动恢复离线直属下级与仍有未完成任务的空闲指挥官根（被打断或持有未完成任务；启动扫描 + 首回合重试；`false` 只提示） |
@@ -124,6 +122,8 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | `eventInbox` / `eventPollMs` | `true` / `15000` | 外部事件队列（CI/告警等 steer 会话） |
 | `attention` | 默认开 | `leanTools` / `leanPrompt` / `keepTools` / `hideTools` 等提示与工具面精简 |
 | `hygiene` | 见下表 | 自动清理/归档/过期策略 |
+
+`confirmPlan` 为已废弃键：计划确认不再是派发门禁，旧 profile 里保留它会被接受并忽略（只产生一条废弃告警）。
 
 `hygiene` 字段默认值：
 
@@ -144,7 +144,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 ## 已知限制与边界
 
 - 官方时间线硬上限：单树 500 个任务、每会话 30 棵树（默认配置）；已关闭树会被自动归档移除，但**单棵仍然活跃的超大树不会自动滚动拆树**——接近上限前应关闭当前阶段并开启新树。
-- 计划确认与独立验收报告持久化在 `<stateDir>/gate-state/<rootSessionId>.json`（Host 重启不丢；若文件损坏/不可读会 warn 并退回空状态，需要重新确认/提交）。任务板与时间线本身持久化在会话日志中。
+- 独立验收报告持久化在 `<stateDir>/gate-state/<rootSessionId>.json`（Host 重启不丢；若文件损坏/不可读会 warn 并退回空状态，需要重新提交）。旧版本写入的 `planApproval` 字段会被忽略。任务板与时间线本身持久化在会话日志中。
 - **重启恢复根索引的登记时点**：根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；从未产生过根回合且未被 apply/关停快照覆盖到的旧冷会话不会被启动扫描主动恢复（产生一次根回合后会进入索引；官方续跑或用户打开触发的首回合恢复仍在该回合生效）。宿主崩溃或被强杀时不会执行优雅关停快照，根索引仍由每次根回合 `turn/start`（及插件加载时的在线快照）维护。
 - 根会话长期运行依赖部署里启用压缩栈（官方 `compaction-basic` 或 `dsh-session-enhance`）；本插件只提供压缩策略提示与子代理侧收尾触发，不替代压缩器。
 - 子代理仍是独立的内部会话（供小组长/子智能体执行与回传）；只有一个用户入口根会话。
@@ -173,7 +173,7 @@ node bin/commander-event.mjs       # 外部事件 CLI
 | `lib/commander-allowlist.js` | 指挥官工具 allow-list（安排与沟通类） |
 | `lib/guard.js` | 执行边界、任务板角色、禁止等待、轮询、一次一问、分支硬门禁 |
 | `lib/hygiene.js` | 自动清理/归档/过期控制器（超期任务、任务板、失联 owner、已关闭树自动删除） |
-| `lib/gate-state.js` | 计划确认签名与独立验收报告的按根会话持久化存储（`<stateDir>/gate-state/*.json`） |
+| `lib/gate-state.js` | 独立验收报告的按根会话持久化存储（`<stateDir>/gate-state/*.json`） |
 | `lib/session-budget.js` | 活跃小组长/打开任务预算与去重辅助 |
 | `lib/task-report.js` | `commander_task_report` 工具与独立 verifier 完成门禁 |
 | `lib/protocol.js` | 精简常驻协议与按需 `commander-mode` skill 手册 |

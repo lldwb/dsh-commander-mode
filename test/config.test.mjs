@@ -48,10 +48,10 @@ test('resolveConfig 的 options 覆盖除 volatile 之外的每个 schema 键（
   assert.deepEqual(missing, [], `这些键声明了但 resolveConfig 没读：${missing.join(', ')}`);
 });
 
-test('默认值：confirmPlan / 退化看门狗 / 分支额度 / 上下文预算（3.1.0 口径）', () => {
+test('默认值：退化看门狗 / 分支额度 / 上下文预算（5.7.0 口径；confirmPlan 已废弃）', () => {
   const { options, warnings } = resolveConfig(undefined);
   assert.deepEqual(warnings, []);
-  assert.equal(options.confirmPlan, true);
+  assert.equal('confirmPlan' in options, false, 'confirmPlan 已废弃，不再进入运行时 options');
   assert.equal(options.degenerationGuard, true);
   assert.equal(options.delegationHierarchy, true);
   // 3.1.0：8 → 16 / 4 → 6（用户 2026-12-13 选 A）。
@@ -62,6 +62,20 @@ test('默认值：confirmPlan / 退化看门狗 / 分支额度 / 上下文预算
   assert.equal(options.delegateMaxOutputTokens, 0);
   assert.equal(options.oneQuestionAtATime, true);
   assert.equal(options.eventInbox, true);
+  assert.equal(options.maxActiveLeads, 6);
+  assert.equal(options.maxOpenTasks, 30);
+  assert.equal(options.maxOpenBoardTasks, 30);
+});
+
+test('5.7.0：旧 profile 的 confirmPlan 只产生废弃告警、不阻塞配置（计划确认不再是门禁）', () => {
+  for (const value of [true, false]) {
+    const { options, warnings } = resolveConfig({ confirmPlan: value });
+    assert.equal('confirmPlan' in options, false);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /confirmPlan 已废弃并被忽略/u);
+    assert.match(warnings[0], /计划确认不再是派发门禁/u);
+  }
+  assert.equal(schemaKeys().includes('confirmPlan'), false, 'confirmPlan 不再在 schema 里声明');
 });
 
 test('stateDir 去空白；blockedTools 默认与 guard 的清单同源', () => {

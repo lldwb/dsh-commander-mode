@@ -268,22 +268,20 @@ test('4.0.0 task-report：ready + 独立 verifier verdict=pass 才允许完成',
   assert.equal(tool.output.render({}, { ok: true, task_id: 't-1', recorded: 'ready' })[0].type, 'text');
 });
 
-test('4.0.1 gate-state：计划确认与任务报告跨实例持久化，重启不丢', () => {
+test('5.7.0 gate-state：独立验收报告跨实例持久化（计划确认已取消，旧 planApproval 字段被忽略）', () => {
   const dir = tempDir();
   const first = createGateState({ stateDir: dir, now: () => 111 });
-  first.setPlanApproval('root-1', 'plan-signature-1');
   first.record({ rootId: 'root-1', taskId: 't-1', kind: 'ready', summary: '实现完成', evidence: ['pytest: 13 passed'], reporterSessionId: 'lead-1' });
   first.record({ rootId: 'root-1', taskId: 't-1', kind: 'verdict', verdict: 'pass', summary: '独立核对通过', evidence: ['独立运行同一测试 13 passed'], reporterSessionId: 'verifier-1' });
   assert.equal(first.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'lead-1' }).ok, true);
 
   const second = createGateState({ stateDir: dir });
-  assert.equal(second.getPlanApproval('root-1'), 'plan-signature-1');
-  assert.equal(second.getPlanApproval('root-2'), undefined, '按根会话隔离');
+  assert.equal('getPlanApproval' in second, false, '计划确认门禁已取消，不再暴露确认签名接口');
   assert.equal(second.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'lead-1' }).ok, true);
   assert.equal(second.evaluateCompletion({ rootId: 'root-1', taskId: 't-1', actorSessionId: 'verifier-1' }).ok, false, 'verifier 不能给自己放行');
   const file = path.join(dir, 'gate-state', 'root-1.json');
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.equal(saved.planApproval.signature, 'plan-signature-1');
+  assert.equal('planApproval' in saved, false);
   assert.equal(saved.taskReports['t-1'].ready.length, 1);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -366,12 +364,10 @@ test('4.0.0 活跃任务/团队预算纯函数与拒绝文案', () => {
   const active = collectActiveLeadIds({
     parentSessionId: 'root',
     agents: [
-      { id: 'lead-1', session: { header: { parentSession: 'root' } } },
-      { id: 'lead-2', session: { header: { parentSession: 'other' } } },
-    ],
-    boardTasks: [
-      { status: 'pending', ownerId: 'lead-3' },
-      { status: 'completed', ownerId: 'lead-4' },
+      { id: 'lead-1', status: 'running', session: { header: { parentSession: 'root' } } },
+      { id: 'lead-2', status: 'running', session: { header: { parentSession: 'other' } } },
+      { id: 'lead-idle', status: 'idle', session: { header: { parentSession: 'root' } } },
+      { id: 'lead-3', status: 'running', session: { header: { parentSession: 'root' } } },
     ],
   });
   assert.deepEqual([...active].sort(), ['lead-1', 'lead-3']);
@@ -401,7 +397,7 @@ test('4.0.0 精简协议：常驻 ≤6000 字符，无旧协议残留；字段�
   assert.ok(LEAD_ROLE_TEXT.includes('不要加载 `commander-mode` 技能'));
 });
 
-test('4.0.3 协议：侦察后主动并行拆线、一次建齐一次确认、不让忙线遮住空闲线', () => {
+test('5.7.0 协议：侦察后主动并行拆线、一次建齐直接派发（不请用户确认）、不让忙线遮住空闲线', () => {
   const section = renderCommanderSection({});
   const handbook = COMMANDER_PROTOCOL;
   assert.ok(section.includes('**并行拆线**'));
@@ -409,19 +405,28 @@ test('4.0.3 协议：侦察后主动并行拆线、一次建齐一次确认、�
   assert.ok(section.includes('每条线单独建任务并派一位小组长并行推进'));
   assert.ok(section.includes('不要把多条独立线塞进一个笼统的 `execute` 总任务'));
   assert.ok(section.includes('不要等用户提醒“可以并发”才拆'));
-  assert.ok(section.includes('**一次确认**'));
-  assert.ok(section.includes('把本批任务一次建齐'));
-  assert.ok(section.includes('确认后立即派发，不等用户催促'));
-  assert.ok(handbook.includes('## 并行拆分与一次确认'));
+  assert.ok(section.includes('只要有 ≥2 条就立刻'));
+  assert.ok(section.includes('**直接派发（不要请用户确认计划）**'));
+  assert.ok(section.includes('本回合把本批任务建齐后**直接**用 `subagent` / `send_message` 派发'));
+  assert.ok(section.includes('不要用 `ask_user_question` 请求确认计划'));
+  assert.ok(section.includes('只有真正的需求歧义、方案取舍、高风险授权或 BLOCKER 才问用户'));
+  assert.ok(section.includes('计划确认不再作为门禁'));
+  assert.equal(section.includes('**一次确认**'), false, '旧的「一次确认」口径应已删除');
+  assert.equal(handbook.includes('一次确认'), false, '手册也应删除一次确认口径');
+  assert.ok(handbook.includes('## 并行拆分与立即派发'));
   assert.ok(handbook.includes('不要等用户说“可以并发”'));
-  assert.ok(handbook.includes('一次建齐、一次确认'));
+  assert.ok(handbook.includes('多开小组长'));
+  assert.ok(handbook.includes('一次建齐、立即派发'));
+  assert.ok(handbook.includes('不要用 `ask_user_question` 请用户确认计划'));
+  assert.ok(handbook.includes('计划确认不再是派发门禁'));
   assert.ok(handbook.includes('不让忙线遮住空闲线'));
   assert.ok(handbook.includes('不要把全部等待工作排在同一个小组长后面'));
+  assert.ok(handbook.includes('提前启动'));
   assert.ok(handbook.includes('同一交付物的阶段/切片不是独立工作流'));
   // 时间线不可用时仍然保留并行规则，但不得点名 timeline_* 工具。
   const fallback = renderCommanderSection({ timelineAvailable: false });
   assert.ok(fallback.includes('**并行拆线**'));
-  assert.ok(fallback.includes('**一次确认**'));
+  assert.ok(fallback.includes('**直接派发（不要请用户确认计划）**'));
   for (const name of ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply']) {
     assert.equal(fallback.includes(name), false);
   }

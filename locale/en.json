@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Commander Mode",
-    "description": "A DSH mode where the commander only arranges work in one root session while leads/subagents implement and independently verify. Task presets provide a shared position library + team lineups (positions reused across teams and combined per task). Timeline is the only plan ledger; stale tasks are auto-cleaned and closed trees archived then removed. Includes an allow-list execution boundary, real plan confirmation, independent-verifier completion gate, active team/task budgets, targeted restart recovery, and a 6000-character resident protocol."
+    "description": "A DSH mode where the commander only arranges work in one root session while leads/subagents implement and independently verify. Task presets provide a shared position library + team lineups (positions reused across teams and combined per task). Timeline is the only plan ledger; stale tasks are auto-cleaned and closed trees archived then removed. Includes an allow-list execution boundary, direct dispatch without plan confirmation, proactive parallel splitting for independent workstreams, independent-verifier completion gate, active team/task budgets, targeted restart recovery, and a 6000-character resident protocol."
   },
   "settings": {
     "title": "Commander mode settings",

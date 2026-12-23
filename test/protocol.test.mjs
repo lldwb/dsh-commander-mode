@@ -67,11 +67,19 @@ test('短 section 渲染规则集：计划与进度、协作与派活两节都�
   assert.equal(SECTION.includes('`action:"reassign"`'), false, 'section 不能再教指挥官用被禁的 reassign');
 });
 
-test('计划确认的 id 与推荐选项是约定的文案常量', () => {
+test('5.7.0：计划确认已取消——常驻 section / 开场 / 手册不再要求用户确认计划', () => {
+  // 常量保留导出只为历史引用兼容，不再出现在模型可见文本里。
   assert.equal(PLAN_QUESTION_ID, 'commander-plan');
   assert.equal(PLAN_CONFIRM_LABEL, '确认，开始执行');
-  assert.ok(SECTION.includes(PLAN_QUESTION_ID), 'section 里要写出问题 id');
-  assert.ok(SECTION.includes(PLAN_CONFIRM_LABEL), 'section 里要写出推荐选项标签');
+  for (const [label, text] of [
+    ['section', SECTION],
+    ['opening', renderModeOpening({})],
+    ['手册', COMMANDER_PROTOCOL],
+  ]) {
+    assert.equal(text.includes(PLAN_QUESTION_ID), false, `${label} 仍出现旧计划确认问题 id`);
+    assert.equal(text.includes(PLAN_CONFIRM_LABEL), false, `${label} 仍出现旧确认选项`);
+  }
+  assert.equal(ALL_TEXTS.includes('确认记录绑定计划结构签名'), false);
 });
 
 test('skill 的名字/描述：不再提任务登记册', () => {

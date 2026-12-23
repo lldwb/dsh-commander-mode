@@ -200,7 +200,6 @@ test('配置行的 config 写全了加载期配置键（taskPresets 故意不写
   // `taskPresets` 是**故意不写**的：默认值是出厂任务预设（lib/presets.js）；
   // 推荐用户从设置页编辑，而不是在包里维护第二份副本。
   for (const key of [
-    'confirmPlan',
     'escalateOnConflict',
     // 1.91.0：三个限额键（maxTeammates / maxFanoutPerLead / maxActiveTasks）**故意不写**，
     // 让它们走 lib/config.js 的 schema 默认值——包内写死会覆盖默认值（2026-12-07 现场：
@@ -315,7 +314,9 @@ test('3.0.0：patch 不再写已删除的自建任务系统配置键', () => {
   // 仍然保留的键：stateDir（额度账本与事件目录都用它）。
   assert.match(PATCH, /\n {8}stateDir: ''/u);
   // 剩下的加载期键必须写全（按 id 定向覆盖会整块替换 config）。
-  for (const key of ['confirmPlan', 'escalateOnConflict', 'delegationHierarchy', 'registerSkill']) {
+  for (const key of ['escalateOnConflict', 'delegationHierarchy', 'registerSkill']) {
     assert.match(PATCH, new RegExp(`\\n {8}${key}:`, 'u'), `patch 缺 ${key}`);
   }
+  // 5.7.0：confirmPlan 已废弃并被忽略（计划确认不再是派发门禁），包内 patch 也不再写它。
+  assert.equal(/\n\s*confirmPlan\s*:/u.test(PATCH), false, 'patch 不应再写已废弃的 confirmPlan 键');
 });

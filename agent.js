@@ -78,8 +78,6 @@ import { join } from 'node:path';
 import {
   COMMANDER_PROTOCOL,
   DELEGATE_BOARD_CONTEXT_TEXT,
-  PLAN_CONFIRM_LABEL,
-  PLAN_QUESTION_ID,
   SKILL_DESCRIPTION,
   SKILL_NAME,
   SKILL_WHEN_TO_USE,
@@ -114,6 +112,7 @@ import {
   evaluateCommanderChannels,
   evaluateDuplicateLead,
   evaluateOneQuestionAtATime,
+  evaluatePlanConfirmationAsk,
   evaluatePollingGuard,
   evaluatePreExecute,
   evaluateWaitForbidden,
@@ -797,52 +796,6 @@ export function apply(ctx) {
       // 调度失败不能影响主流程。
     }
   };
-  const resultTextOf = (value) => {
-    const parts = [];
-    const push = (item) => {
-      if (typeof item === 'string') {
-        parts.push(item);
-        return;
-      }
-      if (Array.isArray(item)) {
-        for (const entry of item) push(entry);
-        return;
-      }
-      if (item !== null && typeof item === 'object') {
-        if (typeof item.text === 'string') parts.push(item.text);
-        if (item.content !== undefined) push(item.content);
-        if (item.message?.content !== undefined) push(item.message.content);
-        if (item.answer !== undefined) push(item.answer);
-      }
-    };
-    try {
-      push(value);
-      parts.push(JSON.stringify(value));
-    } catch {
-      // 循环引用等忽略：已有文本仍可用于判定。
-    }
-    return parts.join('\n');
-  };
-  const planSignatureOf = (agent) => {
-    try {
-      const timeline = getService('timeline');
-      if (timeline === undefined || typeof timeline.stateOf !== 'function') return '';
-      const state = timeline.stateOf(agent?.session);
-      const trees = Array.isArray(state?.view?.trees) ? state.view.trees : [];
-      if (trees.length === 0) return '';
-      return JSON.stringify(trees.map((tree) => ({
-        id: tree.id,
-        title: tree.title,
-        tasks: (Array.isArray(tree.tasks) ? tree.tasks : []).map((task) => ({
-          id: task.id,
-          title: task.title,
-          parent: task.parent ?? null,
-        })),
-      })));
-    } catch {
-      return '';
-    }
-  };
   const evaluateTimelineTreeGate = (exec, toolName) => {
     try {
       if (toolName !== 'timeline_tree' || isDelegatedAgent(exec?.agent)) return undefined;
@@ -866,10 +819,12 @@ export function apply(ctx) {
       return undefined;
     }
   };
-  const evaluatePlanConfirmGate = (exec, toolName) => {
+  // 5.7.0：计划确认不再是派发门禁（用户 2026-12-23：「自己已经安排好的，还需要我确认」
+  // 「过于频繁的找我确认」）。只保留「派发前必须已有计划树」这一条确定性约束——
+  // 它是指挥官自己写账本的要求，不打断用户；新增/调整任务后直接派发，不再要求签名确认。
+  const evaluatePlanTreeGate = (exec, toolName) => {
     try {
       if (!DISPATCH_TOOLS.includes(toolName) || isDelegatedAgent(exec?.agent)) return undefined;
-      if (readOptions().confirmPlan === false) return undefined;
       const timeline = getService('timeline');
       if (timeline === undefined || typeof timeline.stateOf !== 'function') return undefined;
       const state = timeline.stateOf(exec.agent.session);
@@ -879,21 +834,11 @@ export function apply(ctx) {
           kind: 'deny',
           reason: [
             '**还没有计划树，不能派发**：先用 `timeline_tree` 建树、`timeline_tasks` 写清目标/验收/子任务；',
-            `然后用 \`ask_user_question\`（问题 id \`${PLAN_QUESTION_ID}\`，推荐选项「${PLAN_CONFIRM_LABEL}」）让用户确认，再派发。`,
+            '建好树后**直接派发**（不要请用户确认计划；只有真正的需求歧义、方案取舍、高风险授权或 BLOCKER 才问用户）。',
           ].join('\n'),
         };
       }
-      const sessionId = sessionIdOf(exec.agent);
-      const signature = planSignatureOf(exec.agent);
-      if (sessionId !== undefined && signature !== '' && gateState.getPlanApproval(sessionId) === signature) return undefined;
-      return {
-        kind: 'deny',
-        reason: [
-          '**计划尚未获得用户确认**：确认之前不能派活。',
-          `请先用 \`ask_user_question\` 问用户（问题 id 用 \`${PLAN_QUESTION_ID}\`，选项包含「${PLAN_CONFIRM_LABEL}」）；`,
-          '用户确认后本会话会记录计划签名；若计划任务结构变化，需要重新确认。',
-        ].join('\n'),
-      };
+      return undefined;
     } catch {
       return undefined;
     }
@@ -930,21 +875,10 @@ export function apply(ctx) {
         const parentSessionId = sessionIdOf(exec?.agent);
         if (parentSessionId === undefined) return undefined;
         const agentsService = getService('agents');
-        const agentTeams = getService('agentTeams');
         const agents = typeof agentsService?.list === 'function' ? agentsService.list() : [];
-        let boardTasks = [];
-        if (typeof agentTeams?.listTasks === 'function') {
-          try {
-            const listed = await Promise.resolve(agentTeams.listTasks(exec.agent));
-            if (Array.isArray(listed)) boardTasks = listed;
-          } catch {
-            boardTasks = [];
-          }
-        }
         const active = collectActiveLeadIds({
           agents: Array.isArray(agents) ? agents : [],
           parentSessionId,
-          boardTasks,
         });
         if (active.size < limit) return undefined;
         return buildActiveLeadBudgetDenial({ limit, current: active.size, activeIds: [...active], tool: toolName });
@@ -2508,18 +2442,9 @@ export function apply(ctx) {
     } catch (error) {
       ctx.logger?.debug?.('commander-mode: 派发认主调度失败（忽略）：%o', error);
     }
-    // 4.0.0：确认回答记录、计划缓存失效与自动清理调度。
+    // 4.0.0：时间线缓存失效与自动清理调度。
     try {
       const agent = exec?.agent;
-      if (exec?.name === 'ask_user_question' && agent !== undefined && agent !== null && !isDelegatedAgent(agent)) {
-        if (resultTextOf(_result).includes(PLAN_CONFIRM_LABEL)) {
-          const sig = planSignatureOf(agent);
-          if (sig !== '') {
-      gateState.setPlanApproval(sessionIdOf(agent), sig);
-            ctx.logger?.info?.('commander-mode: 已记录计划确认（会话 %s）', String(sessionIdOf(agent)));
-          }
-        }
-      }
       if (typeof exec?.name === 'string' && exec.name.startsWith('timeline_')) {
         timelineSource.invalidate(sessionIdOf(agent));
       }
@@ -2672,11 +2597,11 @@ export function apply(ctx) {
           };
         }
       }
-      // 生命周期门禁：单活动树 / 计划确认 / 活跃团队与任务预算。
+      // 生命周期门禁：单活动树 / 需先有计划树 / 活跃团队与任务预算。
       {
         const treeGate = evaluateTimelineTreeGate(exec, toolName);
         if (treeGate !== undefined) return treeGate;
-        const planGate = evaluatePlanConfirmGate(exec, toolName);
+        const planGate = evaluatePlanTreeGate(exec, toolName);
         if (planGate !== undefined) return planGate;
         const budgetGate = await evaluateSessionBudgetGate(exec, toolName);
         if (budgetGate !== undefined) return budgetGate;
@@ -2700,6 +2625,16 @@ export function apply(ctx) {
       // 1.96.0：先排查再问用户。只有指挥官能问（运行时对 delegated 报 DELEGATED_CALLER），
       // 但没有调查就提问等于把用户当搜索引擎；确定性判据 = 本回合至少 2 次工具结果。
       if (toolName === 'ask_user_question') {
+        // 5.7.0：计划确认已取消——拦住旧的 commander-plan 确认请求，直接指引派发。
+        const planConfirmDecision = evaluatePlanConfirmationAsk({
+          agent: exec?.agent,
+          name: toolName,
+          args: exec?.arguments,
+        });
+        if (planConfirmDecision !== undefined) {
+          ctx.logger?.info?.('commander-mode: 拒绝计划确认请求（计划确认门禁已取消）');
+          return planConfirmDecision;
+        }
         const askDecision = evaluateAskAfterInvestigation({ agent: exec?.agent, name: toolName });
         if (askDecision !== undefined) {
           ctx.logger?.info?.('commander-mode: 拒绝未排查就问用户');

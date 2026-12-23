@@ -163,8 +163,9 @@
       # 运行期开关。设置页保存时 Loader 只热更新运行中的引用（不重载本行），
       # 提示词 section 每次组装时实时读取任务预设目录。
       config:
-        # 规划/拆分完成后必须先让用户确认（本模式的核心要求）。
-        confirmPlan: true
+        # 5.7.0：confirmPlan 已废弃并被忽略（计划确认不再是派发门禁：计划写好后直接派发，
+        # 只有真正的需求歧义、方案取舍、高风险授权或 BLOCKER 才问用户）。旧 profile 里保留
+        # 该键只会收到一条废弃告警，不再阻塞派发。
         # 子代理之间有分歧时交回用户。
         escalateOnConflict: true
         # ⚠️ 1.91.0：这里**故意不写** `maxTeammates` / `maxFanoutPerLead` / `maxActiveTasks`——

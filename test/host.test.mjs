@@ -149,7 +149,7 @@ test('apply 提供 commanderSettings 服务', () => {
   const service = record.services.commanderSettings;
   assert.ok(service, '必须提供 commanderSettings 服务');
   assert.deepEqual(service.taskPresets().roles.map((entry) => entry.id), ['architect']);
-  assert.equal(service.options().confirmPlan, true);
+  assert.equal('confirmPlan' in service.options(), false, 'confirmPlan 已废弃，不再进入运行时选项');
 });
 
 test('apply 关掉自动生成的设置页（本包自带 client 半）', () => {
