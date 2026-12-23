@@ -61,7 +61,8 @@ const LEAD = makeAgent('session-lead');
 /**
  * 配置服务替身：默认取 schema 默认值，测试只覆盖关心的键。
  *
- * `requireTicket` / `requireMandate` / `confirmPlan` 关掉，好让分支门禁之后的门禁不干扰
+ * 历史废弃键（requireTicket / requireMandate / confirmPlan）仍可留在配置里被忽略，
+ * 好让分支门禁之后的其它门禁不干扰
  * 「放行」用例（它们与本节要测的分支额度无关）。
  *
  * @param {object} [overrides] - 覆盖项。
@@ -78,7 +79,6 @@ function makeSettings(overrides = {}) {
     ...resolveConfig(undefined).options,
     requireTicket: false,
     requireMandate: false,
-    confirmPlan: false,
     ...overrides,
   };
   return {

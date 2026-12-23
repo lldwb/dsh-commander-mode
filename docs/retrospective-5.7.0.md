@@ -96,3 +96,38 @@
 - ❌ 把空闲/已退出的历史小组长算作活跃，长会话建满 4 位后永远无法开新线。
 - ❌ 只在提示词写「直接派发」却保留确定性确认门禁——模型会先试探派发、被拒后再回到确认循环。
 - ❌ 声称「已修好」只给单测：真实 Loader 里预设子行是否加载、prompt 是否真的变了，必须读回会话日志验证。
+
+## 5.7.1 补记：清理旧协议残留并把教训固化到后续插件开发
+
+5.7.0 之后回看源码，`lib/protocol.js` 仍留着 4.0 之前的三套旧渲染器 / 旧长文 / 仅 legacy 使用的
+常量约 800 行，里面写着「停下来让用户确认计划」「用户确认之前不派活」「确认，开始执行」；
+模块头注释仍写「规划/拆分完成后必须停下来问用户」——与 5.7.0 的行为相反，而 4.0.0 的回归
+本来就是把旧协议里的「先确认再派」抄回精简协议造成的。5.7.1（补丁档）做了两件事：
+
+- **删除旧协议与旧导出**：删 `renderCommanderSectionLegacy` / `LEGACY_COMMANDER_PROTOCOL` /
+  `renderModeOpeningLegacy` 及其专用常量、`PLAN_QUESTION_ID` / `PLAN_CONFIRM_LABEL` 导出；
+  `protocol.js` 只保留当前 section / 开场 / 手册与仍被使用的规则常量；同步修正模块头、
+  `timeline-source.js` 的已删工具名注释、`agent.js` 的「计划确认签名」注释。
+- **加防回退测试**：`test/protocol.test.mjs` 断言全部导出的可调用渲染器都不含旧确认短语，
+  源码里不再出现旧渲染器标识、旧导出与「确认，开始执行 / 确认，按计划执行 / 停下来让用户确认」；
+  另锁默认预算值（累计 16 / 活跃小组长 6 / 时间线 30 / 任务板 30）与 `send_message` 单回合上限
+  24 及新回合重置（接线级）。复盘清单见 [`lessons-learned.md`](./lessons-learned.md)。
+
+## 对约定与门禁的反哺（关于本约定自身）
+
+- `dsh-plugin-devkit/conventions.md`：新增 **§19 交互门禁、确认疲劳与并发预算口径**（人类确认禁止
+  字面匹配/禁绑可变结构/无歧义不请确认；活跃=running；取消门禁同批清死代码/旧导出/旧测试与
+  banned-phrase 扫描；真实会话取证法）；§9 增「教训 10」；§17.2 补「活跃（running）」口径；
+  §18.1/§18.2/§18.7 去掉 `planApproval` 与「一次确认」旧口径（`gate-state` 只持久化验收报告）。
+- `skills/dsh-plugin-development/references/`：新增 `gates-and-parallelism.md`（确认门禁/模型
+  可见文本/活跃预算清单与反例）；更新 `lifecycle-gates-and-cleanup.md` 与
+  `agent-facing-texts-and-wiring.md` 的旧确认门禁段落；`SKILL.md` 索引补新参考（保持 <8192 码点）。
+- `scripts/session-gate-audit.mjs`（+ `scripts/lib/session-gate-audit.mjs`、`test/43`）：把本轮
+  临时手写的「会话日志里数 ask_user_question 的问题 id / 选项 / 自定义回答 / 工具拒绝原文聚类」
+  固化成随包审计脚本（只输出计数、seq 与短语，不打印问答正文），供后续凭真实会话优化交互门禁。
+- `scripts/lib/plugin-release.mjs`：Git 子进程前清理继承的畸形 `GIT_CONFIG_*` 环境（现场
+  `GIT_CONFIG_COUNT=10` 缺 `GIT_CONFIG_KEY_*` 让 `check-plugin-release` 误报
+  `release-tag-unreadable`）；`test/20` 加对应回归。
+- 仍未机械化、只能评审：确认请求是否真的是「用户决策 vs 机器不变量」、同义授权是否误伤、
+  删旧后语义是否自洽、README/复盘是否漏写未验证边界——用「撤掉修复哪条验证会变红」与
+  改前/改后的真实会话确认频次/拒绝样本人工判，不能拿门禁全绿代替。

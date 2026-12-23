@@ -15,8 +15,6 @@ import test from 'node:test';
 
 import {
   COMMANDER_PROTOCOL,
-  PLAN_CONFIRM_LABEL,
-  PLAN_QUESTION_ID,
   PLAN_PROGRESS_RULES,
   SKILL_DESCRIPTION,
   SKILL_NAME,
@@ -68,18 +66,53 @@ test('短 section 渲染规则集：计划与进度、协作与派活两节都�
 });
 
 test('5.7.0：计划确认已取消——常驻 section / 开场 / 手册不再要求用户确认计划', () => {
-  // 常量保留导出只为历史引用兼容，不再出现在模型可见文本里。
-  assert.equal(PLAN_QUESTION_ID, 'commander-plan');
-  assert.equal(PLAN_CONFIRM_LABEL, '确认，开始执行');
   for (const [label, text] of [
     ['section', SECTION],
     ['opening', renderModeOpening({})],
     ['手册', COMMANDER_PROTOCOL],
   ]) {
-    assert.equal(text.includes(PLAN_QUESTION_ID), false, `${label} 仍出现旧计划确认问题 id`);
-    assert.equal(text.includes(PLAN_CONFIRM_LABEL), false, `${label} 仍出现旧确认选项`);
+    for (const old of ['commander-plan', '确认，开始执行', '确认，按计划执行', '让用户确认计划', '计划结构变化需重新确认']) {
+      assert.equal(text.includes(old), false, `${label} 仍出现旧确认口径：${old}`);
+    }
   }
   assert.equal(ALL_TEXTS.includes('确认记录绑定计划结构签名'), false);
+});
+
+test('5.7.1：旧版渲染器与旧确认文案已从源码删除（防止死代码被再次抄回）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../lib/protocol.js', import.meta.url), 'utf8');
+  // 只扫模块头注释之后的实现/规则正文：头部文档允许点名已删除的旧标识说明来历。
+  const body = source.replace(/^\/\*\*[\s\S]*?\*\//u, '');
+  for (const gone of [
+    'renderCommanderSectionLegacy',
+    'renderModeOpeningLegacy',
+    'LEGACY_COMMANDER_PROTOCOL',
+    'PLAN_QUESTION_ID',
+    'PLAN_CONFIRM_LABEL',
+    '停下来让用户确认',
+    '确认之前不许派活',
+    '确认，开始执行',
+    '确认，按计划执行',
+    '规划/拆分完成后必须停下来问用户',
+  ]) {
+    assert.equal(body.includes(gone), false, `protocol.js 正文仍残留旧协议痕迹：${gone}`);
+  }
+  // 防回退：所有导出的可调用渲染器都受旧口径负向扫描（不是只测当前调用路径）。
+  const mod = await import('../lib/protocol.js');
+  for (const [name, value] of Object.entries(mod)) {
+    if (typeof value !== 'function' && typeof value !== 'string') continue;
+    if (name === 'renderReturnBudget' || name === 'renderReturnBudgetLine') continue;
+    const rendered = typeof value === 'function' ? value({}) : value;
+    const text = typeof rendered === 'string' ? rendered : JSON.stringify(rendered);
+    assert.equal(text.includes('确认，开始执行'), false, `${name} 仍出现旧确认选项`);
+    assert.equal(text.includes('让用户确认计划'), false, `${name} 仍要求用户确认计划`);
+  }
+});
+
+test('5.7.0 协议：默认预算值渲染与 config 默认值同源（6 / 30 / 30）', () => {
+  for (const phrase of ['累计额度 16', '活跃小组长上限 6', '未完成时间线上限 30', '打开任务板上限 30']) {
+    assert.ok(SECTION.includes(phrase), `section 缺少默认预算值：${phrase}`);
+  }
 });
 
 test('skill 的名字/描述：不再提任务登记册', () => {

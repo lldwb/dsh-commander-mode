@@ -23,6 +23,7 @@ import test from 'node:test';
 import { apply, FALLBACK_OPTIONS, SECTION_NAME, SECTION_ORDER } from '../agent.js';
 import { DEGENERATION_FIRE_LIMIT } from '../lib/degeneration-guard.js';
 import { DEFAULT_BLOCKED_TOOLS } from '../lib/guard.js';
+import { MAX_DISPATCH_MESSAGES_PER_TURN } from '../lib/session-budget.js';
 
 // 3.0.0：自建任务登记册/工单已删除。这里保留运行时上下文的 section 名与排序。
 const TASK_CONTEXT_NAME = 'devkit:commander-task-context';
@@ -1105,6 +1106,33 @@ test('5.7.0 接线：活跃小组长预算只统计 running 的直属下级；id
     spyNext().next,
   );
   assert.notEqual(reuse?.kind, 'deny', `send_message 复用不应被活跃预算拒绝：${JSON.stringify(reuse)}`);
+});
+
+test('5.7.1 接线：单回合 send_message 上限 24（多线并行协调预算），新回合重置', async () => {
+  assert.equal(MAX_DISPATCH_MESSAGES_PER_TURN, 24);
+  const settings = makeSettings({ options: { maxTeammates: 0 } });
+  const { record } = boot({ settings, extraServices: { timeline: timelineService([V4_TREE]) } });
+  const listener = preExecute(record);
+  const lead = { ...LEAD, inject: () => {} };
+  const call = () => listener(
+    { name: 'send_message', agent: lead, arguments: { agent: 'lead-a', message: '继续' } },
+    spyNext().next,
+  );
+  for (let index = 1; index <= MAX_DISPATCH_MESSAGES_PER_TURN; index += 1) {
+    const decision = await call();
+    assert.notEqual(decision?.kind, 'deny', `第 ${index} 条 send_message 不应被拒：${JSON.stringify(decision)}`);
+  }
+  const over = await call();
+  assert.equal(over?.kind, 'deny');
+  assert.ok(over.reason.includes(`已发 ${MAX_DISPATCH_MESSAGES_PER_TURN} 条`), over.reason);
+  assert.ok(over.reason.includes(`上限 ${MAX_DISPATCH_MESSAGES_PER_TURN}`), over.reason);
+
+  // 新回合（session/event turn/start）重置计数：不能因累计消息把后续回合锁死。
+  for (const entry of record.listeners.filter((item) => item.event === 'session/event')) {
+    await entry.listener({ id: 'session-lead' }, { type: 'turn/start' });
+  }
+  const fresh = await call();
+  assert.notEqual(fresh?.kind, 'deny', `新回合第一条不应被拒：${JSON.stringify(fresh)}`);
 });
 
 test('4.0.0 接线：L1 收到专属角色块；小组长不能加载 commander-mode 技能', async () => {

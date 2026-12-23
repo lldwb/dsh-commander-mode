@@ -1,3 +1,18 @@
+## 5.7.1 — 2026-12-23
+
+**补丁**：清掉 5.7.0 之后仍留在 `lib/protocol.js` 的三套 Legacy 协议实现/旧常量约 800 行及过时注释，补强协议防回退与预算接线测试，总结开发教训并同步到 `dsh-plugin-devkit` 规范/技能/审计脚本。
+
+- **旧协议死代码删除（`lib/protocol.js`）**：删除 4.0 前遗留的 `renderCommanderSectionLegacy` / `LEGACY_COMMANDER_PROTOCOL` / `renderModeOpeningLegacy` 及仅它们使用的常量/helper、`PLAN_QUESTION_ID` / `PLAN_CONFIRM_LABEL` 导出；模块头与 `renderCommanderSection` 注释改为 5.7.x 现状（直接派发、主动并行、只有真歧义/取舍/高风险授权/BLOCKER 才问用户）。保留并继续被测试引用的规则常量（`USER_FACING_RULES` / `A2A_RULES` / `REBOOT_RESUME_RULES` / `PLAN_PROGRESS_RULES` / `TEAM_TASK_RULES`）。
+- **过时注释**：`lib/timeline-source.js` 的已删 `commander_workflow`、`agent.js` 的「计划确认签名」注释、`test/branch-limit-gate.test.mjs` 的 `confirmPlan:false` 夹具同步清理。
+- **防回退与预算测试**：`test/protocol.test.mjs` 对源码（去模块头后）断言旧渲染器/旧导出/旧确认短语不存在，并对所有导出渲染器做旧口径负向扫描，另锁默认预算值渲染（累计 16 / 活跃组长 6 / 时间线上限 30 / 任务板上限 30）；`test/plugin.test.mjs` 新增接线级用例「单回合 `send_message` 上限 24，新回合 `turn/start` 重置」（24 条放行、第 25 条拒绝、重置后恢复）。
+- **经验总结**：新增 [`docs/lessons-learned.md`](./docs/lessons-learned.md)（汇总 4.0→5.7.x 十类反复教训与固化位置）；[`docs/retrospective-5.7.0.md`](./docs/retrospective-5.7.0.md) 补 5.7.1 清理记录与「对约定与门禁的反哺」。同步落点：`dsh-plugin-devkit` 1.30.0 的 `conventions.md` §19/§9 教训 10/§17.2/§18 更新、`skills/dsh-plugin-development/references/gates-and-parallelism.md`、`scripts/session-gate-audit.mjs` 与 `scripts/lib/plugin-release.mjs` 的 Git 环境清洗。
+- **版本**：5.7.0 → 5.7.1（补丁档）。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**704 项通过 / 0 失败**；`check-plugin-lint` / locale / tool-names / client-bundle / release（打 tag 后含 `--remote --github`）通过。
+- 真实 Loader 回归（devkit web 沙箱 `commander-regress2`，安装本工作区 5.7.1）：`e2e-preset-ui.mjs` 切「指挥者模式」真实发提示词并收到模型回复（`ok: true`、`failures: []`），系统提示（12,984 字符）仍含「直接派发（不要请用户确认计划）」「只要有 ≥2 条就立刻每条线单独建任务并派一位小组长并行推进」「计划确认不再作为门禁」，不含「一次确认」「用户确认前不要」「尚未获得用户确认」；工具表 12 个（与 allow-list 一致）。部署缺口（非插件失败）：web 沙箱模板未装时间线 bundle，工具表无 `timeline_*`。沙箱已关闭并删除。
+
 ## 5.7.0 — 2026-12-23
 
 **功能改造**：取消「计划确认」派发门禁与字面确认循环；协议改为「自己安排好的直接派发」并强化主动并行拆线；修复活跃小组长预算把已空闲/退出组长长期计为活跃、任务板/消息预算压低并行度的机械瓶颈。

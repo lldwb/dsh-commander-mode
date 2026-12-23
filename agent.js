@@ -763,7 +763,7 @@ export function apply(ctx) {
   } catch {
     hygieneStateDir = undefined;
   }
-  // 4.0.1：计划确认签名与独立验收报告按根会话持久化；Host 重启后不丢。
+  // 4.0.1：独立验收报告按根会话持久化，Host 重启后不丢（5.7.0 起计划确认已取消，不再持久化签名）。
   const gateState = createGateState({ stateDir: hygieneStateDir, logger: ctx.logger });
   const taskReports = gateState;
   const hygiene = createHygieneController({
