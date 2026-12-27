@@ -25,7 +25,7 @@
  *
  * 1. **建小组长**（唯一通道）：`subagent` / `subagent_fork` 建人 + `send_message` 派活/续做
  *    + `team_task_*` 管板 + `list_agents` 读状态；`interrupt_agent` 纠偏。
- * 2. **小组长的通道**（L1→L2）：`subagent` / `subagent_fork` 再开下级、`workflow` 扇出；
+ * 2. **小组长的通道**（L1→L2）：`subagent` / `subagent_fork` 再开下级；
  *    附加的任务预设计模板（角色/团队）只是提示词目录，由指挥官或小组长按任务调整后使用。
  *
  * 见 `lib/guard.js` 的 `evaluateCommanderChannels()`。
@@ -2520,7 +2520,7 @@ export function apply(ctx) {
     if (availableTools === undefined) return { availableTools, canDelegate: undefined };
     // 3.4.0：不能只看"视图里有"——用户可能把派发工具写进 `blockedTools`。
     // 7.0.0：指挥官的通道只剩建小组长（`subagent` / `subagent_fork` / `send_message`）；
-    // `workflow` / 名册专家 / Worker Session 都是硬门禁拒绝，不算通道（否则会误判死锁）。
+    // 名册专家 / Worker Session 都是硬门禁拒绝，不算通道（否则会误判死锁）。
     let blocked = [];
     try {
       const options = readOptions();
@@ -2543,7 +2543,7 @@ export function apply(ctx) {
       // ---------------------------------------------------------------- 7.0.0 ---
       // 派发通道**硬门禁**（用户硬要求，不可配置、无开关）：指挥官只能建小组长。
       // 在**所有其它判定之前**无条件执行 —— 它不属于 `delegationHierarchy` 的可选子集：
-      // 关掉层级门禁也不能让指挥官用 workflow / 一次性专家 / Worker Session 绕开小组长层。
+      // 关掉层级门禁也不能让指挥官用一次性专家 / Worker Session 绕开小组长层。
       // 只拦指挥官本人（`isDelegatedAgent` 命中即放行：小组长派自己的手下是 L1→L2）。
       // 拒绝理由按 agent 实际拥有的工具生成，并带「需要小组长 / 小组长失败」的恢复阶梯。
       const channelDecision = evaluateCommanderChannels({

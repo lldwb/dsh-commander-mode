@@ -662,7 +662,7 @@ test('6.0.0 接线：旧「没有 Team → 降级放行」已删除 —— 无 T
   // 旧降级分支（没有 Agent Teams 时放行指挥官直调一次性专家）已随 rc.2 删除：
   // `subagent` / `subagent_fork` / `send_message` 恒在，一次性专家工具仍归小组长。
   const listener = preExecute(boot({ specialists: ROSTER }).record);
-  const noTeamLead = leadWithTools(['read', 'write', 'subagent_architect', 'subagent_reviewer', 'workflow']);
+  const noTeamLead = leadWithTools(['read', 'write', 'subagent_architect', 'subagent_reviewer']);
   const { next, calls } = spyNext();
   const decision = await listener({ name: 'subagent_architect', agent: noTeamLead }, next);
   assert.equal(decision?.kind, 'deny', '6.0.0：不再按工具视图降级放行');
@@ -697,7 +697,7 @@ test('4.0.0 接线：section 不点名具体 specialist 工具，且不按工具
 });
 
 test('4.0.0 接线：blockedTools 禁掉 Team 通道也不会放开 write（allow-list 永久生效）', async () => {
-  const lead = leadWithTools(['read', 'write', 'subagent_architect', 'workflow']);
+  const lead = leadWithTools(['read', 'write', 'subagent_architect']);
   const withWorkflow = makeSettings({
     options: { blockedTools: [...DEFAULT_BLOCKED_TOOLS, 'subagent', 'subagent_fork', 'send_message'] },
   });
@@ -973,8 +973,8 @@ test('2.1.0 接线：非派发工具 / 被门禁拒掉的派发都不提醒', as
   // 只读工具：不是派发，不提醒。
   await listener({ name: 'read', agent, arguments: { path: 'a' } }, spyNext().next);
   assert.equal(record.injected.length, 0);
-  // 被硬门禁拒掉的派发（`workflow` 对指挥官一律拒绝）：提醒不该跟着失败一起出现。
-  const denied = await listener({ name: 'workflow', agent, arguments: { prompt: 'x' } }, spyNext().next);
+  // 被硬门禁拒掉的派发（名册一次性专家对指挥官一律拒绝）：提醒不该跟着失败一起出现。
+  const denied = await listener({ name: 'subagent_architect', agent, arguments: { prompt: 'x' } }, spyNext().next);
   assert.equal(denied?.kind, 'deny');
   assert.equal(record.injected.length, 0, '被拒的派发不该收到"先建树"提醒');
 });

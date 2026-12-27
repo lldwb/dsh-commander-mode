@@ -68,6 +68,18 @@ test('3.0.0：客户端不再有「指挥官看板」（左栏入口与中央面
   assert.equal(source.includes('BOARD_ID'), false, '看板常量必须已删除');
 });
 
+test('设置卡注册在 plugins.row.config（key = dsh-commander-mode#commander-mode），不再占用 plugins.item', () => {
+  // 0.4.0-rc.1 起 plugins.item 只供随附官方插件使用；第三方 bundle 的配置页走
+  // plugins.row.config，键为 `<包名>#<行 id>`。
+  const source = stripComments(readRepoFile('client.js'));
+  assert.equal(source.includes("'plugins.item'"), false, '不应再注册 plugins.item');
+  assert.ok(source.includes("const ROW_CONFIG_SLOT = 'plugins.row.config';"), '必须声明行配置槽位');
+  assert.ok(source.includes("const ROW_CONFIG_KEY = 'dsh-commander-mode#commander-mode';"), '行配置键必须精确匹配包名#行 id');
+  assert.ok(source.includes('ctx.slots.inject(ROW_CONFIG_SLOT'), '必须等待行配置槽位');
+  assert.ok(source.includes('key: ROW_CONFIG_KEY'), 'register 必须使用行配置键');
+  assert.ok(source.includes('exports.ROW_CONFIG_KEY = ROW_CONFIG_KEY;'), '导出 row config 键便于测试与诊断');
+});
+
 // ------------------------------------------------------------ 清单 BOM ---
 
 test('package.json 与 locale/*.json 不得有 UTF-8 BOM（会让清单解析失败）', () => {

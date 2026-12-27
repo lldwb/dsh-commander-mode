@@ -10,7 +10,7 @@
  * 当前主模式不挂载本行，本文件保留导出供历史配置与测试使用：
  *
  * - **工具**：保留执行所需（见 `attention-surface.js` 的 `EXECUTOR_KEEP_TOOLS` 与前缀），
- *   只摘纯指挥向的（session/schedule/goal/ralph/preset_audit/orphan/wait_agent/
+ *   只摘纯指挥向的（session/schedule/goal/preset_audit/orphan/wait_agent/
  *   commander_ticket_* 等）；
  * - **guidance**：被摘工具的 `tool:<name>` 段落一并从 prompt 里去掉。
  *

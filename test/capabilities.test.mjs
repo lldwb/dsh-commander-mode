@@ -141,17 +141,17 @@ test('5.0.0：模式行只在 preset 里，不在能力清单里', () => {
 
 // ------------------------------------------------ 能力清单本身 ---
 
-test('能力清单含 delegation 三行，不含模式专属行与已移除的旧控件', () => {
+test('能力清单含标准 subagent 三行（rc.1 拍平为顶层），不含模式专属行与已移除的旧控件', () => {
   // 这份清单是"模式与 specialist 共用"的能力集合，不是模式组合：
   // - `commander-mode-agent` 混进来 → specialist preset 也会挂上指挥者协议，子代理拒绝动手；
   // - `tool-plugin-manager` / `tool-plugin-market` 混进来 → 装插件属于"执行操作"。
   //
   // 6.0.0（DSH 0.2.2-rc.2）：旧 Team 的专属控件已移除，Team 成员就是标准 subagent；
-  // 指挥者「建小组长 / 续做 / 纠偏」的通道是 delegation 组的 `tool-subagent-control` /
-  // `tool-subagent` / `tool-subagent-fork` 三行 —— 它们**必须**在清单里。旧版断言
-  // 「不得包含 tool-subagent*」随 Team 模型变更作废（现在不含它们反而说明能力缺了）。
+  // 0.4.0-rc.1 起 `delegation` 组拍平为三条顶层行，指挥者「建小组长 / 续做 / 纠偏」的
+  // 通道是 `tool-subagent-control` / `tool-subagent` / `tool-subagent-fork` —— 它们**必须**
+  // 在清单里。旧版断言「不得包含 tool-subagent*」随 Team 模型变更作废。
   const ids = allCapabilityRowIds();
-  for (const forbidden of ['commander-mode', 'commander-mode-agent', 'persona', 'plan-mode', 'tool-plugin-manager', 'tool-plugin-market']) {
+  for (const forbidden of ['commander-mode', 'commander-mode-agent', 'persona', 'progress-updates', 'planning', 'plan-mode', 'tool-plugin-manager', 'tool-plugin-market']) {
     assert.ok(!ids.includes(forbidden), `能力清单不得包含 ${forbidden}`);
   }
   for (const required of ['tool-subagent-control', 'tool-subagent', 'tool-subagent-fork']) {
@@ -164,43 +164,41 @@ test('能力清单含 delegation 三行，不含模式专属行与已移除的�
 test('顶层行 id 与 capabilityRowIds() 一致，顺序稳定', () => {
   assert.deepEqual(capabilityRowIds(), CAPABILITY_ROWS.map((row) => row.id));
   assert.equal(capabilityRowIds()[0], 'agent-instructions');
-  // 6.0.0：清单镜像 preset-standard 的行、排除 persona / planning / tool-plugin-manager /
-  // tool-plugin-market。0.3.0 对照 standard：新增 `tool-cordis`、`tool-office` 改名
-  // `tool-document`（旧行会让该子行 never started，整个 preset 判坏），所以是 20 行，
-  // 末行是 `tool-document`。
-  // 2.1.0：`tool-todo` 移除（计划账本只有时间线）→ 19 行；末行仍是 `tool-document`。
-  assert.equal(capabilityRowIds().length, 19);
+  // 0.4.0-rc.1：镜像 preset-standard 顶层 27 行，排除 persona / progress-updates / planning /
+  // tool-todo / tool-plugin-manager / tool-plugin-market，并在 `delegation` 组拍平后把
+  // 三条 subagent 行计入顶层 → 21 行；末行仍是 `tool-document`。
+  assert.equal(capabilityRowIds().length, 21);
   assert.equal(capabilityRowIds().at(-1), 'tool-document');
   // 反过来钉住"它没被悄悄加回来"：`todo_write` 与时间线是竞争关系，两套计划账本并存
   // 会让模型按多数走（工作区约定 §9 的口径替换教训）。
   assert.ok(!capabilityRowIds().includes('tool-todo'), '能力行不应再包含 tool-todo');
   assert.ok(!CAPABILITY_ROWS.some((row) => row.name === '@deepseek-ai/dsh-tool-todo'), '不应再声明 dsh-tool-todo');
+  // 0.4.0-rc.1 新增的 progress-updates / planning 有意不镜像（理由见文件头与 CHANGELOG）。
+  assert.ok(!capabilityRowIds().includes('progress-updates'), '有意不镜像 progress-updates');
+  assert.ok(!capabilityRowIds().includes('planning'), '有意不镜像 planning / plan-mode');
+  // 0.4.0-rc.1 移除了旧的 workflow / workflowEngine 系列行：清单里不得再出现。
+  for (const removed of ['delegation', 'workflow-ptc', 'tool-workflow', 'tool-ralph']) {
+    assert.ok(!allCapabilityRowIds().includes(removed), `不应再声明已移除的行 ${removed}`);
+  }
 });
 
-test('group 子行 id 与 JS 常量一致', () => {
-  // 6.0.0：delegation 组新增 `tool-subagent-control` / `tool-subagent` /
-  // `tool-subagent-fork` 三行（旧 Team 控件已移除，改用标准 subagent 通道），
-  // 所以子行从 5 个变成 8 个。
+test('group 子行 id 与 JS 常量一致（只剩 compaction 一个 group）', () => {
   assert.deepEqual(
     jsChildRows().map((child) => child.id),
     [
       'compaction-basic',
       'command-compact',
       'tool-result-pruner',
-      'tool-subagent-control',
-      'tool-subagent',
-      'tool-subagent-fork',
-      'workflow-ptc',
-      'tool-workflow',
     ],
   );
 });
 
 test('每个 group 行在 JS 侧都带非空 isolate，非 group 行不带', () => {
-  // 少了 isolate，compaction / workflowEngine 的状态会在模式之间共享 ——
-  // 一个会话的压缩结果影响另一个模式。反过来，普通行带 isolate 是无效配置。
+  // 少了 isolate，compaction 的状态会在模式之间共享 —— 一个会话的压缩结果影响另一个
+  // 模式。反过来，普通行带 isolate 是无效配置。0.4.0-rc.1 起 delegation 组已拍平，
+  // 所以唯一剩下的 group 是 compaction。
   const groups = CAPABILITY_ROWS.filter((row) => row.group === true);
-  assert.deepEqual(groups.map((row) => row.id), ['compaction', 'delegation']);
+  assert.deepEqual(groups.map((row) => row.id), ['compaction']);
   for (const row of groups) {
     assert.ok(Array.isArray(row.config), `${row.id} 的 config 应是子行数组`);
     assert.equal(typeof row.isolate, 'object');
@@ -242,12 +240,10 @@ test('关键行的 config 与行为一致', () => {
   // group 子行的 config 同样要在。
   const pruner = jsChildRows().find((row) => row.id === 'tool-result-pruner');
   assert.deepEqual(toEntry(pruner).config, { thresholdChars: 12288, headChars: 8192, tailChars: 2048 });
-  const workflow = jsChildRows().find((row) => row.id === 'workflow-ptc');
-  assert.deepEqual(toEntry(workflow).config, { provider: 'spawn' });
-  // 6.0.0：delegation 三行是「三层指挥链」的运行时依据 —— 两个 subagent 行都带
-  // `maxDepth: 2`（L1 小组长还能再派 L2 子智能体），control 行刻意不写 config
-  //（插件默认 `interrupt: true`，写 false 会把指挥官的纠偏通道关掉）。
-  const subagent = jsChildRows().find((row) => row.id === 'tool-subagent');
+  // 0.4.0-rc.1：三条 subagent 行是「三层指挥链」的运行时依据（顶层行）—— 两个
+  // subagent 行都带 `maxDepth: 2`（L1 小组长还能再派 L2 子智能体），control 行刻意
+  // 不写 config（插件默认 `interrupt: true`，写 false 会把指挥官的纠偏通道关掉）。
+  const subagent = CAPABILITY_ROWS.find((row) => row.id === 'tool-subagent');
   assert.deepEqual(toEntry(subagent).config, {
     provider: 'spawn',
     toolName: 'subagent',
@@ -255,14 +251,14 @@ test('关键行的 config 与行为一致', () => {
     modelDiscovery: true,
     maxDepth: 2,
   });
-  const fork = jsChildRows().find((row) => row.id === 'tool-subagent-fork');
+  const fork = CAPABILITY_ROWS.find((row) => row.id === 'tool-subagent-fork');
   assert.deepEqual(toEntry(fork).config, { provider: 'fork', toolName: 'subagent_fork', maxDepth: 2 });
-  const control = jsChildRows().find((row) => row.id === 'tool-subagent-control');
+  const control = CAPABILITY_ROWS.find((row) => row.id === 'tool-subagent-control');
   assert.equal('config' in toEntry(control), false, 'tool-subagent-control 不应写 config（默认 interrupt: true）');
 });
 
 test('5.3.0：subagent 行开启模型选择/发现，subagent_fork 不开启（推理覆盖只能走 subagent）', () => {
-  const rows = jsChildRows();
+  const rows = CAPABILITY_ROWS;
   const subagent = rows.find((row) => row.id === 'tool-subagent');
   const fork = rows.find((row) => row.id === 'tool-subagent-fork');
   assert.ok(subagent, '缺少 tool-subagent 行');
@@ -347,5 +343,6 @@ test('allCapabilityRowIds 按文件顺序展开顶层行与子行', () => {
   }
   assert.deepEqual(allCapabilityRowIds(), expected);
   assert.ok(allCapabilityRowIds().includes('compaction-basic'));
-  assert.ok(allCapabilityRowIds().includes('workflow-ptc'));
+  assert.ok(allCapabilityRowIds().includes('tool-subagent'));
+  assert.ok(!allCapabilityRowIds().includes('workflow-ptc'));
 });

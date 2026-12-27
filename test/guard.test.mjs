@@ -97,7 +97,7 @@ test('指挥者自己调用执行类工具会被拒绝', () => {
 test('只读工具与派发工具永远不被拦', () => {
   const allowed = ['read', 'glob', 'grep', 'read_image', 'web_search', 'web_fetch', 'skill', 'timeline_tree',
     'ask_user_question', 'present', 'subagent', 'send_message', 'wait_agent', 'list_agents',
-    'interrupt_agent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'workflow'];
+    'interrupt_agent', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'];
   for (const name of allowed) {
     assert.equal(evaluatePreExecute({ agent: leadAgent(), name, canDelegate: true }), undefined, `${name} 不该被拦`);
   }
@@ -151,18 +151,17 @@ test('拒绝理由同时是纠正指令', () => {
   assert.ok(reason.includes('不要重试'));
 });
 
-test('派发工具清单恰好是 7.0.0 的四个派发入口（workflow 已移除）', () => {
+test('派发工具清单恰好是 7.0.0 的四个派发入口', () => {
   // 6.0.0（DSH 0.2.2-rc.2）：`subagent` / `subagent_fork` 建小组长、`send_message` 续做、
   // `team_task_create` 建任务板 —— 任一存在即视为"能派活"，门禁才敢拦。
-  // 7.0.0（用户硬要求「不能另辟蹊径开子智能体」）：`workflow` **已从清单删除** ——
-  // 它不再是指挥官的派发通道（硬门禁拒绝），留着会让 hasUsableDispatchChannel 误判死锁。
+  // 7.0.0（用户硬要求「不能另辟蹊径开子智能体」）：被硬禁用的名册专家 / Worker 通道不在
+  // 清单里，留着会让 hasUsableDispatchChannel 误判死锁。
   // 旧 Team 专属工具（`spawn_teammate`）已随 rc.2 移除，不得再出现在清单里。
   assert.deepEqual(
     [...DELEGATION_TOOLS],
     ['subagent', 'subagent_fork', 'send_message', 'team_task_create'],
   );
   assert.equal(Object.isFrozen(DELEGATION_TOOLS), true);
-  assert.ok(!DELEGATION_TOOLS.includes('workflow'), '7.0.0：workflow 不是指挥官的派发通道');
   assert.ok(!DELEGATION_TOOLS.includes('spawn_teammate'), '已移除的 spawn_teammate 不得再出现');
 });
 
@@ -174,7 +173,7 @@ test('派发工具清单恰好是 7.0.0 的四个派发入口（workflow 已移�
 // 模型找不到那个工具，**当场卡住** —— 既不能自己动手，也没被指引到它真正能用的那条路。
 
 test('拒绝理由只点名 agent 真正拥有的派发工具', () => {
-  const headless = ['read', 'write', 'edit', 'pwsh', 'subagent', 'send_message', 'workflow', 'timeline_tree'];
+  const headless = ['read', 'write', 'edit', 'pwsh', 'subagent', 'send_message', 'timeline_tree'];
   // 6.0.0：`subagent` / `subagent_fork` 是建小组长的 Team 通道（旧 `spawn_teammate` 已移除），
   // 所以视图里有 `subagent` 时**必须**点名它；「只点名它真有的工具」这条仍然成立 ——
   // 它没有 team_task_create / ask_user_question，就不能点名它们。
@@ -194,18 +193,15 @@ test('拒绝理由只点名 agent 真正拥有的派发工具', () => {
   assert.ok(!reason.includes('spawn_teammate'), '旧 Team 工具已随 rc.2 移除，拒因不得再提');
   // 没有 ask_user_question 时要退化成"写在正文里问用户"。
   assert.ok(reason.includes('正文'));
-  // 7.0.0：硬门禁 —— 拒因必须明确「不要换通道」，且**不得**再教它用 workflow 扇出
+  // 7.0.0：硬门禁 —— 拒因必须明确「不要换通道」，且**不得**再教它走被硬拒的通道
   // （那会撞上 evaluateCommanderChannels 的硬拒绝，模型连续吃两次矛盾指令）。
   assert.ok(reason.includes('不要换通道'), `拒因要说明不要换通道：${reason}`);
-  assert.ok(!reason.includes('用 `workflow`'), `不得再教指挥官用 workflow：${reason}`);
+  assert.ok(!reason.includes('`workflow`'), `不得再提已移除的工具：${reason}`);
 });
 
-test('7.0.0：只有 workflow 时**不**指引 workflow，而是给逃生口 + 不要换通道', () => {
-  // 6.0.0 曾把 workflow 当"没有 Team 时的最后一条路"写进拒因；7.0.0 起它对指挥官是
-  // 硬门禁拒绝 —— 再指引它就是自相矛盾。
-  const reason = buildDenialReason('pwsh', ['read', 'write', 'pwsh', 'workflow']);
-  assert.ok(!reason.includes('用 `workflow`'), `不得教指挥官用 workflow：${reason}`);
-  assert.ok(reason.includes('不要换通道'), `要说明 workflow 不是通道：${reason}`);
+test('7.0.0：只有非派发工具时给逃生口 + 不要换通道', () => {
+  const reason = buildDenialReason('pwsh', ['read', 'write', 'pwsh']);
+  assert.ok(reason.includes('不要换通道'), `要说明不要换通道：${reason}`);
   assert.ok(reason.includes('请用户决定'), `要给逃生口：${reason}`);
   // 视图里没有 subagent / send_message / team_task_create，不得把它们当出路点名。
   assert.ok(!reason.includes('`subagent`'), `不得把 subagent 当出路点名：${reason}`);
@@ -222,11 +218,9 @@ test('有 Agent Teams 时指引用 Team 工具', () => {
   assert.ok(reason.includes('ask_user_question'));
 });
 
-test('只有 workflow 时不再指引 workflow（7.0.0 硬门禁）', () => {
-  // 6.0.0 的「只有 workflow 时指引 workflow」已随 7.0.0 硬门禁删除：workflow 对指挥官
-  // 是被拒绝的通道，指引它只会让模型撞上另一条门禁。
-  const reason = buildDenialReason('pwsh', ['read', 'write', 'pwsh', 'workflow']);
-  assert.ok(!reason.includes('用 `workflow`'), reason);
+test('视图只有被拒的一次性专家工具时不把它们当出路（7.0.0 硬门禁）', () => {
+  const reason = buildDenialReason('pwsh', ['read', 'write', 'pwsh', 'subagent_architect']);
+  assert.ok(!reason.includes('`workflow`'), reason);
   assert.ok(reason.includes('不要换通道'), reason);
   // 视图里没有 `subagent` / `subagent_fork` / `send_message`，就不得把它们当出路点名；
   // 一次性专家 `subagent_<id>` 只以"不是指挥官的通道"的否定语境出现。
@@ -237,7 +231,7 @@ test('只有 workflow 时不再指引 workflow（7.0.0 硬门禁）', () => {
 
 test('一条派发路径都没有时给逃生口，而不是让模型死磕', () => {
   // 7.0.0：唯一通道是建小组长。视图里没有 Team 建人工具时给逃生口 —— 仍然是不让死磕，
-  // 而且明确"不要换通道"（workflow / 一次性专家 / Worker Session 都不是出路）。
+  // 而且明确"不要换通道"（一次性专家 / Worker Session 都不是出路）。
   const reason = buildDenialReason('write', ['read', 'write', 'glob']);
   assert.ok(reason.includes('没有可用的派活通道'), reason);
   assert.ok(reason.includes('请用户决定'), reason);
@@ -371,7 +365,7 @@ test('3.0.0 P2 回归：write 的拒因不得教指挥官直调 subagent_*（7.0
   assert.ok(reason.includes('subagent'), `拒因必须给 Team 通道：${reason}`);
   assert.ok(reason.includes('send_message'), `拒因必须给 Team 通道：${reason}`);
   assert.ok(reason.includes('小组长'), `拒因必须落到小组长：${reason}`);
-  // 7.0.0：措辞改成"workflow / 一次性专家 / Worker Session 都不是指挥官的通道"。
+  // 7.0.0：措辞写明"一次性专家 / Worker Session 都不是指挥官的通道"。
   assert.ok(reason.includes('一次性专家'), `要明确那条通道不是给指挥官的：${reason}`);
   assert.ok(reason.includes('不要换通道'), `要明确不要换通道：${reason}`);
   assert.ok(reason.includes('Worker Session'), `要明确 Worker Session 也不是通道：${reason}`);

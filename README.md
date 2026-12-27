@@ -44,7 +44,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 | 派发与沟通 | `subagent` / `subagent_fork` / `send_message` / `list_agents` / `interrupt_agent` / `list_subagent_models` / `ask_user_question` / `skill` |
 | 本插件 | `commander_task_report`（L1 / verifier 结构化报告） |
 
-指挥官的可用工具由 `lib/commander-allowlist.js` 的 allow-list 固定：源码侦察（`read` / `grep` / `glob`）、写文件、shell、`cua` / `cua_run_code`、文档/SSH/浏览器/终端执行工具、工作区级 workflow 工具都不在清单里，`tools/pre-execute` 每次调用都会拒绝（即使 skill 动态加载出新工具，或把 `blockedTools` 清空也无法放开）。`blockedTools` 只是额外加严的配置（默认执行类清单在 `lib/guard.js`），allow-list 的唯一来源是 `lib/commander-allowlist.js`。
+指挥官的可用工具由 `lib/commander-allowlist.js` 的 allow-list 固定：源码侦察（`read` / `grep` / `glob`）、写文件、shell、`cua` / `cua_run_code`、文档/SSH/浏览器/终端执行工具都不在清单里，`tools/pre-execute` 每次调用都会拒绝（即使 skill 动态加载出新工具，或把 `blockedTools` 清空也无法放开）。`blockedTools` 只是额外加严的配置（默认执行类清单在 `lib/guard.js`），allow-list 的唯一来源是 `lib/commander-allowlist.js`。
 
 ## 生命周期与确定性门禁
 
@@ -104,7 +104,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 ## 配置
 
-配置行 id 为 `commander-mode`（设置页命名空间与 Loader 行 id 一致）；`taskPresets` 是可在设置页编辑的任务预设（角色 + 团队，默认出厂值见 `lib/presets.js`）。常用键：
+配置行 id 为 `commander-mode`（设置页命名空间与 Loader 行 id 一致）；设置卡片注册在「设置 → 插件 → 指挥者模式」行的配置页（`plugins.row.config`，键 `dsh-commander-mode#commander-mode`）。`taskPresets` 是可在设置页编辑的任务预设（角色 + 团队，默认出厂值见 `lib/presets.js`）。常用键：
 
 | 键 | 默认 | 说明 |
 |---|---|---|
@@ -184,11 +184,11 @@ node bin/commander-event.mjs       # 外部事件 CLI
 | `lib/restart-recovery.js` | 重启恢复名额规划、恢复投递与报告渲染、跨实例共享状态 |
 | `lib/branch-ledger.js` | 分支累计额度持久化账本 |
 
-`workflow` 组件仅保留按需的六段开发方法 skill（`project-dev-workflow`），不包含工作区级节点引擎。
+`dsh-commander-mode/workflow` 组件（preset 子行 `project-dev-workflow`）只注册按需的六段开发方法 skill，不包含节点引擎。
 
 ## 兼容性与依赖
 
 - 需要 Node.js ≥ 20，依赖 `@deepseek-ai/schemastery`。
-- 适用 DSH 0.3.0-rc.3（同一份代码也运行在 0.3.0-rc.2 的既有 API 上；没有旧版兼容分支）。
+- 适用 DSH 0.4.0-rc.1（没有旧版兼容分支）。
 - 使用当前 DSH 运行时的 `timeline` 服务（`stateOf` / `append` 等）与 `agentTeams` 服务接口；不 import 随附 `@deepseek-ai/*` 内部模块。
 - 本项目默认遵循 DSH 官方插件风格；`lib/hygiene.js` 对官方 timeline 记录的直接服务调用仅限官方 `append('plugin:timeline/tree' | 'plugin:timeline/remove')`，不直接写会话原始日志。

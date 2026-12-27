@@ -495,3 +495,125 @@ test('session/event：setEnabled 不在 append 发布栈里同步调用（重入
   assert.deepEqual(calls.map((call) => call.enabled), [true]);
   assert.deepEqual(record.errors, [], '推迟后不应再触发重入错误');
 });
+
+// ------------------------------------------------ 0.4.0-rc.1 team-menu-default ---
+
+/**
+ * 模拟 rc.1 的 `TeamService`：`defaultEnabled` 是全局的新根默认值（volatile），
+ * 根会话的选择记在 `mode`（undefined = 尚无选择）。
+ *
+ * `applyOfficialDefault` 复刻官方 `agent/created` 处理器：source=startup、非 subagent、
+ * `defaultEnabled` 为真且尚无选择时，在首次模型步骤前写入 `team/mode {enabled:true}`。
+ */
+function makeRc1TeamService({ defaultEnabled = false } = {}) {
+  let mode;
+  let defaultFlag = defaultEnabled;
+  const events = [];
+  let calls = 0;
+  const service = {
+    events,
+    get defaultEnabled() {
+      return defaultFlag;
+    },
+    setDefaultEnabled(value) {
+      defaultFlag = value === true;
+    },
+    get calls() {
+      return calls;
+    },
+    isEnabled: () => mode === true,
+    setEnabled: async (_agent, next) => {
+      calls += 1;
+      // 与官方实现一致：选择相同就不追加 team/mode（幂等）。
+      if (mode !== next) {
+        mode = next;
+        events.push({ enabled: next });
+      }
+    },
+    async applyOfficialDefault(agent, { source = 'startup' } = {}) {
+      if (source !== 'startup' || agent?.session?.header?.origin === 'subagent') return;
+      if (!defaultFlag || mode !== undefined) return;
+      await service.setEnabled(agent, true);
+    },
+  };
+  return service;
+}
+
+test('0.4.0-rc.1 team-menu-default：defaultEnabled=true 官方先写默认，指挥官监听不重复追加', async () => {
+  const agentTeams = makeRc1TeamService({ defaultEnabled: true });
+  const { ctx, record } = makeHostCtx({ agentTeams, subagents: makeSubagents(COMMANDER_ROOT) });
+  installForcedTeamMode(ctx);
+
+  // 官方处理器先跑（真实运行时里 agent-team 先注册），写入 team/mode 开启。
+  await agentTeams.applyOfficialDefault(COMMANDER_ROOT, { source: 'startup' });
+  // 指挥官监听随后触发：isEnabled 已为 true，不再 setEnabled。
+  await listenerOf(record, 'agent/created')({ agent: COMMANDER_ROOT, source: 'startup' });
+  await flush();
+
+  assert.deepEqual(agentTeams.events, [{ enabled: true }], '同一会话只应有一条 team/mode 开启记录');
+  assert.equal(agentTeams.isEnabled(), true);
+  assert.equal(agentTeams.defaultEnabled, true, '强制开启不得改写全局 defaultEnabled');
+  assert.equal(agentTeams.calls, 1, '官方默认已开启时指挥官不应再调 setEnabled');
+});
+
+test('0.4.0-rc.1 team-menu-default：defaultEnabled=false 时指挥官仍强制开启本会话，且不改全局默认', async () => {
+  const agentTeams = makeRc1TeamService({ defaultEnabled: false });
+  const { ctx, record } = makeHostCtx({ agentTeams, subagents: makeSubagents(COMMANDER_ROOT) });
+  installForcedTeamMode(ctx);
+
+  await agentTeams.applyOfficialDefault(COMMANDER_ROOT, { source: 'startup' });
+  assert.deepEqual(agentTeams.events, [], '默认关闭时官方不写任何选择');
+
+  await listenerOf(record, 'agent/created')({ agent: COMMANDER_ROOT, source: 'startup' });
+  await flush();
+
+  assert.deepEqual(agentTeams.events, [{ enabled: true }]);
+  assert.equal(agentTeams.isEnabled(), true);
+  assert.equal(agentTeams.defaultEnabled, false, '本会话强制开启不应把全局默认改成 true');
+});
+
+test('0.4.0-rc.1 team-menu-default：指挥官先开启后官方默认处理器幂等（不重复写）', async () => {
+  const agentTeams = makeRc1TeamService({ defaultEnabled: true });
+  const { ctx, record } = makeHostCtx({ agentTeams, subagents: makeSubagents(COMMANDER_ROOT) });
+  installForcedTeamMode(ctx);
+
+  await listenerOf(record, 'agent/created')({ agent: COMMANDER_ROOT, source: 'startup' });
+  await agentTeams.applyOfficialDefault(COMMANDER_ROOT, { source: 'startup' });
+  await flush();
+
+  assert.deepEqual(agentTeams.events, [{ enabled: true }], '两条路径都只落一条 team/mode');
+  assert.equal(agentTeams.isEnabled(), true);
+});
+
+test('0.4.0-rc.1 team-menu-default：菜单把指挥官会话关掉并写 defaultEnabled=false → 重开本会话且不改进默认', async () => {
+  const agentTeams = makeRc1TeamService({ defaultEnabled: true });
+  const agents = { get: (id) => (id === COMMANDER_ROOT.id ? COMMANDER_ROOT : undefined) };
+  const { ctx, record } = makeHostCtx({ agentTeams, agents, subagents: makeSubagents(COMMANDER_ROOT) });
+  installForcedTeamMode(ctx);
+  await agentTeams.applyOfficialDefault(COMMANDER_ROOT, { source: 'startup' });
+  assert.equal(agentTeams.isEnabled(), true);
+
+  // 模拟官方菜单 selectTeamMode(false)：先写本会话 team/mode false，再把全局默认设为 false。
+  await agentTeams.setEnabled(COMMANDER_ROOT, false);
+  agentTeams.setDefaultEnabled(false);
+  listenerOf(record, 'session/event')(COMMANDER_ROOT.session, { type: TEAM_MODE_EVENT, data: { enabled: false } });
+  await flush();
+
+  assert.equal(agentTeams.isEnabled(), true, '指挥官会话被关掉后必须立即重开');
+  assert.deepEqual(agentTeams.events, [{ enabled: true }, { enabled: false }, { enabled: true }]);
+  assert.equal(agentTeams.defaultEnabled, false, '重开只写本会话，不改全局默认值');
+  assert.ok(record.warnings.some((line) => line.includes('team/mode 被关闭')));
+});
+
+test('0.4.0-rc.1 team-menu-default：非指挥官根照常应用官方默认，指挥官监听不碰它', async () => {
+  const agentTeams = makeRc1TeamService({ defaultEnabled: true });
+  const { ctx, record } = makeHostCtx({ agentTeams, subagents: makeSubagents(STANDARD_ROOT) });
+  installForcedTeamMode(ctx);
+
+  await agentTeams.applyOfficialDefault(STANDARD_ROOT, { source: 'startup' });
+  await listenerOf(record, 'agent/created')({ agent: STANDARD_ROOT, source: 'startup' });
+  await flush();
+
+  assert.deepEqual(agentTeams.events, [{ enabled: true }], '标准根只由官方默认开启一次');
+  assert.equal(agentTeams.calls, 1, '指挥官监听对非指挥官会话不动作');
+});

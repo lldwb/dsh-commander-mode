@@ -31,8 +31,7 @@ const README = fs.readFileSync(path.join(HERE, '..', 'README.md'), 'utf8');
  * 本插件真实注册的工具名（3.0.0）。
  *
  * 3.0.0 删掉了自建工单通道（四个 commander_ticket_*），剩下的只有：
- * - `commander_workflow`（agent.js，只给指挥者本人）；
- * - `commander_node_report`（workflow-host.js，只给正在跑工作流节点的会话）；
+ * - `commander_task_report`（agent.js，只给指挥者与 L1/L2 做结构化报告）；
  * 任务预设只是配置/提示词模板，不注册工具。
  */
 const REGISTERED_TOOLS = Object.freeze(['commander_task_report']);

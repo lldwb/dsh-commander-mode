@@ -13,7 +13,7 @@
  *
  * 1. patch 只插入两行（配置行 + 唯一的模式声明行），能力行 / 模式行都不在 YAML；
  * 2. 模式声明行仍写全 `id / name / description / order`（Loader 与插件页读它们）；
- * 3. 能力行本身的关键契约（tool-fs config、两个 group 的 isolate、shell 互斥、
+ * 3. 能力行本身的关键契约（tool-fs config、compaction 组的 isolate、shell 互斥、
  *    不含旧 subagent 控件）—— 这些现在查 JS 清单，与 `capabilities.test.mjs` 互补；
  * 4. 配置行的位置与命名约束（必须是 profile 顶层、裸包名）。
  *
@@ -84,31 +84,32 @@ test('3.7.0：能力行由同一份 JS 清单拼装（不再靠 YAML 逐字节�
   assert.match(PATCH, /lib\/capabilities\.js/u);
 });
 
-test('与 preset-standard 的四处省略是有意为之', () => {
-  // 已核对到 DSH 0.2.2-rc.2：preset-standard（packages/bundle/web-app/presets/
-  // standard.patch.yml）顶层 23 行，本块镜像其中 19 行。
+test('与 preset-standard 的六处省略是有意为之（0.4.0-rc.1：顶层 27 行 → 本块 21 行）', () => {
+  // 已核对到 DSH 0.4.0-rc.1（packages/bundle/web-app/presets/standard.patch.yml）。
   // persona：不声明也已经生效，再声明有重复 section 的风险。
-  // plan-mode：60 行随附文案，与本模式自带的"规划 + 让用户确认"冲突。
+  // progress-updates：通用「先报 1–2 句进度」会与本模式既有的用户汇报/收尾协议叠加，
+  //   无意引入行为变化，故不镜像。
+  // planning / plan-mode：60 行随附文案 + /plan 工具，与本模式「写清计划直接派发」协议冲突。
+  // tool-todo：计划账本只保留时间线（2.1.0 起移除）。
   // tool-plugin-manager：装插件属于"执行操作"，本模式下要派给子代理。
   // tool-plugin-market：同上（随附时也是 disabled: true）。
   const declared = allRowIds();
-  for (const id of ['persona', 'planning', 'plan-mode', 'tool-plugin-manager', 'tool-plugin-market']) {
+  for (const id of ['persona', 'progress-updates', 'planning', 'plan-mode', 'tool-todo', 'tool-plugin-manager', 'tool-plugin-market']) {
     assert.ok(!declared.includes(id), `不得声明 ${id}`);
   }
 });
 
-test('6.0.0：delegation 组声明标准 subagent 三行（Team 成员就是标准 subagent）', () => {
-  // rc.2 移除了 `@deepseek-ai/dsh-experimental-agent-team-profile` 与 Team 专属的
-  // spawn_teammate：Team 成员就是可续做的标准 subagent，建人/续做/纠偏走标准
-  // tool-subagent / tool-subagent-fork / tool-subagent-control。Web 的 base 层把这三行
-  // 全局禁用，preset 必须自己重述（否则指挥者没有建小组长的工具）。
-  const delegation = capabilityEntries().find((entry) => entry.id === 'delegation');
-  const childIds = delegation.config.map((row) => row.id);
+test('0.4.0-rc.1：标准 subagent 三行是顶层能力行（Team 成员就是标准 subagent）', () => {
+  // rc.1 移除了 `delegation` 组：Team 成员仍是可续做的标准 subagent，建人/续做/纠偏走
+  // tool-subagent / tool-subagent-fork / tool-subagent-control 三条顶层行。Web 的 base
+  // 层把这三行全局禁用，preset 必须自己重述（否则指挥者没有建小组长的工具）。
+  const entries = capabilityEntries();
+  const ids = entries.map((entry) => entry.id);
   for (const id of ['tool-subagent-control', 'tool-subagent', 'tool-subagent-fork']) {
-    assert.ok(childIds.includes(id), `delegation 组必须声明 ${id}`);
+    assert.ok(ids.includes(id), `能力行必须声明 ${id}`);
   }
   // 已移除的 list-agents 子路径导出不得回来。
-  assert.ok(!childIds.includes('tool-subagent-list-agents'));
+  assert.ok(!ids.includes('tool-subagent-list-agents'));
   // 旧 Team 的 spawn_teammate 不得被**声明**（注释里说明"它已被移除"是允许的、也是必要的文档）。
   assert.ok(!/^\s*- id: spawn_teammate\s*$/mu.test(PATCH), 'YAML 不得声明 spawn_teammate 行');
   assert.ok(!/name:\s*['"]?@?[\w./-]*spawn_teammate/mu.test(PATCH), 'YAML 不得引用 spawn_teammate 模块');
@@ -120,17 +121,20 @@ test('0.2.2：tool-fs 显式写 applyPatch: false（逐字镜像 standard）', (
   assert.deepEqual(toolFs, { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: false } });
 });
 
-test('delegation 组 = 标准 subagent 三行 + workflow 编排两行', () => {
-  const delegation = capabilityEntries().find((entry) => entry.id === 'delegation');
-  assert.equal(delegation.group, true);
-  assert.deepEqual(delegation.isolate, { workflowEngine: true });
-  assert.deepEqual(delegation.config.map((row) => row.id), [
-    'tool-subagent-control',
-    'tool-subagent',
-    'tool-subagent-fork',
-    'workflow-ptc',
-    'tool-workflow',
-  ]);
+test('0.4.0-rc.1：delegation 组 / workflowEngine isolate / 已移除的 workflow 行都不存在', () => {
+  const entries = capabilityEntries();
+  assert.equal(entries.find((entry) => entry.id === 'delegation'), undefined, 'delegation 组应已拍平');
+  for (const removed of ['workflow-ptc', 'tool-workflow', 'tool-ralph']) {
+    assert.equal(entries.find((entry) => entry.id === removed), undefined, `已移除的行不得再声明：${removed}`);
+  }
+  for (const entry of entries) {
+    assert.notEqual(entry.isolate?.workflowEngine, true, `${entry.id} 不应再隔离 workflowEngine`);
+  }
+  assert.deepEqual(
+    entries.filter((entry) => entry.id.startsWith('tool-subagent')).map((entry) => entry.id),
+    ['tool-subagent-control', 'tool-subagent', 'tool-subagent-fork'],
+    '三条 subagent 行按 standard 顺序平铺在顶层',
+  );
 });
 
 test('compaction 组带着它自己的 isolate', () => {

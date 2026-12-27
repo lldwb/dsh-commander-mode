@@ -105,7 +105,7 @@ test('九条规则各自覆盖用户 2026-11-11 / 2026-11-14 的一条要求（�
   assert.match(byId.get('leader-may-execute').detail, /不直接调用/u);
   // 3.5.0（用户 2026-11-12）：光说"可以交下级"没有判据，模型要么把该自己干的活塞给
   // 一次性子智能体，要么什么都自己干。判据必须写在规则正文里。
-  for (const phrase of ['拆分并扇出', '能拆出', '才自己干', '单点活', 'workflow', '多阶段', '要持续对话', '要中途纠偏', '任务板进度', '新 child', '独干']) {
+  for (const phrase of ['拆分并扇出', '能拆出', '才自己干', '单点活', 'subagent_<id>', '多阶段', '要持续对话', '要中途纠偏', '任务板进度', '新 child', '独干']) {
     assert.ok(byId.get('leader-may-execute').detail.includes(phrase), `leader-may-execute 缺判据：${phrase}`);
   }
   // 7.7.0 方向：默认先拆再扇出，单点活才自己干（不是"默认自己干、偶尔交下级"）。
@@ -246,7 +246,7 @@ test('HIERARCHY_LEVELS 三层，level 0/1/2 各自职责清晰', () => {
   // L2：小组长派出的子代理 —— 只执行，不再向下派。
   assert.match(specialist.who, /subagent_<id>/u);
   assert.match(specialist.who, /subagent/u);
-  assert.match(specialist.who, /workflow/u);
+  assert.ok(!/workflow/u.test(specialist.who), 'L2 通道不再包含已移除的 workflow 工具');
   assert.match(specialist.owns, /不再向下派/u);
 });
 

@@ -1,5 +1,5 @@
 /**
- * `dsh-commander-mode` —— 浏览器半：「指挥官模式设置」页（限额 + 任务预设）。
+ * `dsh-commander-mode` —— 浏览器半：「指挥官模式设置」行配置页（限额 + 任务预设）。
  *
  * 手写 ModuleLoader bundle：只 require `react/jsx-runtime` 与
  * `@deepseek-ai/dsh-client-ui-primitives`；用槽位 inject 的 props/useTaskPresetsCard 驱动，
@@ -328,6 +328,9 @@ window.__ModuleLoader__.load({
 
     const NS = 'settings.commanderMode';
     const SETTINGS_NS = 'commander-mode';
+    // 官方「设置 → 插件」页的行配置槽位：key = `<包名>#<行 id>`。
+    const ROW_CONFIG_SLOT = 'plugins.row.config';
+    const ROW_CONFIG_KEY = 'dsh-commander-mode#commander-mode';
     const TASK_PRESETS_FIELD = 'taskPresets';
     const ID_PATTERN = /^[a-z][a-z0-9_-]{0,47}$/;
     const KINDS = ['lead', 'subagent'];
@@ -1176,13 +1179,11 @@ window.__ModuleLoader__.load({
       ctx.effect(
         () =>
           ctx.configForms.whileServed([SETTINGS_NS], () =>
-            ctx.slots.inject('plugins.item', () =>
+            ctx.slots.inject(ROW_CONFIG_SLOT, () =>
               ctx.slots.register(
                 {
-                  name: 'plugins.item',
-                  id: 'commander-mode',
-                  order: 43,
-                  label: () => t('title'),
+                  name: ROW_CONFIG_SLOT,
+                  key: ROW_CONFIG_KEY,
                   locale: NS,
                   inject: () => card.inject(),
                 },
@@ -1190,12 +1191,14 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-        'commander-mode: 设置页',
+        'commander-mode: 行配置页',
       );
     }
 
     exports.NS = NS;
     exports.SETTINGS_NS = SETTINGS_NS;
+    exports.ROW_CONFIG_SLOT = ROW_CONFIG_SLOT;
+    exports.ROW_CONFIG_KEY = ROW_CONFIG_KEY;
     exports.TASK_PRESETS_FIELD = TASK_PRESETS_FIELD;
     exports.ID_PATTERN = ID_PATTERN;
     exports.DEFAULT_TASK_PRESETS = DEFAULT_TASK_PRESETS;

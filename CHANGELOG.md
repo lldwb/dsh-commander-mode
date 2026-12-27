@@ -1,3 +1,15 @@
+## 5.7.2 — 2026-12-28
+
+**补丁**：适配 DSH 0.4.0-rc.1 —— 能力行随随附 `standard` 拍平并移除已删除的 workflow/workflowEngine 依赖，清理模型可见文本与门禁中的旧工具引用；设置卡迁移到 `plugins.row.config`；核对并测试 rc.1 团队默认值持久化语义。
+
+- **能力行（`lib/capabilities.js`）**：删除 `delegation` group 与 `isolate.workflowEngine`，把 `tool-subagent-control` / `tool-subagent` / `tool-subagent-fork` 提升为三条顶层行（镜像 rc.1 `preset-standard` 同序）；移除已不存在的 `workflow-ptc` / `tool-workflow` 两行。`delegateMaxOutputTokens` 的 `agentOptions.maxTokens` 注入改到两个顶层 subagent 行。0.4.0-rc.1 `standard` 顶层 27 行，本包镜像 21 行；新增的 `progress-updates` 与 `planning` 有意不镜像（前者通用的「先报 1–2 句进度」会与指挥官汇报/收尾协议叠加，后者与「写清计划直接派发」协议冲突），理由写进 `cordis.patch.yml` 头部与测试。
+- **模型可见文本与门禁清理**：`lib/guard.js` 移除 `COMMANDER_FORBIDDEN_DISPATCH`（其唯一成员 `workflow` 已不存在），通道硬门禁继续拦 `subagent_<id>` 与 `commander_worker_*`；拒绝文案、`lib/discipline.js`、`lib/team-model.js`、`lib/protocol.js`、`lib/commander-allowlist.js`、`lib/workflow.js`、`lib/attention-surface.js`、`lib/agent-utils.js`（`NEW_WORK_TOOLS` 去掉 `workflow`）、`executor.js`、`agent.js`、`lib/config.js`、`lib/write-scope.js` 与注释里对已移除 `workflow`/`ralph` 的引用全部清理；自有 skill 名（`project-dev-workflow`）与 `dsh-commander-mode/workflow` 组件保留。`test/commander-channels.test.mjs` 新增模型可见正文负向扫描。
+- **设置卡槽位（`client.js`）**：从 `plugins.item` 迁移到官方 `plugins.row.config`，key 为 `dsh-commander-mode#commander-mode`；`TaskPresetsCard` 的 `summary`/`page` 视图支持保持不变。`test/24-client-bundle-hygiene.test.mjs` 与 `client-artwork.test.mjs` 更新断言。
+- **团队默认值（`lib/team-mode.js` 与测试）**：核对 rc.1 `team-menu-default` —— 官方 `agent-team.defaultEnabled` 现为 volatile，菜单选择会持久化为新根默认值；本插件仍只按 preset 对当前指挥官根调 `setEnabled(agent, true)`，不改写 `defaultEnabled`，与官方默认处理器谁先谁后都只落一条 `team/mode`。新增 5 条模拟 rc.1 语义的接线测试（默认开/默认关/先开后官方幂等/菜单关闭后重开且不改全局默认/非指挥官根不受监听影响）。
+- **其它核对**：`workspaceRegistry.archivedSessionIds` 在 rc.1 仍存在（`packages/workspace/workspace/src/index.ts`），`lib/startup-recovery.js` 的归档过滤无需改动；Interview 插件为 Host-only，不使用 `plugins.item`，无需迁移。
+- **验证**：`node --test "test/**/*.test.mjs"` 全绿；rc.1 独立运行时（`dsh-v0.4.0-rc.1` 解压目录，隔离 `DSH_HOME` 临时 profile）`--dump-config` 无 `workflow`/`ralph` 引用、`preset-commander` 存在；真实 Loader 审计（临时探针调用 `agentPresets.compositionInventory()` / `acquireScope()`）显示 `commander` 25 个组合行全部 ACTIVE、`broken=null`、scope 工具 29 个（含 `subagent`/`subagent_fork`/`send_message` 与 `commander_task_report`，无 workflow/ralph 工具）。本机真实宿主仍为 0.3.0-rc.5，未改真实 profile/未重启；rc.1 插件页 UI 截图未执行，仅完成静态槽位契约与单测/真实 Loader 合成验证。
+- **版本**：5.7.1 → 5.7.2（补丁档）。
+
 ## 5.7.1 — 2026-12-23
 
 **补丁**：清掉 5.7.0 之后仍留在 `lib/protocol.js` 的三套 Legacy 协议实现/旧常量约 800 行及过时注释，补强协议防回退与预算接线测试，总结开发教训并同步到 `dsh-plugin-devkit` 规范/技能/审计脚本。

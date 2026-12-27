@@ -1,5 +1,5 @@
 /**
- * 3.1.0：`delegateMaxOutputTokens` 的落点（delegation 行 `agentOptions.maxTokens`）。
+ * 3.1.0：`delegateMaxOutputTokens` 的落点（spawn / fork 两行 `agentOptions.maxTokens`）。
  *
  * ## 为什么只能这样做
  *
@@ -24,13 +24,11 @@ import { capabilityEntries } from '../lib/capabilities.js';
 import { commanderPresetPlugins } from '../lib/preset-plugins.js';
 import { delegateMaxOutputTokensOf } from '../preset-commander.js';
 
-/** 取 delegation 组里 spawn / fork 两行的 config。 */
+/** 取顶层 spawn / fork 两行（0.4.0-rc.1 起 delegation 组已拍平）的 config。 */
 function delegationRowConfigs(plugins) {
-  const group = plugins.find((row) => row.id === 'delegation');
-  assert.ok(group !== undefined, '必须有 delegation 组');
-  return group.config
-    .filter((child) => child.id === 'tool-subagent' || child.id === 'tool-subagent-fork')
-    .map((child) => ({ id: child.id, config: child.config }));
+  const rows = plugins.filter((row) => row.id === 'tool-subagent' || row.id === 'tool-subagent-fork');
+  assert.equal(rows.length, 2, '必须有顶层 tool-subagent / tool-subagent-fork 两行');
+  return rows.map((row) => ({ id: row.id, config: row.config }));
 }
 
 test('3.1.0：默认（0 / 缺省）不注入 agentOptions，行配置保持原样', () => {
@@ -41,7 +39,7 @@ test('3.1.0：默认（0 / 缺省）不注入 agentOptions，行配置保持原�
   }
 });
 
-test('3.1.0：>0 时 delegation 的 spawn / fork 两行都带 agentOptions.maxTokens', () => {
+test('3.1.0：>0 时 spawn / fork 两行都带 agentOptions.maxTokens', () => {
   const plugins = commanderPresetPlugins({ delegateMaxOutputTokens: 4_096 });
   const rows = delegationRowConfigs(plugins);
   assert.equal(rows.length, 2, 'spawn 与 fork 两行都要覆盖（漏一行就有一条通道不受控）');

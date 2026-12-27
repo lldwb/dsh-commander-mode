@@ -95,7 +95,7 @@ test('4.0.0：保留清单 = 指挥官 allow-list（只安排/沟通），不含
     'read', 'glob', 'grep', 'read_image', 'web_search', 'web_fetch',
     'write', 'edit', 'apply_patch', 'pwsh', 'bash',
     'document_convert', 'docx_build', 'xlsx_patch', 'pptx_build', 'pdf_render',
-    'schedule_create', 'create_goal', 'job_kill', 'workflow', 'present',
+    'schedule_create', 'create_goal', 'job_kill', 'present',
     'terminal_open', 'ssh_exec', 'git_commit', 'annex_add',
     // 本机桌面由运行时 cua 提供；`cua_run_code`（以及原始 `cua`）能操作鼠标/键盘，属执行类，
     // 指挥者只调度不亲自操作（root 仍由 pre-execute allow-list 硬拒）。
@@ -107,7 +107,6 @@ test('4.0.0：保留清单 = 指挥官 allow-list（只安排/沟通），不含
     'todo_write',
     // 3.0.0：自建工单/窄回报通道已删除（协作走官方团队任务板）。
     'commander_ticket_report', 'commander_ticket_update',
-    'commander_workflow',
   ]) {
     assert.ok(!keep.has(tool), `${tool} 不应保留（执行/源码侦察/与安排无关）`);
   }
@@ -273,7 +272,7 @@ test('1.94.0：执行者保留清单覆盖执行工具，摘掉纯指挥向工�
   ]) {
     assert.ok(keep.has(tool), `${tool} 应保留给执行者`);
   }
-  for (const tool of ['session_lookup', 'schedule_create', 'create_goal', 'commander_tickets', 'wait_agent', 'ralph', 'preset_audit', 'ask_user_question']) {
+  for (const tool of ['session_lookup', 'schedule_create', 'create_goal', 'commander_tickets', 'wait_agent', 'preset_audit', 'ask_user_question']) {
     assert.ok(!keep.has(tool), `${tool} 不应保留给执行者`);
   }
   // 指挥者专属的工单工具（建单 / 结算 / 查册）不留给执行者；窄回报工具单列。

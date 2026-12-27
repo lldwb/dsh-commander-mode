@@ -102,7 +102,7 @@ test('指挥者模式：Lead 改任务板进展被拒、reassign 也被拒、edi
   }
 });
 
-test('指挥者模式：Lead 直接派一次性专家被拒，workflow 也被拒（7.0.0 硬通道门禁）', async () => {
+test('指挥者模式：Lead 直接派一次性专家被拒，被硬禁用的通道也被拒（7.0.0 硬通道门禁）', async () => {
   const { listener } = boot(applyCommander);
 
   // 6.0.0：被拦的只剩**名册生成的一次性专家工具**（`subagent_<id>`）。`subagent` /
@@ -119,9 +119,9 @@ test('指挥者模式：Lead 直接派一次性专家被拒，workflow 也被拒
     assert.ok(!reason.includes(`2) 用 \`${name}\``), `${name} 的拒因不应教直调：${reason}`);
   }
 
-  // 7.0.0：`workflow` 也不再是指挥官的通道（用户硬要求「不能另辟蹊径开子智能体」）。
+  // 7.0.0：被硬禁用的 Worker 通道也不再是指挥官的通道（用户硬要求「不能另辟蹊径开子智能体」）。
   // 拒因必须给出恢复阶梯（建小组长 + 不要换通道）。
-  for (const name of ['workflow', 'commander_worker_spawn', 'commander_worker_send', 'commander_worker_status', 'commander_worker_stop']) {
+  for (const name of ['commander_worker_spawn', 'commander_worker_send', 'commander_worker_status', 'commander_worker_stop']) {
     const reason = assertDenied(await decide(listener, name, LEAD, {}), `Lead 调 ${name}`);
     assert.ok(reason.includes('建小组长'), `${name} 的拒因应给出「建小组长」：${reason}`);
     assert.ok(reason.includes('不要换通道'), `${name} 的拒因应说明不要换通道：${reason}`);
@@ -146,7 +146,6 @@ test('指挥者模式：teammate（小组长）三条门禁全部放行（否则
     ['subagent_architect', { task: '子任务' }],
     ['subagent', { task: '子任务' }],
     ['subagent_fork', { task: '子任务' }],
-    ['workflow', {}],
     ['commander_worker_spawn', {}],
   ]) {
     assertAllowed(await decide(listener, name, TEAMMATE, args), `teammate 的 ${name}`);

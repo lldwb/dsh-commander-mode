@@ -23,18 +23,20 @@
 # 里注入。所以下面的 preset 行只有 `id / name / description / order`。这样能力行只有
 # 一份，不会因为"改了一边没改另一边"而静默漂移（此前这里有两份 ~84 行的逐字副本，
 # 靠测试比对防漂移）。清单镜像了 `@deepseek-ai/dsh-preset-standard`，好让本模式
-# 的表现等于「标准模式 + 本插件 + 指挥者门禁」。已核对到 **DSH 0.3.0-rc.3**（对照
-# `packages/bundle/web-app/presets/standard.patch.yml`；rc.2→rc.3 该文件无改动）：
-# 随附 `standard` 顶层声明 24 行，本包声明 19 行。故意省略 `persona` / `planning` /
-# `tool-todo` / `tool-plugin-manager` / `tool-plugin-market`（前四项见下，`tool-todo`
-# 的移除理由见 `lib/capabilities.js`）；有意的配置差异是 `tool-fs` 的 `applyPatch: false`、
-# `tool-result-pruner` 的 12288 字符阈值、以及 `delegation` 组启用 `interrupt_agent` 并设
-# `maxDepth: 2`，其余行逐字段镜像 standard。
+# 的表现等于「标准模式 + 本插件 + 指挥者门禁」。已核对到 **DSH 0.4.0-rc.1**（对照
+# `packages/bundle/web-app/presets/standard.patch.yml`）：随附 `standard` 顶层声明 27 行，
+# 本包声明 21 行。故意省略 `persona` / `progress-updates` / `planning` / `tool-todo` /
+# `tool-plugin-manager` / `tool-plugin-market`（省略理由见下与 `lib/capabilities.js`）；
+# 有意的配置差异是 `tool-fs` 的 `applyPatch: false`、`tool-result-pruner` 的 12288 字符阈值、
+# 以及 `tool-subagent-control` 启用 `interrupt_agent` 并给两个 subagent 行设 `maxDepth: 2`，
+# 其余行逐字段镜像 standard。
 #
 # 故意**不**从 preset-standard 镜像的东西：
 #
 #   - `persona` —— 在一个没有声明它的 preset 里本来就已经生效，再声明一遍有产生重复
 #     prompt section 的风险；
+#   - `progress-updates`（0.4.0-rc.1 新增）—— 通用的「先报 1–2 句进度」会与指挥官自己的
+#     用户汇报与收尾协议叠加，无意引入行为变化，故不镜像；
 #   - `planning` / plan 模式 —— 60 行随附文案，而本模式自带的"规划 + 用选择工具让用户
 #     确认"已经覆盖了同一件事，两套协议会互相干扰；
 #   - `tool-plugin-manager` —— 随附时是禁用的（`disabled: !!js "!ctx.get('profileContext')"`，
@@ -42,7 +44,7 @@
 #   - `tool-plugin-market` —— 随附时也是 `disabled: true`；装插件市场里的东西同样属于
 #     "执行操作"，本模式下应当派给子代理。
 #
-# ## 派发通道：Team 成员就是标准 subagent（0.2.2-rc.2 口径）
+# ## 派发通道：Team 成员就是标准 subagent（0.2.2-rc.2 口径，0.4.0-rc.1 拍平）
 #
 # 0.2.2-rc.2 把 Agent Teams 重写成「Team 成员 = 可续做的标准 subagent」：
 #
@@ -55,10 +57,10 @@
 #   - `agent-team` 只接受 `maxTasks` / `defaultEnabled` 两个键（旧键会抛
 #     `TEAM_INVALID_CONFIG`）；`tool-agent-team` 不接受配置。
 #
-# 所以本模式的 `delegation` 组**镜像** standard 的五行（见 `lib/capabilities.js`）：
-# `tool-subagent-control`（**不写 config** → 插件默认 `interrupt: true`，指挥官需要
-# `interrupt_agent` 作为纠偏通道）、`tool-subagent`（spawn，`maxDepth: 2`）、
-# `tool-subagent-fork`（fork，`maxDepth: 2`）、`workflow-ptc`、`tool-workflow`。
+# 0.4.0-rc.1 把 standard 的 `delegation` 组拍平为三条顶层行，本模式同步镜像（见
+# `lib/capabilities.js`）：`tool-subagent-control`（**不写 config** → 插件默认
+# `interrupt: true`，指挥官需要 `interrupt_agent` 作为纠偏通道）、`tool-subagent`
+# （spawn，`maxDepth: 2`）、`tool-subagent-fork`（fork，`maxDepth: 2`）。
 #
 # ## 团队默认开、不可关（用户 2026-11-12 硬要求）
 #
@@ -90,7 +92,6 @@
 # 手下 这种分发没问题」，口径明确：**连 Worker Session 一起禁**。所以本插件在
 # `tools/pre-execute` 上**先于层级门禁、无条件**拒绝指挥官调用：
 #
-#   - `workflow`（一次性扇出）；
 #   - 名册生成的一次性专家工具 `subagent_<id>`；
 #   - 所有 `commander_worker_*`（Worker Session；7.0.1 起实现已删除，前缀判定保留作防御）。
 #

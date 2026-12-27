@@ -26,7 +26,7 @@ const packageRoot = path.resolve(testDir, '..');
 const clientPath = path.join(packageRoot, 'client.js');
 const iconPath = path.join(packageRoot, 'icon.svg');
 
-/** 槽位 id：与 Host 行的设置命名空间同名，也是插画注册键。 */
+/** 插画注册键：沿用 commander-mode（与 Host 行 id 同名；不是 plugins.row.config 的 key）。 */
 const SLOT_ID = 'commander-mode';
 
 /** 图标准入上限，与 `readPluginMeta` 的 MAX_ICON_BYTES 一致。 */
@@ -86,10 +86,10 @@ function loadRegister() {
   return { register, sandbox, uri };
 }
 
-test('client.js 用槽位 id 作为插画注册键', () => {
+test('client.js 用 commander-mode 作为插画注册键', () => {
   assert.ok(
     clientSource.includes(`const ITEM_ARTWORK_ID = '${SLOT_ID}';`),
-    'ITEM_ARTWORK_ID 必须等于 plugins.item 槽位 id',
+    'ITEM_ARTWORK_ID 必须保持 commander-mode（devkit 插画补丁按该键查询）',
   );
 });
 
