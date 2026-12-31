@@ -106,7 +106,7 @@ test('5.0.0：能力行部分逐字来自 lib/capabilities.js（没有第二份�
 });
 
 test('5.0.0：skill-filesystem 的 customSkillDirs 只在传 skillDirs 时注入', () => {
-  // 统一模式要加载本包 skills/ 目录（六段工作流手册引用的 20 个方法 skill）。
+  // 统一模式要加载本包 skills/ 目录（六段工作流手册引用的 21 个方法 skill）。
   const withDirs = commanderPresetPlugins({ skillDirs: ['/pkg/skills'] });
   assert.deepEqual(withDirs.find((entry) => entry.id === 'skill-filesystem').config, { customSkillDirs: ['/pkg/skills'] });
   // 空数组 / 非字符串项等价于"不加载"（避免给 skill-filesystem 一个坏路径）。

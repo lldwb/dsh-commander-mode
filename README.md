@@ -5,6 +5,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - 根会话可以长期运行；同一个用户入口内完成计划、派发、执行、验收与归档。
 - 计划与进度**只写官方时间线**（单一账本）；官方团队任务板用于派发/owner 协作，不再让模型手工维护两套互相矛盾的状态。
 - 边界、独立验收、自动清理和预算都是确定性门禁，不是只靠提示词；计划写进时间线后直接派发，不因「确认计划」频繁打断用户。
+- 内置按需调研方法论 `investigation-report`：面向事实核查、取证、议题评估与正式调查报告，覆盖五阶段计划、证据分级与来源登记、独立基线先行的对抗性审查、候选冻结与交付复验。
 - 仓库：<https://github.com/lldwb/dsh-commander-mode>（公开）
 - 许可：[MIT](./LICENSE)；变更历史见 [`CHANGELOG.md`](./CHANGELOG.md)
 
@@ -31,7 +32,8 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **指挥官（根会话）**：只安排任务、向用户汇报、在方案之间让用户拍板、接收/退回结果。不能读源码、写文件、跑命令或做独立验收。
 - **小组长（L1）**：收到专属角色块，负责具体方案、实现、测试与证据；可派 L2（按成员岗位职位模板调整任务书）；会收到回传预算提示。
 - **子智能体（L2）**：执行被分配的单一内聚任务并回传摘要与证据路径。
-- **verifier**：由指挥官派出的独立小组长；不能与执行者在同一会话，必须提交独立证据与 `verdict=pass`。
+- **verifier**：由指挥官派出的独立小组长；不能与执行者在同一会话，必须提交独立证据与 `verdict=pass`。调研/评估报告类任务中先做独立原始材料基线，再对冻结候选稿做 Tier A/B/C 对抗性审查，并复核最终交付件。
+- **auditor**（按需）：由指挥官另派的独立审计员（与撰写方、verifier 都不同会话，只写 `audit/`）；审计 verifier 的审查过程（独立基线时点、打回-复验闭环、是否独立重算、写作用域），并给验证任务本身一个 verdict。
 
 所有 L1/L2 都是根会话内部的子代理会话；不再存在工作区级独立节点编排引擎。唯一派发通道是 `subagent` / `subagent_fork` + `send_message`。
 
@@ -57,6 +59,16 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **派发权限**：指挥官只能建小组长/发消息，不能自己做执行；小组长可再派 L2；小组长不能加载 `commander-mode` 技能。
 - **重启恢复**：宿主启动后与根会话首个回合都会恢复**可续做的**离线直属下级（`mode: 'continuable'`；`one-shot` / `external` / 未知不进入自动恢复）：命中「最近回合被重启打断（未闭合 / `interrupted` / `aborted + disposed`；优雅关停时被取消的 `aborted + parent` 仅在上次关停时间戳窗口内计入，避免误唤醒 `interrupt_agent` 主动中断的子级）」或「仍持有未完成团队任务（`pending` / `in_progress`）」的下级，按剩余并发名额用 `send_message` 冷恢复（附带续做提示：核对进度、没做完接着做、做完回报并停下）；`completed` 且无未完成任务的离线下级不唤醒。启动时目录/投影尚未就绪时，空结果会二次确认并按轮或退避重试，不因一次空读消耗机会；启动扫描按 `<stateDir>/restart-recovery-roots.json` 中登记的近期指挥者根会话进行（根索引在指挥者根会话每次 `turn/start`、插件加载（apply）与宿主优雅关停时对在线指挥官根做快照时登记；归档会话跳过，同一状态目录同一进程只跑一个扫描控制器）。扫描先从根会话的 `subagentCatalog` 与 `agentTeam` 投影判断：有被打断下级或未完成任务 owner 时冷恢复这些下级；没有可恢复的下级、但任务板仍有 `pending` / `in_progress` 任务且根会话上一回合已 `completed` 时，向该空闲指挥官根会话注入一条「宿主重启后自动恢复」提示（列出未完成任务，每个根每进程最多一次；根回合仍开放/被打断时留给官方 `session-auto-resume`，`aborted` 不猜原因、不主动唤醒）。没有被打断候选且任务板没有未完成任务时不会为恢复而冷启动根会话。`autoResumeOnRestart=false` 关闭主动恢复，仅保留离线提示。
 - **门禁状态持久化**：独立验收报告按根会话写入 `<stateDir>/gate-state/<rootSessionId>.json`；Host 重启后仍然有效，无需重交。文件损坏/不可读时 warn 并退回空状态（需要重新提交，偏安全）。
+
+## 调研与评估报告
+
+本包提供一个按需加载的方法 skill `investigation-report`（工作流索引里列为「调研报告（跨阶段按需）」），用于事实核查、取证、舆情/传播链分析、法律边界评估与正式调查报告项目：
+
+- **五阶段计划树**：`source-baseline`（资料基线）→ `evidence-probe`（外部取证）→ `draft-report`（报告撰写）→ `independent-verify`（独立核验）→ `final-delivery`（定稿交付），五个叶子各有可验收产物与写作用域。
+- **角色与写作用域分离**：`project-lead` 统筹基线、取证、成稿与交付；独立 `verifier` 只写 `qa/`，在候选稿出现前先做独立原始材料基线，候选冻结后按 Tier A/B/C 清单做对抗性审查并给 pass/fail；需要时另派独立 `auditor` 只写 `audit/`，审计审查过程并给验证任务 verdict。
+- **证据纪律**：A/B/C 证据等级与防通胀规则（AI 生成内容最高 C 级）、`S01…` 来源登记表作为唯一引注表、证据矩阵含反方与局限、时间线单列伪节点、检索日志与访问限制随报告保留、用户假设拆成可检验命题。
+- **冻结与交付复核**：审查通过后冻结候选 SHA-256、交付目录含主 PDF/DOCX/MD、脱敏证据附件包（散件 + zip）、交付说明与 `SHA256SUMS.txt`；最终交付件由 verifier 做哈希/zip/脱敏全量复核。
+- 由小组长/项目负责人在任务中按需用 `skill` 加载（`project-lead`、`analyst`、`reviewer`、`writer` 的岗位提示里也有入口）；纯代码/文档任务不需要加载。参考细则在 `skills/investigation-report/references/`。
 
 ## 自动清理、归档与过期
 
@@ -85,10 +97,10 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 - **推理等级与模型路由怎样生效**：职位的 `reasoningEffort`/`provider`/`model` 只是模板默认建议，Agent 可按任务改写或覆盖（设置页里的值只是模板预配；`maxTokens` 仅模板备注、当前不传给运行时）。官方 `subagentModelSelection` 开启「允许 Agent 为子智能体选择模型」时，指挥官可用 `subagent` 为小组长（L1）与团队配套子智能体（L2）配置/覆盖 `provider`、`model`、`reasoning_effort`，小组长也可为自己派的 L2 同样配置；未覆盖则继承。调用 `subagent` 覆盖时三参数必须同传：只传 `provider`+`model` 而省略 `reasoning_effort` 会用所选模型默认等级（不是继承父等级），三参数都不传才继承父会话路由/等级（或官方默认模型）；仅传 `reasoning_effort` 会被运行时拒绝。显式选路由前用 `list_subagent_models` 查当前授权路由与各模型支持的档位：开关开启时只能使用 `allowedModels` 内的精确路由（当前父路由不一定在列表，不在列表会被拒）；开关关闭/服务缺失时显式路由只允许当前父路由，或直接继承；不要猜未授权路由。`subagent_fork` 未开启模型选择，始终继承父会话路由/等级，不能覆盖，需要覆盖时改用 `subagent`。
 - 默认职位库（2 个负责人岗位 + 5 个成员岗位，`provider`/`model` 留空 = 模板默认，不覆盖时继承当前路由）：
   - 负责人岗位：`project-lead` 项目负责人（xhigh）、`tech-lead` 技术负责人（high）。
-  - 成员岗位：`engineer` 研发工程师（high，实现/修复/重构/自动化，兼部署、环境配置、数据整理备份、迁移清理与故障支持）、`analyst` 调研分析师（high）、`reviewer` 质量审查员（high，独立审查兼测试验证/回归/E2E/真机验证/缺陷重现/验收，不放宽断言）、`writer` 文档工程师（low）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
+  - 成员岗位：`engineer` 研发工程师（high，实现/修复/重构/自动化，兼部署、环境配置、数据整理备份、迁移清理与故障支持）、`analyst` 调研分析师（high，调研报告任务按证据等级与 S 码来源登记取证）、`reviewer` 质量审查员（high，独立审查兼测试验证/回归/E2E/真机验证/缺陷重现/验收，不放宽断言；调研报告审查先做独立原始材料基线、Tier A/B/C 清单与交付复核）、`writer` 文档工程师（low，报告结构/引注/限制/脱敏）、`intern` 实习生（打杂）（low，通用辅助岗位：数据标注、数据整理录入、工作文档处理、表格填写汇总、文件归档、资料检索与其他临时性支持任务；处理收款单、报价单、对账单、台账、汇总表等工作文档/单据时按规范核对金额与字段、排版归档；与负责撰写/编辑文档报告的 `writer` 分工）。
 - 默认团队编制（4 个，成员岗位跨团队复用）：
   - `engineering-delivery` 工程交付团队：`tech-lead` + `engineer`、`reviewer`
-  - `investigation` 调研诊断团队：`project-lead` + `analyst`、`reviewer`、`writer`
+  - `investigation` 调研诊断团队：`project-lead` + `analyst`、`reviewer`、`writer`（调研报告按五阶段组织基线、取证、独立审查与交付复核）
   - `ops-migration` 运维迁移团队：`tech-lead` + `engineer`、`intern`
   - `docs-report` 文档报告团队：`project-lead` + `writer`、`intern`、`analyst`
 - 设置页「任务预设职位 / 任务预设团队编制」可增删改职位与团队编制，保存到 `taskPresets`（`{ roles, teams }`）；负责人岗位用下拉单选，成员岗位用 `subagents` 数组引用一个或多个职位（至少一个、不重复），设置页以复选框多选。旧版单数 `subagent` 字段会自动迁移为单元素 `subagents` 数组。
@@ -184,7 +196,7 @@ node bin/commander-event.mjs       # 外部事件 CLI
 | `lib/restart-recovery.js` | 重启恢复名额规划、恢复投递与报告渲染、跨实例共享状态 |
 | `lib/branch-ledger.js` | 分支累计额度持久化账本 |
 
-`dsh-commander-mode/workflow` 组件（preset 子行 `project-dev-workflow`）只注册按需的六段开发方法 skill，不包含节点引擎。
+`dsh-commander-mode/workflow` 组件（preset 子行 `project-dev-workflow`）只注册按需的六段开发方法 skill，不包含节点引擎；本包 `skills/` 目录另有 21 个方法 skill（含调研方法论 `skills/investigation-report/`），由指挥者模式行的 skill-filesystem 注入。
 
 ## 兼容性与依赖
 

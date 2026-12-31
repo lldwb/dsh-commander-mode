@@ -75,3 +75,10 @@
 - 5.7.0 变更与取证：[`retrospective-5.7.0.md`](./retrospective-5.7.0.md)、[`CHANGELOG.md`](../CHANGELOG.md#570--2026-12-23)。
 - 5.7.1 清理与校验：[`retrospective-5.7.0.md`](./retrospective-5.7.0.md)「对后续插件开发的固化」、 [`lib/protocol.js`](../lib/protocol.js)（仅保留当前协议）。
 - 规范化落点：`dsh-plugin-devkit/conventions.md` §9 教训 10 / §17.2 / §18.1–§18.7 / §19；`skills/dsh-plugin-development/references/gates-and-parallelism.md` 与 `lifecycle-gates-and-cleanup.md`；`scripts/session-gate-audit.mjs`。
+
+## 11. 调研/评估报告方法论（5.8.0）
+
+- **来源**：`session-1177b69a-24b4-421d-8be5-40643ef0b0fc`（`wu-da-investigation` 调查报告项目）——五阶段计划树、独立审查员先建独立基线、候选冻结 SHA-256、fail→修订→复验、独立审计员审审查过程、最终交付哈希/压缩包/脱敏全量复核。完整映射见 [`research-methodology-evidence.md`](./research-methodology-evidence.md)，方法本身固化在 [`skills/investigation-report/SKILL.md`](../skills/investigation-report/SKILL.md)。
+- **可迁移判据**：审查独立性要有可证伪证据（独立基线时间早于撰写方终版、独立抓取件可逐字节比对、写作用域不越界）；「已脱敏」「已验证」必须独立重算/重扫，不信自检声明；主报告 pass 不等于交付通过（附件包/zip/清单/交付说明都要复核）；证据不足必须在摘要明说，句子强度与证据等级一致；「未发现」只限检索面，访问限制随报告保留。
+- **反例**：审查员先读撰写方目录再「核对」；照抄 `QA_candidate` 自检数字；只验主报告不验证据包导致未脱敏交付被最终复核打回；分线本地编号与全局 S 码撞车；把 AI 回答或匿名爆料当事实；参考体例照抄无 URL/出处待补的短板。
+- **固化位置**：`skills/investigation-report/`（SKILL + 4 references）；`lib/workflow.js` skill 索引；`lib/protocol.js` 常驻 section 与手册；`lib/lead-role.js`；`lib/presets.js` 岗位 persona 与 `investigation` 团队描述；`test/investigation-report.test.mjs`。

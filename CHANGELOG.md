@@ -1,3 +1,19 @@
+## 5.8.0 — 2026-12-31
+
+**功能改造**：把真实会话 `session-1177b69a-24b4-421d-8be5-40643ef0b0fc`（`wu-da-investigation` 调查报告项目）沉淀的调研/取证/评估方法论固化为按需 skill `investigation-report`，并接入常驻协议、六段工作流 skill 索引、L1 角色块、任务预设岗位提示与 README/locale/client。
+
+- **新增 skill `skills/investigation-report/`**：`SKILL.md` 与四份 references（证据与来源 / 审查与审计 / 交付与复核 / 报告结构与任务书模板）。核心判据：五阶段计划树（`source-baseline` → `evidence-probe` → `draft-report` → `independent-verify` → `final-delivery`）与写作用域隔离（`research/source`、`research/evidence`、`report`、`qa`、`audit`、`deliverables`）；用户假设拆成可检验命题、五类信息分开、A/B/C 证据等级与防通胀四规则（AI 生成内容最高 C 级）、S 码来源登记为唯一引注表并给本地编号 crosswalk、证据矩阵 / 时间线（含伪节点）/ 检索日志与访问限制；独立 verifier 先做独立原始材料基线（候选前不读撰写方目录）→ 冻结候选 SHA-256 → Tier A/B/C 对抗性审查 → 阻断 / 应修 / 建议 → `fail` → 定点修订 → 同一清单复验 → `pass`；按需派独立 auditor 审审查过程并给验证任务 verdict；候选冻结后只做非内容收尾，交付包含主 PDF / DOCX / MD + 脱敏证据包（散件 + zip）+ 交付说明 + `SHA256SUMS.txt`，最终交付件由 verifier 做哈希 / zip / 脱敏全量复核。
+- **证据映射文档 `docs/research-methodology-evidence.md`**：方法论到会话与产物证据的逐条映射（五阶段与角色时序、证据学、审查协议、交付协议、报告结构、真实打回样本 V-01/02/03、T2-F1/2/3、PR-01~05、B-1/B-2、可复用判据 M1–M20 与不应照抄噪音项）。
+- **接入（`lib/workflow.js` / `lib/protocol.js` / `lib/lead-role.js` / `lib/presets.js` / `client.js`）**：工作流 `WORKFLOW_SKILLS` 由 20 → 21 个方法 skill 并在阶段索引新增「调研报告（跨阶段按需）」；常驻协议新增一行调研报告任务路由（仍远低于 6000 字符预算），`COMMANDER_PROTOCOL` 新增「调研与评估报告」段（五叶子、独立基线、fail→复验、审计员、交付件复核）；L1 角色块提示按需加载该 skill；`project-lead` / `analyst` / `reviewer` / `writer` 岗位 persona 与 `investigation` 团队描述补调研方法要点（默认指挥官目录 3879 字符，仍 ≤4000 预算），`client.js` 内置 `DEFAULT_TASK_PRESETS` 由脚本按 `lib/presets.js` 重新同步。
+- **README / 元信息**：新增「调研与评估报告」节与 verifier/auditor 角色说明、默认岗位与团队描述更新；`package.json` 5.7.2 → 5.8.0、locale 中英文描述更新；`docs/lessons-learned.md` 补调研方法论相关治理条目。
+- **测试**：新增 `test/investigation-report.test.mjs`（frontmatter 合法、五阶段/写作用域、证据学、审查与审计、references 可达与非空壳、不硬编码个案专名、无工作量估算、协议/工作流/L1/任务预设/README 接入）；同步 `test/workflow.test.mjs`（21 个 skill 与索引标题）与相关计数注释。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**717 项通过 / 0 失败**。
+- 静态门禁：`check-plugin-locale`、`check-tool-names`、`check-client-bundle`、`check-plugin-components`、`check-plugin-lint` 通过；`devkit_lint` 体检通过（扫描 127 个源文件 0 问题）。
+- 真实 Loader 回归（devkit web 沙箱 `commander-research-regress`，安装本工作区 5.8.0）：`devkit_sandbox_compose` 合成配置 9 行匹配（`commander-mode` 行与 `preset-commander` 组件）；`e2e-preset-ui.mjs` 切「指挥者模式」发提示词 `ok: true`、`failures: []`，真实会话日志 `systemChars=13263` 含 `investigation-report` 与「独立原始材料基线」、工具表 12 个（含 `skill` / `subagent` / `team_task_*`）；第二轮在真实会话中调用 `skill({name:"investigation-report"})`，会话日志 `tool/call` 确认参数正确、`tool/result` 含「五阶段计划树」，模型回复 `SKILL_LOADED_OK`。沙箱已关闭并删除。
+
 ## 5.7.2 — 2026-12-28
 
 **补丁**：适配 DSH 0.4.0-rc.1 —— 能力行随随附 `standard` 拍平并移除已删除的 workflow/workflowEngine 依赖，清理模型可见文本与门禁中的旧工具引用；设置卡迁移到 `plugins.row.config`；核对并测试 rc.1 团队默认值持久化语义。
