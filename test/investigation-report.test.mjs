@@ -155,3 +155,35 @@ test('接入检查：工作流索引 / 协议 / L1 角色 / 任务预设 / READM
   assert.ok(readme.includes('investigation-report'), 'README 未介绍 investigation-report 技能');
   assert.ok(readme.includes('调研与评估报告'), 'README 缺调研报告方法说明');
 });
+
+test('第二轮实践：参照物解析 / 内部公开分离 / 多轮复验 / 冻结链与交付包校验', () => {
+  const { body } = readSkill();
+  const evidenceRef = fs.readFileSync(path.join(SKILL_DIR, 'references', 'evidence-and-sources.md'), 'utf8');
+  const reviewRef = fs.readFileSync(path.join(SKILL_DIR, 'references', 'review-and-audit.md'), 'utf8');
+  const deliveryRef = fs.readFileSync(path.join(SKILL_DIR, 'references', 'delivery-and-verification.md'), 'utf8');
+  const taskRef = fs.readFileSync(path.join(SKILL_DIR, 'references', 'report-structure-and-task-books.md'), 'utf8');
+
+  for (const phrase of ['参照物', 'reference-spec', '内部工作区', '多轮验收', 'mtime_ns', '专属子目录', '无关既有文件', '脱敏写成全局字符串替换']) {
+    assert.ok(body.includes(phrase), `SKILL.md 缺第二轮实践要点：${phrase}`);
+  }
+  for (const phrase of ['参照物解析', '必须复刻', '可适配', '不要照搬', '内部工作区', '脱敏不是全局字符串替换', '公开版']) {
+    assert.ok(evidenceRef.includes(phrase), `evidence-and-sources.md 缺第二轮实践要点：${phrase}`);
+  }
+  for (const phrase of ['参照物保真', '多轮安排', '冻结 TSV', '脱敏误伤引文', 'mtime_ns']) {
+    assert.ok(reviewRef.includes(phrase), `review-and-audit.md 缺第二轮实践要点：${phrase}`);
+  }
+  for (const phrase of ['冻结清单（TSV）', 'mtime_ns', '专用子目录', 'README 计数', '两遍静态目录', '脱敏不得误伤引文', '字节级复制']) {
+    assert.ok(deliveryRef.includes(phrase), `delivery-and-verification.md 缺第二轮实践要点：${phrase}`);
+  }
+  for (const phrase of ['参照物复刻型报告', 'reference-spec', 'content-framework', 'render-toolchain', 'acceptance-baseline', 'report-work/', 'deliverables/<报告子目录>']) {
+    assert.ok(taskRef.includes(phrase), `report-structure-and-task-books.md 缺第二轮实践要点：${phrase}`);
+  }
+
+  const section = renderCommanderSection({});
+  assert.ok(section.includes('参照物解析') && section.includes('多轮复验'), '常驻协议未提示参照物解析/多轮复验');
+  assert.ok(COMMANDER_PROTOCOL.includes('参照物解析') && COMMANDER_PROTOCOL.includes('多轮复验'));
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  assert.ok(readme.includes('reference-spec'), 'README 未介绍参照物解析线');
+  assert.ok(readme.includes('多轮复验') || readme.includes('多轮验收'), 'README 未介绍多轮复验');
+  assert.ok(readme.includes('mtime_ns'), 'README 未说明冻结清单口径');
+});

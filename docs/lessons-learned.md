@@ -82,3 +82,10 @@
 - **可迁移判据**：审查独立性要有可证伪证据（独立基线时间早于撰写方终版、独立抓取件可逐字节比对、写作用域不越界）；「已脱敏」「已验证」必须独立重算/重扫，不信自检声明；主报告 pass 不等于交付通过（附件包/zip/清单/交付说明都要复核）；证据不足必须在摘要明说，句子强度与证据等级一致；「未发现」只限检索面，访问限制随报告保留。
 - **反例**：审查员先读撰写方目录再「核对」；照抄 `QA_candidate` 自检数字；只验主报告不验证据包导致未脱敏交付被最终复核打回；分线本地编号与全局 S 码撞车；把 AI 回答或匿名爆料当事实；参考体例照抄无 URL/出处待补的短板。
 - **固化位置**：`skills/investigation-report/`（SKILL + 4 references）；`lib/workflow.js` skill 索引；`lib/protocol.js` 常驻 section 与手册；`lib/lead-role.js`；`lib/presets.js` 岗位 persona 与 `investigation` 团队描述；`test/investigation-report.test.mjs`。
+
+## 12. 参照物复刻与多轮交付复验（5.8.1）
+
+- **现象**：第二个调查报告项目（参照一份 20 页论文体报告写同风格新报告）跑出 650 分钟/38 回合/19 子代理，先在内部工作区产出参照解析（体裁/框架/版式实测、必须复刻/可适配/不要照搬）、四线并行（参照解析/内容框架/排版工具链/验收基线）、公开/内部分离、三轮复验与独立 auditor、冻结 TSV（bytes+SHA+mtime_ns）与专属交付子目录。三轮中最后一轮只为一处引文词（脱敏脚本把英文直引里的短词替换成中文）返工、重打包/重算 SHA/重冻结再复验。
+- **可迁移判据**：用户说「类似某份报告」时，参照物必须先变成可量化验收基线（版式阈值 + 明文框架句式 + 不要照搬清单），且报告要说明框架是否为重建；内部工作区承载 raw/底账/验收史，公开交付只放脱敏成品与公开版说明；大型报告按主件→公开附件→最终包多轮复验，每轮 0 阻断/0 应修才能 pass；冻结 TSV 覆盖 bytes+SHA+mtime_ns，发布副本与已验收候选逐字节一致；交付根已有无关既有文件时不删改，报告放专属子目录并核对目录计数、SHA 条数、zip 条目与 README 计数。
+- **反例**：把脱敏写成全局字符串替换导致英文引文/术语失真（应修级引文错误）；只把主报告送审、公开证据包/zip/README 未复核；单字修订后不重建 zip/SHA/冻结清单；参照物只照封面字体、不量版式阈值；把参照物的生成器痕迹/模板元数据/占位当必须复刻；交付根混入他人既有文件；公开版仍带内部角色名/路径/验收史。
+- **固化位置**：[`skills/investigation-report/SKILL.md`](../skills/investigation-report/SKILL.md) 与四份 references（参照物解析、内部/公开分离、多轮复验、冻结 TSV/交付包校验、脱敏防误伤）；[`docs/research-methodology-evidence-2.md`](./research-methodology-evidence-2.md)；`lib/protocol.js`；`README.md`；`test/investigation-report.test.mjs`。

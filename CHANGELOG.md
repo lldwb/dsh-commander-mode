@@ -1,3 +1,23 @@
+## 5.8.1 — 2027-01-01
+
+**补丁**：把第二轮调研报告项目（`session-fe39cb9a-379e-4013-8793-351b8bbc4bac`，`report-work` 内部工作区 + 专属交付子目录）的新做法补进 `investigation-report` 技能与任务书模板：参照物解析与版式保真、内部/公开分离与脱敏回验、多轮复验+独立 auditor、冻结 TSV 与交付包计数校验、DOCX→官方转换两遍静态目录、脱敏误伤引文教训；同步协议、README、测试与证据映射。
+
+- **技能与参考件（`skills/investigation-report/`）**：
+  - `SKILL.md`：新增「参照物前置线（`reference-spec`）」（实测体裁/框架/版式，产出必须复刻/可适配/不要照搬与阈值，版式保真纳入验收，框架声明「由参照体例与材料重建」）、「内部工作区 vs 公开交付」（`report-work/*` 底稿/raw/验收记录不进公开包）、多轮验收与冻结链（主件→公开附件→终包，每轮 fail→修订→复验，单字修订也重算 zip/SHA/冻结）、专用子目录与既有无关文件不删改、DOCX→官方转换 + 两遍静态目录 + 逐页渲染；反例新增脱敏全局替换误伤引文、参照物只照封面/照搬生成器痕迹、交付根混放与只验主报告。
+  - `references/evidence-and-sources.md`：新增 §1.1 参照物解析与版式实测（身份/可读性、逐页结构表、明文框架 vs 推断、必须复刻/可适配/不要照搬、阈值）；新增 §10 内部工作区与公开包分离、公开版改写、脱敏定向替换与直引回验。
+  - `references/review-and-audit.md`：新增「参照物保真」审查项、多轮验收轮次安排、冻结 TSV 开始/结束核对、脱敏误伤引文按应修处理、终包/多轮 auditor 审计要点与反例。
+  - `references/delivery-and-verification.md`：新增冻结清单 TSV（路径/bytes/SHA-256/mtime_ns）、多轮与单点修订（未变文件继承哈希、重打包/重算/重冻结）、专用子目录与既有文件、README 计数/字节数精确、字节级发布保留 mtime、`published-freeze` 与候选逐字节一致、两遍静态目录与 100% 文本一致、卫生扫描与脱敏防误伤、真实教训（脱敏误伤引文、交付根混放、只验主报告、单字修订不重打包）。
+  - `references/report-structure-and-task-books.md`：新增参照物复刻型报告结构（分析框架沿用/声明、版式阈值、不要照搬）；版本构建加入两遍静态目录与逐页渲染；四线并行开工（reference-spec / content-framework / render-toolchain / acceptance-baseline + 多轮任务）示例与 `report-work/` 内部布局；新增 5.7–5.11 任务书模板（参照物解析、内容框架、排版工具链、验收基线、专用子目录发布）并补多轮验收与终包冻结要求。
+- **证据映射 `docs/research-methodology-evidence-2.md`**：第二轮会话新做法的逐条证据映射（四线分工、参照物解析与版式保真、内部/公开分离与脱敏误伤引文、三轮复验与 auditor、冻结 TSV 与交付包校验、不应照抄项）。
+- **接入与文档**：`lib/protocol.js` 常驻协议与手册补充参照物解析/内部公开分离/多轮复验/专属子目录要点；`README.md` 调研与评估报告节同步；`package.json` 5.8.0 → 5.8.1、locale 中英文描述更新；`docs/lessons-learned.md` 新增第 12 条。
+- **测试**：`test/investigation-report.test.mjs` 新增第二轮实践断言（参照物解析/内部公开分离/多轮复验/冻结链/交付包校验/脱敏误伤引文）。
+
+### 验证
+
+- 全量 `node --test "test/**/*.test.mjs"`：**718 项通过 / 0 失败**。
+- 静态门禁：`check-plugin-locale`、`check-tool-names`、`check-client-bundle`、`check-plugin-components`、`check-plugin-lint` 通过；`devkit_lint` 扫描 127 个源文件 0 问题。
+- 真实 Loader 回归（devkit web 沙箱 `commander-research-regress2`，安装 5.8.1）：`devkit_sandbox_compose` 9 行匹配；`e2e-preset-ui.mjs` 切「指挥者模式」发提示词 `ok: true`、`failures: []`，真实会话日志 `systemChars=13282` 含「参照物解析」「多轮复验」、工具表 12 个；模型调用 `skill({name:"investigation-report"})` 后，`tool/result` 含「参照物前置线」与 `mtime_ns`，回复 `SECOND_ROUND_OK`。沙箱已关闭并删除。
+
 ## 5.8.0 — 2026-12-31
 
 **功能改造**：把真实会话 `session-1177b69a-24b4-421d-8be5-40643ef0b0fc`（`wu-da-investigation` 调查报告项目）沉淀的调研/取证/评估方法论固化为按需 skill `investigation-report`，并接入常驻协议、六段工作流 skill 索引、L1 角色块、任务预设岗位提示与 README/locale/client。
