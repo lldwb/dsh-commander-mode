@@ -1,3 +1,11 @@
+## 5.8.2 — 2027-01-01
+
+**补丁**：固化本轮 5.8.0–5.8.1 开发与发版教训：补齐 `client.js` 默认任务预设的同步脚本与 `--check` 门禁；修正 README 触发过程词门禁的措辞；`docs/lessons-learned.md` 新增第 13 节；版本 5.8.1 → 5.8.2。
+
+- **双源同步脚本（`scripts/sync-client-presets.mjs`）**：从 `lib/presets.js` 的 `DEFAULT_TASK_PRESETS` 生成 `client.js` 对应块（默认写入；`--check` 只检查、漂移时退出 1 并打印修复命令）；`client.js` 注释改为指向该脚本；`package.json` 增加 `sync:presets` / `check:presets` 并把 `scripts/*.mjs` 纳入 `files`；`test/task-presets.test.mjs` 新增执行 `--check` 的门禁用例（验证脚本存在、npm scripts 存在且当前无漂移）。
+- **README / 经验教训**：`README.md`「逐页版式实测」改为「逐页版式测量」（消除 `readme-process-narrative` 警告），开发与测试节补充同步/检查命令；`docs/lessons-learned.md` 新增第 13 节（「脚本注入」缺真实脚本、模板字面量反引号、任务预设目录 4000 字符预算、README 过程词、CHANGELOG 待填占位、CRLF/JSON 重排、沙箱首屏遮罩、最终状态再验一次）。
+- **测试/验证**：全量 `node --test "test/**/*.test.mjs"`：**719 项通过 / 0 失败**；静态门禁（locale / tool-names / client-bundle / components / lint）与 `devkit_lint` 通过；`sync-client-presets.mjs --check` 通过；`check-plugin-release --remote --github` 通过且无过程词警告。
+
 ## 5.8.1 — 2027-01-01
 
 **补丁**：把第二轮调研报告项目（`session-fe39cb9a-379e-4013-8793-351b8bbc4bac`，`report-work` 内部工作区 + 专属交付子目录）的新做法补进 `investigation-report` 技能与任务书模板：参照物解析与版式保真、内部/公开分离与脱敏回验、多轮复验+独立 auditor、冻结 TSV 与交付包计数校验、DOCX→官方转换两遍静态目录、脱敏误伤引文教训；同步协议、README、测试与证据映射。

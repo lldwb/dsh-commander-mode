@@ -15,7 +15,7 @@ window.__ModuleLoader__.load({
     const h = require('react/jsx-runtime');
     const P = require('@deepseek-ai/dsh-client-ui-primitives');
 
-    // 与 Host `lib/presets.js` 的 DEFAULT_TASK_PRESETS 逐项同值（脚本注入，禁止手改）。
+    // 与 Host `lib/presets.js` 的 DEFAULT_TASK_PRESETS 逐项同值（由 scripts/sync-client-presets.mjs 生成，禁止手改；改动 lib/presets.js 后运行 npm run sync:presets）。
     const DEFAULT_TASK_PRESETS = Object.freeze({
   "roles": [
     {
@@ -134,7 +134,6 @@ window.__ModuleLoader__.load({
     }
   ]
 });
-
     const ITEM_ARTWORK_ID = 'commander-mode';
     const ITEM_ARTWORK_URI = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzYiIGhlaWdodD0iMzYiIHZpZXdCb3g9IjAgMCAzNiAzNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICA8cGF0aCBkPSJNMTggMTRWMTIuNE0xNC40NiAyMS41NEwxMS44IDIzLjc0TTIxLjU0IDIxLjU0TDI0LjIgMjMuNzQiIHN0cm9rZT0iIzY1OEVGRiIgc3Ryb2tlLXdpZHRoPSIyLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iMTguNiIgcj0iNC42IiBmaWxsPSJ1cmwoI2NtZEMxKSIvPgogIDxjaXJjbGUgY3g9IjE4IiBjeT0iOS44IiByPSIyLjYiIGZpbGw9InVybCgjY21kQzIpIi8+CiAgPGNpcmNsZSBjeD0iOS44IiBjeT0iMjUuNCIgcj0iMi42IiBmaWxsPSJ1cmwoI2NtZEMzKSIvPgogIDxjaXJjbGUgY3g9IjI2LjIiIGN5PSIyNS40IiByPSIyLjYiIGZpbGw9IiM2NThFRkYiLz4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iY21kQzEiIHgxPSIxOCIgeTE9IjE0IiB4Mj0iMTgiIHkyPSIyMy4yIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIHN0b3AtY29sb3I9IiNBNzk3RkMiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNDU2MUVFIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJjbWRDMiIgeDE9IjE4IiB5MT0iNy4yIiB4Mj0iMTgiIHkyPSIxMi40IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+CiAgICAgIDxzdG9wIHN0b3AtY29sb3I9IiM0NUU3QTQiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDU5MDlEIi8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJjbWRDMyIgeDE9IjkuOCIgeTE9IjIyLjgiIHgyPSI5LjgiIHkyPSIyOCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgogICAgICA8c3RvcCBzdG9wLWNvbG9yPSIjNjlCOUZGIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzMyNERFMiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+Cjwvc3ZnPgo=';
 

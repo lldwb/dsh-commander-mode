@@ -65,7 +65,7 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 本包提供一个按需加载的方法 skill `investigation-report`（工作流索引里列为「调研报告（跨阶段按需）」），用于事实核查、取证、舆情/传播链分析、法律边界评估与正式调查报告项目：
 
 - **五阶段计划树**：`source-baseline`（资料基线）→ `evidence-probe`（外部取证）→ `draft-report`（报告撰写）→ `independent-verify`（独立核验）→ `final-delivery`（定稿交付），五个叶子各有可验收产物与写作用域。
-- **参照物复刻型任务**：任务说「类似某份报告 / 参照这份报告」时，先做 `reference-spec` 参照物解析（体裁、分析框架、逐页版式实测，产出「必须复刻 / 可适配 / 不要照搬」与页数/字数/字体/目录页码等阈值），把版式保真纳入验收；沿用框架时声明是否由参照体例重建，不冒充原作者私有框架。
+- **参照物复刻型任务**：任务说「类似某份报告 / 参照这份报告」时，先做 `reference-spec` 参照物解析（体裁、分析框架、逐页版式测量，产出「必须复刻 / 可适配 / 不要照搬」与页数/字数/字体/目录页码等阈值），把版式保真纳入验收；沿用框架时声明是否由参照体例重建，不冒充原作者私有框架。
 - **角色与写作用域分离**：`project-lead` 统筹基线、取证、成稿与交付；独立 `verifier` 只写 `qa/`，在候选稿出现前先做独立原始材料基线，候选冻结后按 Tier A/B/C 清单做对抗性审查并给 pass/fail；需要时另派独立 `auditor` 只写 `audit/`，审计审查过程并给验证任务 verdict。
 - **证据纪律**：A/B/C 证据等级与防通胀规则（AI 生成内容最高 C 级）、`S01…` 来源登记表作为唯一引注表、证据矩阵含反方与局限、时间线单列伪节点、检索日志与访问限制随报告保留、用户假设拆成可检验命题。
 - **内部/公开分离与多轮复验**：内部工作区（`report-work/` 等）保存底稿、raw 与验收记录，公开 `deliverables/<报告子目录>/` 只放脱敏成品与公开版说明；大型项目按「主件→公开附件→最终交付包」多轮验收，每轮可 fail→修订→复验并配独立 `auditor`；单字修订也要重打 zip、重算 `SHA256SUMS.txt`、重做冻结并定点复验。
@@ -175,6 +175,8 @@ DeepSeek Harness（dsh）的**指挥者模式**（agent preset）：指挥官只
 
 ```powershell
 node --test "test/**/*.test.mjs"   # 单测与接线测试
+node scripts/sync-client-presets.mjs          # 从 lib/presets.js 同步 client.js 默认任务预设
+node scripts/sync-client-presets.mjs --check  # 只检查双源是否漂移（测试也跑）
 node bin/commander-event.mjs       # 外部事件 CLI
 ```
 

@@ -89,3 +89,15 @@
 - **可迁移判据**：用户说「类似某份报告」时，参照物必须先变成可量化验收基线（版式阈值 + 明文框架句式 + 不要照搬清单），且报告要说明框架是否为重建；内部工作区承载 raw/底账/验收史，公开交付只放脱敏成品与公开版说明；大型报告按主件→公开附件→最终包多轮复验，每轮 0 阻断/0 应修才能 pass；冻结 TSV 覆盖 bytes+SHA+mtime_ns，发布副本与已验收候选逐字节一致；交付根已有无关既有文件时不删改，报告放专属子目录并核对目录计数、SHA 条数、zip 条目与 README 计数。
 - **反例**：把脱敏写成全局字符串替换导致英文引文/术语失真（应修级引文错误）；只把主报告送审、公开证据包/zip/README 未复核；单字修订后不重建 zip/SHA/冻结清单；参照物只照封面字体、不量版式阈值；把参照物的生成器痕迹/模板元数据/占位当必须复刻；交付根混入他人既有文件；公开版仍带内部角色名/路径/验收史。
 - **固化位置**：[`skills/investigation-report/SKILL.md`](../skills/investigation-report/SKILL.md) 与四份 references（参照物解析、内部/公开分离、多轮复验、冻结 TSV/交付包校验、脱敏防误伤）；[`docs/research-methodology-evidence-2.md`](./research-methodology-evidence-2.md)；`lib/protocol.js`；`README.md`；`test/investigation-report.test.mjs`。
+
+## 13. 本轮 5.8.0–5.8.1 开发与发版教训（5.8.2 固化）
+
+- **「脚本注入」注释必须配真实脚本与 `--check` 门禁**：`client.js` 的默认任务预设注释一直写「脚本注入，禁止手改」，但仓库没有这个脚本；5.8.0/5.8.1 只能手工改两处，还写出过双层大括号、把 `});` 和下一行粘成一行。修复：新增 [`scripts/sync-client-presets.mjs`](../scripts/sync-client-presets.mjs)（默认写、`--check` 漂移退出 1），接入 `npm run sync:presets` / `check:presets` 与 `test/task-presets.test.mjs`；原则：注释/文档点名的生成脚本必须存在且可执行，双源只靠「测试断言相等」不够，还要有「一条命令收敛」与「一条命令检查」。
+- **模板字面量里的反引号必须转义**：`COMMANDER_PROTOCOL` 是模板字符串，新增未转义的反引号让 `lib/protocol.js` 直接 `SyntaxError`，二十多个测试文件同时红。教训：改协议/模板文本后先 `node --check <文件>` 或跑对应单测，别只扫全量测试尾行；「样式/文本」改动也可能破坏模块语法。
+- **有字符预算的渲染文本先量后写**：任务预设目录预算 4000 字符，扩写 `analyst`/`reviewer`/`project-lead` persona 后 `fitLines` 触发截断（「另有 N 项未列出」）；先量 `renderTaskPresetCatalog(...).length` 再精简措辞，不要上调预算迁就文案。
+- **README 只写现状，避开过程词**：当前方法描述写「逐页版式实测」被 `readme-process-narrative` 警告；改用「逐页版式测量」。若需要讲经过与证据，放 CHANGELOG/git 历史。
+- **提交前不得留任何待填占位**：5.8.1 的 CHANGELOG 曾写「见后文补记（执行后填实测数）」；现有 `readme-placeholder`/`changelog-placeholder` 门禁没覆盖该类措辞，需在提交前填实（并已在 devkit 门禁扩展到这类词）。
+- **换行与 JSON 格式化**：PowerShell `Add-Content` 会写 CRLF、`JSON.stringify` 会重排文件；文本统一用写/编辑工具或 node 以 UTF-8 无 BOM、LF 写，提交前归一化并 `git diff --check`，JSON 重写后核对 diff 仅预期字段。
+- **沙箱 UI 首屏遮罩**：`e2e-preset-ui.mjs` 点掉多次「继续」后仍可能被预览版弹窗遮挡（报 covered by `<P>`）；先 `devkit_ui_act` 执行 `dismissOverlays` 并 `waitMs` 后再跑预设 E2E，或把遮罩处理补进工具（已记入 devkit 调试参考）。
+- **最终状态再验一次**：沙箱 E2E 跑完后若又改了模型可见文本/协议，提交前至少跑全量单测并确认沙箱验证覆盖的版本边界；高风险改动可再跑一次沙箱或记录「未重跑」原因。
+- **固化位置**：`scripts/sync-client-presets.mjs`、`package.json` scripts/files、`test/task-presets.test.mjs`、`README.md` 的同步命令；规范侧见 `dsh-plugin-devkit/conventions.md` §9 教训 18、§14.1 与 release 占位词门禁。

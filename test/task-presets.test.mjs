@@ -2,6 +2,7 @@
  * 任务预设（通用职位库 + 团队编制）的纯函数、渲染、配置读取与客户端同源门禁。
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -553,6 +554,17 @@ test('设置页客户端内置的默认任务预设与 Host 逐项同值（防�
   );
   // 双语词典键一致。
   assert.deepEqual(Object.keys(exportsObject.DICTIONARIES.zh).sort(), Object.keys(exportsObject.DICTIONARIES.en).sort());
+});
+
+test('默认任务预设同步脚本可执行且 --check 门禁通过（防「声明脚本注入却没有脚本」）', () => {
+  const script = path.join(ROOT, 'scripts', 'sync-client-presets.mjs');
+  assert.ok(fs.existsSync(script), '缺少 scripts/sync-client-presets.mjs');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts?.['sync:presets'], 'node scripts/sync-client-presets.mjs');
+  assert.equal(pkg.scripts?.['check:presets'], 'node scripts/sync-client-presets.mjs --check');
+  const result = spawnSync(process.execPath, [script, '--check'], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(result.status, 0, `同步脚本 --check 失败（client.js 与 lib/presets.js 漂移）：${result.stderr || result.stdout}`);
+  assert.match(result.stdout, /一致|通过/u);
 });
 
 test('接线：模式行注入任务预设 section（指挥官/L1 可见，L2 不可见），并按 role/team 渲染', async () => {
